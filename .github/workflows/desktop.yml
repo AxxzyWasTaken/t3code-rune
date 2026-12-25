@@ -1,0 +1,162 @@
+name: Desktop
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '3'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+
+jobs:
+  check:
+    runs-on: instabox-medium
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: apps/desktop-rune
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install Linux libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libfontconfig-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libvulkan-dev mesa-vulkan-drivers
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: check-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop-rune/Cargo.lock', 'apps/desktop-rune/rust-toolchain.toml') }}
+      - run: rustup toolchain install
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --workspace --all-targets --no-deps
+      - name: Test in a fresh home
+        run: |
+          # The backend checks that a symlink to the data folder resolves on a new install.
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+          export HOME="$RUNNER_TEMP/test-home"
+          export T3CODE_RUNE_STATE_DIR="$HOME/desktop"
+          mkdir -p "$HOME/.rune-client" "$T3CODE_RUNE_STATE_DIR/openh264"
+          # Two video tests would otherwise download the same decoder under their 20 s timeout.
+          decoder=libopenh264-2.7.0-linux64.8.so
+          dest="$T3CODE_RUNE_STATE_DIR/openh264/$decoder"
+          curl -fsSL --retry 3 "https://ciscobinary.openh264.org/$decoder.bz2" | bzip2 -dc > "$dest"
+          echo "1522f873a482923c5ec018a4415e1866898197528828c50f90fd300c94620df3  $dest" | sha256sum -c -
+          cargo test --locked --workspace --tests
+
+  package:
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: instabox-medium
+            target: linux-x64
+          - runner: instabox-macos
+            target: macos-arm64
+          - runner: windows-2025
+            target: windows-x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          version: '1.9.0'
+          node-version: '26.15.1'
+          run-install: false
+          cache: false
+      - name: Install Linux libraries and packaging tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libfontconfig-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libvulkan-dev imagemagick desktop-file-utils
+          scripts/appimage-tools.sh "$RUNNER_TEMP/appimage"
+          echo "$RUNNER_TEMP/appimage" >> "$GITHUB_PATH"
+      - name: Install NSIS
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install nsis -y --no-progress
+          "${env:ProgramFiles(x86)}\NSIS" >> $env:GITHUB_PATH
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/desktop-rune/target/release
+          key: release-${{ matrix.target }}-${{ hashFiles('apps/desktop-rune/Cargo.lock', 'apps/desktop-rune/rust-toolchain.toml') }}
+      - name: Select version and verify architecture
+        run: |
+          target="${{ matrix.target }}"
+          [[ "$(node -p process.arch)" == "${target##*-}" ]]
+          version=0.1.0
+          if [[ $GITHUB_REF == refs/tags/v* ]]; then version=${GITHUB_REF_NAME#v}; fi
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9a-zA-Z.]+)?$ ]]
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "T3CODE_VERSION=$version" >> "$GITHUB_ENV"
+      - name: Compile client
+        working-directory: apps/desktop-rune
+        run: |
+          rustup toolchain install
+          cargo build --release --locked
+      - name: Build pinned server
+        run: scripts/build-server.sh
+      - name: Verify the bundled server
+        if: runner.os == 'Linux'
+        run: |
+          apps/desktop-rune/scripts/test-server.sh server/node -e '
+            const response = await fetch(process.env.T3_URL + "/.well-known/t3/environment")
+            if (!response.ok || (await response.json()).orchestrationProtocolVersion !== 2) process.exit(1)
+          '
+      - name: Package
+        if: runner.os != 'macOS' || !startsWith(github.ref, 'refs/tags/v') || github.event_name != 'push'
+        run: scripts/package.sh
+      - name: Package Mac release
+        if: runner.os == 'macOS' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          SIGN_IDENTITY: ${{ secrets.SIGN_IDENTITY }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: scripts/sign-mac.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.target }}
+          if-no-files-found: error
+          path: |
+            out/*.deb
+            out/*.AppImage
+            out/*.dmg
+            out/*.exe
+
+  release:
+    needs: [check, package]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: instabox-medium
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: out
+          merge-multiple: true
+      - name: Publish installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" out/* --verify-tag --repo "$GITHUB_REPOSITORY" --generate-notes

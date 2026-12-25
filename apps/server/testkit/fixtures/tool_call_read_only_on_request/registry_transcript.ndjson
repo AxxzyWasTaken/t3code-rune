@@ -1,0 +1,3 @@
+{"type":"expect_outbound","frame":{"kind":"request","method":"session/prompt"}}
+{"type":"emit_inbound","frame":{"kind":"request","method":"session/request_permission","params":{"sessionId":"dev-replay-session","toolCall":{"toolCallId":"notes","title":"Write notes.txt","kind":"edit","status":"pending"},"options":[{"optionId":"yes","kind":"allow_once","name":"Allow once"},{"optionId":"no","kind":"reject_once","name":"Reject"}]}}}
+{"type":"emit_inbound","frame":{"kind":"response","method":"session/prompt","result":{"stopReason":"end_turn"}}}

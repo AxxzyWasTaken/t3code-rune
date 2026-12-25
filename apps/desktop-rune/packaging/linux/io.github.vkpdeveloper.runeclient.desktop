@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Rune Client for T3 Code (unofficial)
+Comment=Desktop GUI for coding agents
+Exec=rune-client %U
+Icon=io.github.vkpdeveloper.runeclient
+Terminal=false
+StartupWMClass=io.github.vkpdeveloper.runeclient
+StartupNotify=true
+Categories=Development;
+MimeType=x-scheme-handler/t3code;

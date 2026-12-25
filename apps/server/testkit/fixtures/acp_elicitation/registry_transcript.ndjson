@@ -1,0 +1,3 @@
+{"type":"expect_outbound","frame":{"kind":"request","method":"session/prompt"}}
+{"type":"emit_inbound","frame":{"kind":"request","method":"elicitation/create","params":{"sessionId":"dev-replay-session","mode":"form","message":"Choose a colour.","requestedSchema":{"type":"object","properties":{"colour":{"type":"string","title":"Colour","enum":["Blue","Green"]}},"required":["colour"]}}}}
+{"type":"emit_inbound","frame":{"kind":"response","method":"session/prompt","result":{"stopReason":"end_turn"}}}

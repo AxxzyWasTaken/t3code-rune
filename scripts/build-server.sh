@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Build the server in a disposable checkout. Only its runtime goes in the package.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+pin=$(cat "$root/scripts/server-rev")
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+git init -q source
+cd source
+git config core.longpaths true
+git remote add origin https://github.com/vkpdeveloper/t3code.git
+git sparse-checkout set apps packages scripts patches oxlint-plugin-t3code infra/task-cache
+git fetch --depth=1 --filter=blob:none origin "$pin"
+git checkout --quiet --detach FETCH_HEAD
+[[ $(git rev-parse HEAD) == "$pin" ]]
+# Neither a local desktop session nor its relay configuration belongs in the bundle.
+while read -r key; do unset "$key"; done < <(compgen -e | grep -E '^(T3CODE_|T3_|VITE_|EXPO_PUBLIC_)' || true)
+vp install --frozen-lockfile --filter t3... --filter @t3tools/monorepo --filter @t3tools/scripts...
+(cd apps/server && vp pack)
+cp "$root/scripts/stage.mjs" scripts/stage.mjs
+mkdir ../runtime
+node scripts/stage.mjs ../runtime prepare
+(cd ../runtime && vp install --prod --no-frozen-lockfile)
+node scripts/stage.mjs ../runtime finish
+cd ..
+if [[ -L "$root/server" || ( -e "$root/server" && ! -f "$root/server/.bundled" ) ]]; then
+  echo "Move the existing server directory first." >&2
+  exit 1
+fi
+touch runtime/.bundled
+rm -rf "$root/server"
+mv runtime "$root/server"

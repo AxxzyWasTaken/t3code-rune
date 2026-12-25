@@ -1,0 +1,3 @@
+{"type":"expect_outbound","frame":{"kind":"request","method":"session/prompt"}}
+{"type":"emit_inbound","frame":{"kind":"notification","method":"session/update","params":{"sessionId":"dev-replay-session","update":{"sessionUpdate":"plan","entries":[{"content":"Read the settings","priority":"high","status":"completed"},{"content":"Add a theme picker","priority":"medium","status":"pending"}]}}}}
+{"type":"emit_inbound","frame":{"kind":"response","method":"session/prompt","result":{"stopReason":"end_turn"}}}
