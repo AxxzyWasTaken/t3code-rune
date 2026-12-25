@@ -2,9 +2,9 @@
 # Builds a .deb and, when `appimagetool` is on PATH, an AppImage. See ../common.sh for the inputs.
 source "$(dirname "${BASH_SOURCE[0]}")/../common.sh"
 HERE=$ROOT/apps/desktop-rune/packaging/linux
-ID=io.github.vkpdeveloper.runeclient
+ID=io.github.vkpdeveloper.t3coderune
 # Its own name, so it installs beside the Electron app's `t3code` package.
-PACKAGE=rune-client
+PACKAGE=t3-code-rune
 if [[ $ARCH == arm64 ]]; then DEB_ARCH=arm64 LINUX_ARCH=aarch64 SUFFIX=-linux-arm64
 else DEB_ARCH=amd64 LINUX_ARCH=x86_64 SUFFIX=-linux; fi
 
@@ -35,14 +35,14 @@ cat > "$DEB/DEBIAN/control" <<CONTROL
 Package: $PACKAGE
 Version: ${VERSION/-/\~}
 Architecture: $DEB_ARCH
-Maintainer: Rune Client contributors <vkpdeveloper@users.noreply.github.com>
+Maintainer: T3 Code Rune contributors <vkpdeveloper@users.noreply.github.com>
 Installed-Size: $(du -sk "$DEB/usr" | cut -f1)
 Depends: libatomic1, libc6, libgcc-s1, libfontconfig1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libx11-6, libxcb1, libvulkan1, libasound2t64 | libasound2, xdg-utils
 Recommends: mesa-vulkan-drivers, xdg-desktop-portal, pkexec | policykit-1
 Section: devel
 Priority: optional
 Homepage: https://github.com/vkpdeveloper/t3code-rune
-Description: Desktop GUI for coding agents
+Description: Unofficial desktop GUI for coding agents
 CONTROL
 for hook in postinst postrm; do
   cat > "$DEB/DEBIAN/$hook" <<'HOOK'
@@ -58,7 +58,7 @@ HOOK
   chmod 755 "$DEB/DEBIAN/$hook"
 done
 chmod -R u=rwX,go=rX "$DEB"
-FILES=("$OUT/rune-client-$VERSION-$DEB_ARCH.deb")
+FILES=("$OUT/t3-code-rune-$VERSION-$DEB_ARCH.deb")
 dpkg-deb --root-owner-group --build "$DEB" "${FILES[0]}"
 
 if command -v appimagetool > /dev/null; then
@@ -69,8 +69,8 @@ if command -v appimagetool > /dev/null; then
   cp "$APP/usr/share/icons/hicolor/512x512/apps/$ID.png" "$APP/$ID.png"
   ln -s "$ID.png" "$APP/.DirIcon"
   # No version in the name: an update replaces the file under the name it has.
-  NAME=rune-client
-  if [[ $TRACK == rune-nightly ]]; then NAME=rune-client-Nightly; fi
+  NAME=t3-code-rune
+  if [[ $TRACK == rune-nightly ]]; then NAME=t3-code-rune-Nightly; fi
   FILES+=("$OUT/$NAME-$LINUX_ARCH.AppImage")
   ARCH=$LINUX_ARCH appimagetool "$APP" "${FILES[1]}"
 else

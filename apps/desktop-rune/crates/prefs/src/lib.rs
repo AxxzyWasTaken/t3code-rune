@@ -55,7 +55,7 @@ pub fn flush(app: &App) {
 }
 
 /// Where this device's settings live. A release build shares `client-settings.json` with the
-/// Electron app, in `$T3CODE_HOME/userdata` or `~/.rune-client/userdata`. A debug build never goes there:
+/// Electron app, in `$T3CODE_HOME/userdata` or `~/.t3-code-rune/userdata`. A debug build never goes there:
 /// it uses a temp folder per program. `T3CODE_RUNE_STATE_DIR` names a folder for either.
 pub fn state_dir() -> PathBuf {
     let from_env = |name| std::env::var_os(name).filter(|value| !value.is_empty());
@@ -69,6 +69,6 @@ pub fn state_dir() -> PathBuf {
     }
     let home = from_env("T3CODE_HOME")
         .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::home_dir().unwrap_or_default().join(".rune-client"));
+        .unwrap_or_else(|| std::env::home_dir().unwrap_or_default().join(".t3-code-rune"));
     home.join("userdata")
 }

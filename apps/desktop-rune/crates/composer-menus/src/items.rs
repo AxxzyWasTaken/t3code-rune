@@ -101,7 +101,7 @@ pub fn mentions(
 fn tools(app: &App, query: &str) -> Vec<Item> {
     let tools = [
         ("browser-use", "Browser Use", "Your signed-in browser", Icon::AppWindow),
-        ("agent-browser", "Agent Browser", "Rune Client's built-in browser", Icon::Globe2),
+        ("agent-browser", "Agent Browser", "T3 Code Rune's built-in browser", Icon::Globe2),
         ("computer-use", "Computer Use", "Apps on this computer", Icon::Monitor),
     ];
     let plain = |text: &str| text.to_lowercase().replace(char::is_whitespace, "");

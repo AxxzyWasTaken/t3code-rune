@@ -17,7 +17,7 @@ impl Home {
         Self { state: base.join("userdata"), base }
     }
 
-    /// Release builds use `$T3CODE_HOME` or `~/.rune-client`. A debug build uses `$T3CODE_RUNE_HOME` or a
+    /// Release builds use `$T3CODE_HOME` or `~/.t3-code-rune`. A debug build uses `$T3CODE_RUNE_HOME` or a
     /// temp folder per program, and refuses the developer's real home.
     pub fn find() -> Result<Self, String> {
         if !cfg!(debug_assertions) {
@@ -91,7 +91,7 @@ pub fn write_private(path: &Path, contents: &[u8]) -> std::io::Result<()> {
 }
 
 fn real_home() -> PathBuf {
-    std::env::home_dir().unwrap_or_default().join(".rune-client")
+    std::env::home_dir().unwrap_or_default().join(".t3-code-rune")
 }
 
 fn from_env(name: &str) -> Option<OsString> {

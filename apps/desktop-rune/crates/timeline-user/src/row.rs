@@ -117,7 +117,7 @@ impl Body<'_> {
         }
         rows = rows.hover_group();
         let caption = match shown.sender {
-            Sender::App => Some(t!(app, "Sent by {appName}", appName = "Rune Client")),
+            Sender::App => Some(t!(app, "Sent by {appName}", appName = "T3 Code Rune")),
             _ => shown.guest,
         };
         rows =

@@ -85,7 +85,7 @@ fn shortcut(app: &App) -> SettingsRow {
         })
     } else if let Some(command) = &taken {
         let command = command.as_str().into();
-        Some(t(app, "Rune Client already uses this for \"{command}\".", &[("command", command)]))
+        Some(t(app, "T3 Code Rune already uses this for \"{command}\".", &[("command", command)]))
     } else if recorder.candidate.is_some() {
         None
     } else if shown.is_none() {

@@ -98,7 +98,7 @@ fn command(app: &App, button: Button, command: &str) -> Button {
 pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     let c = &app.colors;
     let code = font::BODY_MEDIUM.tracking(-0.35);
-    let code = text("Rune Client").font(code).color(c.text_muted).group_color(c.text).nowrap();
+    let code = text("T3 Code Rune").font(code).color(c.text_muted).group_color(c.text).nowrap();
     let brand = row()
         .key("sidebar-home")
         .h(CONTROL)
@@ -113,7 +113,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         .radius(8.0)
         .hover_group()
         .role("link")
-        .label(t(app, "Rune Client home", &[]))
+        .label(t(app, "T3 Code Rune home", &[]))
         .focusable(true)
         .press_on_return()
         .focus_ring(1.5, 1.0, c.focus)

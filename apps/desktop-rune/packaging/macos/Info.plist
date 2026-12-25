@@ -5,17 +5,17 @@
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>Rune Client for T3 Code (unofficial)</string>
+  <string>T3 Code Rune</string>
   <key>CFBundleExecutable</key>
   <string>t3code</string>
   <key>CFBundleIconFile</key>
   <string>icon.icns</string>
   <key>CFBundleIdentifier</key>
-  <string>io.github.vkpdeveloper.runeclient</string>
+  <string>io.github.vkpdeveloper.t3coderune</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>Rune Client for T3 Code (unofficial)</string>
+  <string>T3 Code Rune</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
@@ -26,7 +26,7 @@
   <array>
     <dict>
       <key>CFBundleURLName</key>
-      <string>Rune Client for T3 Code (unofficial)</string>
+      <string>T3 Code Rune</string>
       <key>CFBundleURLSchemes</key>
       <array>
         <string>t3code</string>
@@ -42,20 +42,20 @@
   <key>NSSupportsAutomaticGraphicsSwitching</key>
   <true/>
   <key>NSAppleEventsUsageDescription</key>
-  <string>Rune Client for T3 Code (unofficial) lets commands run by terminals and coding agents control other apps.</string>
+  <string>T3 Code Rune lets commands run by terminals and coding agents control other apps.</string>
   <key>NSCalendarsFullAccessUsageDescription</key>
-  <string>Commands you run in Rune Client for T3 Code (unofficial) may need to read and write your calendar events.</string>
+  <string>Commands you run in T3 Code Rune may need to read and write your calendar events.</string>
   <key>NSCalendarsUsageDescription</key>
-  <string>Commands you run in Rune Client for T3 Code (unofficial) may need access to your calendars.</string>
+  <string>Commands you run in T3 Code Rune may need access to your calendars.</string>
   <key>NSCalendarsWriteOnlyAccessUsageDescription</key>
-  <string>Commands you run in Rune Client for T3 Code (unofficial) may need to add events to your calendars.</string>
+  <string>Commands you run in T3 Code Rune may need to add events to your calendars.</string>
   <key>NSCameraUsageDescription</key>
-  <string>Rune Client for T3 Code (unofficial) lets commands run by terminals and coding agents use the camera.</string>
+  <string>T3 Code Rune lets commands run by terminals and coding agents use the camera.</string>
   <key>NSLocalNetworkUsageDescription</key>
-  <string>Rune Client for T3 Code (unofficial) connects to devices on your local network for remote environments and commands run by terminals and coding agents.</string>
+  <string>T3 Code Rune connects to devices on your local network for remote environments and commands run by terminals and coding agents.</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Rune Client for T3 Code (unofficial) lets commands run by terminals and coding agents use the microphone.</string>
+  <string>T3 Code Rune lets commands run by terminals and coding agents use the microphone.</string>
   <key>NSScreenCaptureUsageDescription</key>
-  <string>Rune Client for T3 Code (unofficial) captures the active window when you use the window capture shortcut.</string>
+  <string>T3 Code Rune captures the active window when you use the window capture shortcut.</string>
 </dict>
 </plist>

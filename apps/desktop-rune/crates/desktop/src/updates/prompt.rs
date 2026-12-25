@@ -93,23 +93,23 @@ fn dialog(app: &App, _: &mut Cx<App>) -> El {
     let lines = match prompt {
         Prompt::Off => vec![reason()],
         Prompt::UpToDate => {
-            vec![Some(said("Rune Client {current} is currently the newest version available."))]
+            vec![Some(said("T3 Code Rune {current} is currently the newest version available."))]
         }
         Prompt::Available => vec![
-            Some(said("Rune Client {version} is available.")),
-            Some(said("You're running Rune Client {current}.")),
+            Some(said("T3 Code Rune {version} is available.")),
+            Some(said("You're running T3 Code Rune {current}.")),
         ],
-        Prompt::Downloading => vec![Some(said("Rune Client {version} is downloading."))],
+        Prompt::Downloading => vec![Some(said("T3 Code Rune {version} is downloading."))],
         Prompt::Ready => vec![
-            Some(said("Rune Client {version} is ready to install.")),
+            Some(said("T3 Code Rune {version} is ready to install.")),
             reason().or_else(|| {
                 Some(said(
-                    "Rune Client will restart to install it. Any running tasks will be interrupted.",
+                    "T3 Code Rune will restart to install it. Any running tasks will be interrupted.",
                 ))
             }),
         ],
         Prompt::Manual => {
-            vec![Some(said("Rune Client {version} is available.")), Some(said(super::HOW_TO_UPDATE))]
+            vec![Some(said("T3 Code Rune {version} is available.")), Some(said(super::HOW_TO_UPDATE))]
         }
         Prompt::Failed => vec![Some(said("Could not check for updates.")), reason()],
     };

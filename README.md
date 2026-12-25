@@ -1,4 +1,4 @@
-# Rune Client for T3 Code (unofficial)
+# T3 Code Rune
 
 A native desktop client for coding agents. It comes with a local T3 Code server.
 **This is an unofficial fork. T3 Tools, Inc. does not make, maintain or endorse it.**
@@ -7,11 +7,11 @@ A native desktop client for coding agents. It comes with a local T3 Code server.
 
 Download a package from [Releases](https://github.com/vkpdeveloper/t3code-rune/releases).
 
-- **Linux x64** (Ubuntu 24.04 or compatible) - Run `sudo apt install ./rune-client-*.deb` or make the AppImage executable with `chmod +x *.AppImage` and open it.
+- **Linux x64** (Ubuntu 24.04 or compatible) - Run `sudo apt install ./t3-code-rune-*.deb` or make the AppImage executable with `chmod +x *.AppImage` and open it.
 - **Mac with Apple silicon** - Open the DMG and drag the app to Applications. Builds without a Developer ID may be blocked. If you trust the download, try opening it once, then choose **System Settings > Privacy & Security > Open Anyway**.
 - **Windows x64** - Run the installer. Windows may warn that the publisher is unknown.
 
-Data goes in `~/.rune-client` unless you set `T3CODE_HOME`. The app can handle `t3code://` links. Check your default handler if you also use the official app. Download new versions from Releases.
+Data goes in `~/.t3-code-rune` unless you set `T3CODE_HOME`. The app can handle `t3code://` links. Check your default handler if you also use the official app. Download new versions from Releases.
 
 ## Build
 

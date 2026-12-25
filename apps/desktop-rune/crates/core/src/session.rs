@@ -24,7 +24,7 @@ impl Session {
                 ("subject_token", credential),
                 ("subject_token_type", "urn:t3:params:oauth:token-type:environment-bootstrap"),
                 ("requested_token_type", "urn:ietf:params:oauth:token-type:access_token"),
-                ("client_label", "Rune Client"),
+                ("client_label", "T3 Code Rune"),
                 ("client_device_type", "desktop"),
             ])?
             .body_mut()

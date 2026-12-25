@@ -139,10 +139,7 @@ fn closed(app: &mut App, tx: &mut Tx, key: &str) {
 
 fn title(app: &App, thread: &ThreadRef) -> String {
     let title = app.get::<Store>().thread(thread).map(|it| it.title.trim());
-    title
-        .filter(|title| !title.is_empty())
-        .unwrap_or("Rune Client for T3 Code (unofficial)")
-        .to_owned()
+    title.filter(|title| !title.is_empty()).unwrap_or("T3 Code Rune").to_owned()
 }
 
 /// Keeps a pop-out's name and its thread's visits up to date, and closes it when its thread is

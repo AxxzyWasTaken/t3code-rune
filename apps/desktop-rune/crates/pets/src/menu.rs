@@ -49,7 +49,7 @@ fn items(pet: &Pet, menu: Menu) -> Vec<Item> {
         item("Size", Does::Opens(Submenu::Size)),
         Item::Rule,
         item("Hide Pet", Does::Acts(Action::Hide)),
-        item("Quit Rune Client", Does::Acts(Action::Quit)),
+        item("Quit T3 Code Rune", Does::Acts(Action::Quit)),
     ]
 }
 

@@ -106,7 +106,7 @@ impl Deck<'_> {
         let key = card_key(item);
         let c = &self.app.colors;
         let above = match &item.sender {
-            Sender::App => Some(t(self.app, "Sent by Rune Client", &[])),
+            Sender::App => Some(t(self.app, "Sent by T3 Code Rune", &[])),
             Sender::Guest(name) => Some(name.clone()),
             _ => None,
         };

@@ -60,7 +60,7 @@ fn this_app(app: &App) -> Option<El> {
     let on = t3_backend::connection(app, LOCAL)?.enabled;
     let title = t(app, "Local environment", &[]);
     let words = if on {
-        "Run agents on this computer. Turn off to use Rune Client only with remote environments."
+        "Run agents on this computer. Turn off to use T3 Code Rune only with remote environments."
     } else {
         "Turned off. Agents only run in remote environments."
     };

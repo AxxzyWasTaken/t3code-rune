@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Builds Rune Client for T3 Code (unofficial).app and a .dmg. Runs on macOS. See ../common.sh for the inputs.
+# Builds T3 Code Rune.app and a .dmg. Runs on macOS. See ../common.sh for the inputs.
 # DATA_HOME is for a Mac that keeps using the Electron app: an absolute folder this app uses instead
-# of ~/.rune-client, so both can be open. It then leaves t3code:// links to that app.
+# of ~/.t3-code-rune, so both can be open. It then leaves t3code:// links to that app.
 # SIGN_IDENTITY names a Developer ID. Without it the app is signed for this Mac only.
 # Notarizing is left to the release job: xcrun notarytool submit, then xcrun stapler staple.
 source "$(dirname "${BASH_SOURCE[0]}")/../common.sh"
@@ -9,7 +9,7 @@ HERE=$ROOT/apps/desktop-rune/packaging/macos
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
-APP="$WORK/dmg/Rune Client for T3 Code (unofficial).app"
+APP="$WORK/dmg/T3 Code Rune.app"
 mkdir -p "$APP/Contents/MacOS"
 install -m 755 "$BINARY" "$APP/Contents/MacOS/t3code"
 # No package type: this app does not replace itself on macOS, it links to the download.
@@ -45,7 +45,7 @@ done
 codesign --verify --deep --strict "$APP"
 
 ln -s /Applications "$WORK/dmg/Applications"
-DMG=$OUT/rune-client-$VERSION-$ARCH.dmg
-hdiutil create -volname "Rune Client for T3 Code (unofficial) $VERSION" -srcfolder "$WORK/dmg" -ov -format UDZO "$DMG"
+DMG=$OUT/t3-code-rune-$VERSION-$ARCH.dmg
+hdiutil create -volname "T3 Code Rune $VERSION" -srcfolder "$WORK/dmg" -ov -format UDZO "$DMG"
 if [[ $IDENTITY != - ]]; then codesign --sign "$IDENTITY" --timestamp "$DMG"; fi
 write_manifest "-mac" "$DMG"

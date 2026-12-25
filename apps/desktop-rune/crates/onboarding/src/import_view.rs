@@ -40,7 +40,7 @@ fn find(app: &App, sources: &str) -> El {
     let import = &app.get::<Welcome>().import;
     let why = t(
         app,
-        "Rune Client can read your {sources} session history to find the folders you worked in, and their git remotes.",
+        "T3 Code Rune can read your {sources} session history to find the folders you worked in, and their git remotes.",
         &[("sources", sources.into())],
     );
     let title = text(t(app, "Bring in your projects", &[])).font(font::BODY_MEDIUM);

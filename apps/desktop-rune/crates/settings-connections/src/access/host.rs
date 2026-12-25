@@ -93,7 +93,7 @@ fn tailscale(app: &App) -> El {
 }
 
 fn ask_tailscale_off(app: &mut App, tx: &mut Tx) {
-    let words = "Rune Client will restart the local backend without Tailscale Serve.";
+    let words = "T3 Code Rune will restart the local backend without Tailscale Serve.";
     let question = Confirm::new(t(app, "Disable Tailscale HTTPS?", &[]))
         .body(t(app, words, &[]))
         .action(t(app, "Restart and disable", &[]))
@@ -114,7 +114,7 @@ fn port(app: &App) -> Option<u16> {
 
 pub fn dialog(app: &App) {
     Dialog::new(SETUP, t(app, "Set up Tailscale HTTPS?", &[])).width(448.0).build(app, |dialog| {
-        let words = "Rune Client will restart the local backend with Tailscale Serve enabled and ask Tailscale to proxy HTTPS traffic to this backend.";
+        let words = "T3 Code Rune will restart the local backend with Tailscale Serve enabled and ask Tailscale to proxy HTTPS traffic to this backend.";
         let label = t(app, "HTTPS port", &[]);
         let edit = &app.get::<super::Access>().tailscale_port;
         let wrong = (!edit.text.is_empty() && port(app).is_none()).then(|| t(app, PORTS, &[]));

@@ -225,7 +225,7 @@ fn viewed(app: &App, review: &Review, count: &Counts) -> El {
     let here = store == Some(ViewedStore::Environment);
     let plus = |more: bool| if more { "+" } else { "" };
     let label = if here {
-        t(app, "viewed in {app}", &[("app", "Rune Client".into())])
+        t(app, "viewed in {app}", &[("app", "T3 Code Rune".into())])
     } else {
         t_in(app, "files marked as viewed", "viewed", &[])
     };

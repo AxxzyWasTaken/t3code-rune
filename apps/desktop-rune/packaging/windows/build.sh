@@ -10,7 +10,7 @@ cp "$BINARY" "$WORK/t3code.exe"
 cp "$WINDOWS_ICON" "$WORK/icon.ico"
 stage_resources "$WORK/resources" nsis
 
-SETUP=$OUT/rune-client-$VERSION-$ARCH.exe
+SETUP=$OUT/t3-code-rune-$VERSION-$ARCH.exe
 if command -v cygpath >/dev/null; then
   WORK_WIN=$(cygpath -w "$WORK")
   SETUP_WIN=$(cygpath -w "$SETUP")

@@ -203,13 +203,13 @@
     [
       "organization"
     ],
-    " gère les mises à jour de Rune Client."
+    " gère les mises à jour de T3 Code Rune."
   ],
   "3790963245580be2": [
     [
       "organization"
     ],
-    " gère les mises à jour de Rune Client. Seules les versions stables peuvent être installées."
+    " gère les mises à jour de T3 Code Rune. Seules les versions stables peuvent être installées."
   ],
   "78f24f0bffc911e5": [
     [
@@ -570,13 +570,13 @@
   ],
   "9438f05ee269d191": "Refusé",
   "d507ee6caf81d7fd": "Fermé",
-  "127f416f5b8ac336": "macOS peut inclure la mémoire des agents locaux et de leurs outils dans le total de Rune Client.",
+  "127f416f5b8ac336": "macOS peut inclure la mémoire des agents locaux et de leurs outils dans le total de T3 Code Rune.",
   "0720c6a62e83b5b4": [
     "Les agents locaux et leurs outils utilisent environ ",
     [
       "usage"
     ],
-    ". macOS peut inclure cette mémoire dans le total de Rune Client."
+    ". macOS peut inclure cette mémoire dans le total de T3 Code Rune."
   ],
   "cd1f04ec5213bc69": [
     "a fermé ce ticket comme ",
@@ -10928,9 +10928,9 @@
     [
       "maxLength"
     ],
-    " caractères, Rune Client ne l’a donc pas ouvert."
+    " caractères, T3 Code Rune ne l’a donc pas ouvert."
   ],
-  "6c259b0d84925fb1": "Ce prompt ne contenait que des caractères masqués, il est peut-être malveillant. Rune Client ne l’a pas ouvert.",
+  "6c259b0d84925fb1": "Ce prompt ne contenait que des caractères masqués, il est peut-être malveillant. T3 Code Rune ne l’a pas ouvert.",
   "5ce2e1997e265e92": "Ce lien désigne une pull request que T3 Code ne peut pas lire.",
   "7e2a2a42f64ae9aa": "Ce lien ne contient aucun prompt.",
   "a1c2c8fb58478ef7": "Ce lien désigne un dépôt que T3 Code ne peut pas lire.",
@@ -14232,7 +14232,7 @@
   ],
   "95edd468c7119d8f": "Impossible de rouvrir la vue",
   "158a785cabe10dda": "Panneau de l’espace de travail",
-  "bd64f274f3a7c225": "Les aperçus du navigateur ne sont disponibles que dans l’app desktop Rune Client.",
+  "bd64f274f3a7c225": "Les aperçus du navigateur ne sont disponibles que dans l’app desktop T3 Code Rune.",
   "0391227db64b87f9": "Les terminaux ne sont disponibles que depuis un fil de projet.",
   "102c7f0fb471514a": "Les fichiers ne sont disponibles que lorsqu’un projet est ouvert.",
   "f50dec606ae09c8d": "Le diff n’est disponible que pour les fils de serveur dans des dépôts Git.",
@@ -14416,7 +14416,7 @@
   "d301890d58e8e79d": "L’API Presse-papiers n’est pas disponible pour copier la commande de relance.",
   "2bf4d5fc40e2f0fa": "Impossible de copier la commande de relance dans le presse-papiers.",
   "5212684812814585": [
-    "Mettre à jour les apps desktop Rune Client sur ",
+    "Mettre à jour les apps desktop T3 Code Rune sur ",
     [
       "servers"
     ],
@@ -14449,7 +14449,7 @@
   ],
   "bb3c0629dd10fa7b": "Impossible de copier la commande de mise à jour",
   "1b9a7ec8537ef018": [
-    "Mettre à jour l’app desktop Rune Client qui fait tourner ",
+    "Mettre à jour l’app desktop T3 Code Rune qui fait tourner ",
     [
       "serverLabel"
     ],
@@ -19220,7 +19220,7 @@
   "0a390286be34ef82": "Enregistrement",
   "aa48b4d278b7fae5": "Modification dans la zone de saisie",
   "49414ffb9aed57ab": "Retirer de la file d’attente",
-  "de5c52c3f47ff209": "Envoyé par Rune Client",
+  "de5c52c3f47ff209": "Envoyé par T3 Code Rune",
   "7635dd64bbbe10ec": "Ouvrir l’automatisation",
   "6f0e108a57a89d78": "Pull requests indisponibles",
   "41a63028636d3638": "Mettez à jour le serveur T3 Code de cet environnement pour parcourir les pull requests.",
@@ -20279,7 +20279,7 @@
   "8da2cb2319c96a81": "Abandonner",
   "cb7f01aff760d898": "Browser Use",
   "b5e098a7aab2df99": "Votre navigateur connecté",
-  "bcdb2cf249156c5b": "Le navigateur intégré de Rune Client",
+  "bcdb2cf249156c5b": "Le navigateur intégré de T3 Code Rune",
   "ceb1427f019ed230": "Computer Use",
   "0976652523623ab1": "Applications de cet ordinateur",
   "3e57c8ff2f8b1b07": "Configurer Computer Use",
@@ -20391,7 +20391,7 @@
   "e7142ee69ef757a4": "Impossible d'envoyer ça à Drift",
   "fee2bbeb8c388e32": "Configure d'abord la saisie vocale",
   "4268ded75268d824": "Un problème est survenu",
-  "915cae81936fac22": "Drift se trouve dans l'app de bureau Rune Client.",
+  "915cae81936fac22": "Drift se trouve dans l'app de bureau T3 Code Rune.",
   "5936f12b522f3df8": "Drift passe par Computer Use, qui ne fonctionne que sur Mac.",
   "006ebc3f7ac3fde6": "Changer le raccourci de Drift",
   "da959dba2b4289db": "Modèle de Drift",
@@ -24129,7 +24129,7 @@
   "4c55f95d7bf70897": "Impossible de lire les paramètres",
   "a88b5d1676f9a308": "Connexion en cours",
   "a57764994115b134": "Impossible de charger vos paramètres enregistrés.",
-  "ea18b97c64846a15": "Rune Client n’a pas pu confirmer cet espace de travail.",
+  "ea18b97c64846a15": "T3 Code Rune n’a pas pu confirmer cet espace de travail.",
   "cc423ba542c74378": "Recharger",
   "148cf2b3cf1dc68a": "L’API du presse-papiers est indisponible lors de la copie du code de connexion.",
   "462408c0af7ee994": "Impossible de copier le code de connexion dans le presse-papiers.",
@@ -24654,7 +24654,7 @@
   "2e2db5059c528f47": "Parcourir",
   "53d6f3510e1d2505": "Importez vos projets",
   "01c6bbc1f4d6794d": [
-    "Rune Client peut lire votre historique de sessions ",
+    "T3 Code Rune peut lire votre historique de sessions ",
     {
       "i": 1,
       "v": "v"
@@ -24782,7 +24782,7 @@
   ],
   "ea8745cfdf25286d": "Effacer les cookies",
   "2f7b5572591cd41e": "Vider le cache",
-  "08f60905277199d4": "L’aperçu n’est disponible que dans l’app desktop Rune Client.",
+  "08f60905277199d4": "L’aperçu n’est disponible que dans l’app desktop T3 Code Rune.",
   "4c3c081c81a78125": "Appairez à nouveau ce client avec l’accès à l’aperçu pour contrôler les aperçus du navigateur.",
   "62b5ae473fdf126c": [
     "Retirer ",
@@ -24862,7 +24862,7 @@
   "b0a1af4e89b4e8f3": "Impossible de capturer l’élément sélectionné",
   "41ac21fdaa637d6d": "L’annotation a été conservée sans la capture d’écran.",
   "9549a160004549ab": "La page ne s’est pas chargée. La sélection est indisponible tant que la page n’est pas affichée",
-  "770d6036de8dbcb7": "Cet onglet est ouvert dans l’app desktop Rune Client.",
+  "770d6036de8dbcb7": "Cet onglet est ouvert dans l’app desktop T3 Code Rune.",
   "f106196e1bc1a00a": "Impossible de détacher l’aperçu",
   "0e3e43dd1a4b9723": "Aperçu flottant du navigateur",
   "8e68e7854bab1b9f": "Fermer l’aperçu détaché",
@@ -24919,14 +24919,14 @@
       "plural",
       {
         "one": [
-          "Rune Client a supprimé ",
+          "T3 Code Rune a supprimé ",
           [
             "count"
           ],
           " caractère caché. Lisez le prompt avant de l’envoyer."
         ],
         "other": [
-          "Rune Client a supprimé ",
+          "T3 Code Rune a supprimé ",
           [
             "count"
           ],
@@ -29312,10 +29312,10 @@
   "a7f525695195f5b3": "Renommer…",
   "40335d08877bc746": "Application…",
   "84fc63fcbcce915e": "Désactiver Tailscale HTTPS ?",
-  "ffc4349140138783": "Rune Client va redémarrer le backend local sans Tailscale Serve.",
+  "ffc4349140138783": "T3 Code Rune va redémarrer le backend local sans Tailscale Serve.",
   "336b538d6e55ed78": "Redémarrage…",
   "cd7ad8d91a063d09": "Configurer Tailscale HTTPS ?",
-  "fba4061567111460": "Rune Client va redémarrer le backend local avec Tailscale Serve activé et demander à Tailscale de relayer le trafic HTTPS vers ce backend.",
+  "fba4061567111460": "T3 Code Rune va redémarrer le backend local avec Tailscale Serve activé et demander à Tailscale de relayer le trafic HTTPS vers ce backend.",
   "2a0148ea9068a814": "Port HTTPS",
   "7f4f2ba57d3d1c76": "Saisissez un port entre 1 et 65535.",
   "82af9c66caf2f40c": "Point de terminaison HTTPS",
@@ -29437,7 +29437,7 @@
   ],
   "c56b618d212bf018": "Redémarrer et récupérer",
   "8e2edfd37a4cabe5": "Animal du bureau",
-  "80909c94fb04ab40": "L’animal du bureau vit dans l’app de bureau Rune Client.",
+  "80909c94fb04ab40": "L’animal du bureau vit dans l’app de bureau T3 Code Rune.",
   "37ec1fef67ddb127": "Enregistrement de l’écran",
   "ab3ea9315ced0582": "Permet à votre animal de regarder votre écran et de surveiller la fenêtre où vous êtes, quand vous le demandez.",
   "68403e80ce5a5797": "Lui permet de lire le texte de cette fenêtre pour comprendre ce que tu regardes.",
@@ -30655,7 +30655,7 @@
   "a34a786b38317a5a": "Saisissez une URL http ou https contenant %s. En attendant, les recherches utilisent DuckDuckGo.",
   "990d57f287b68a18": "Un clic sur un lien de pull request l’ouvre dans T3 Code. Désactivez cette option pour ouvrir ces liens comme les autres, sur votre hébergeur git.",
   "7db68e9926f245ec": "Réinitialiser l’ouverture des pull requests dans T3 Code à la valeur par défaut",
-  "90aa1603550454ad": "Ouvrir les pull requests dans Rune Client",
+  "90aa1603550454ad": "Ouvrir les pull requests dans T3 Code Rune",
   "62017ef7b25bf4cd": "Paramètres des appareils non enregistrés dans tous les environnements",
   "1fa14cc049b3d8bc": [
     "Impossible de mettre à jour ",
@@ -31370,7 +31370,7 @@
   ],
   "a49a651079f9664d": "Les nouveaux fils des projets partagés démarrent sur la machine qui a le plus de CPU et de mémoire libres, pondéré par la préférence de chaque machine.",
   "eee9cceb562f819c": "Impossible de modifier ce paramètre.",
-  "d05c902c7595fac6": "Exécute des agents sur cet ordinateur. Désactivez l’option pour utiliser Rune Client uniquement avec des environnements distants.",
+  "d05c902c7595fac6": "Exécute des agents sur cet ordinateur. Désactivez l’option pour utiliser T3 Code Rune uniquement avec des environnements distants.",
   "6dae9abc78e31699": "Désactivé. Les agents ne s’exécutent que dans des environnements distants.",
   "c876a52d35e9bda6": "Environnement local",
   "98f22d2462790e6b": "Désactiver l’environnement local ?",
@@ -31636,7 +31636,7 @@
       "c": "En savoir plus"
     }
   ],
-  "b98758fde5f1896b": "Alertes système quand un fil se termine, échoue ou attend une réponse ou une approbation. S’applique à cet appareil tant que Rune Client est ouvert.",
+  "b98758fde5f1896b": "Alertes système quand un fil se termine, échoue ou attend une réponse ou une approbation. S’applique à cet appareil tant que T3 Code Rune est ouvert.",
   "8f3543ce0f2efc8f": "Les notifications nécessitent un navigateur compatible via HTTPS, ou l’app de bureau. Le son seul reste disponible.",
   "ef17f1556922239b": "Les notifications ne sont pas disponibles dans ce navigateur. Le son seul reste disponible.",
   "9ee6f063bf6f5ed6": "Autorisez les notifications dans les paramètres de votre navigateur ou de votre système, puis choisissez à nouveau cette option. Le son seul reste disponible.",
@@ -34641,7 +34641,7 @@
   "f39eb68f8fe1edc6": "Impossible de vérifier ce raccourci.",
   "33de3826e1268c6a": "Appuyez sur votre raccourci. Esc pour annuler.",
   "fe5dae7423558ddf": [
-    "Rune Client utilise déjà ce raccourci pour « ",
+    "T3 Code Rune utilise déjà ce raccourci pour « ",
     [
       "command"
     ],
@@ -34989,7 +34989,7 @@
   "2cc1ee6977e4b43a": "Approuvez l’app sur GitHub pour terminer la connexion.",
   "7979a498bb621ce5": "Une limite de débit de l’API GitHub bien plus élevée qu’avec un jeton personnel ou gh login.",
   "f3884f4e29e50718": "Se connecter avec GitHub",
-  "edf393ff951b533a": "Bienvenue dans Rune Client",
+  "edf393ff951b533a": "Bienvenue dans T3 Code Rune",
   "f932a5c20cca3fa7": "Connectez-vous ci-dessous pour une expérience optimale",
   "4ce0ed431793c08c": "Se connecter avec Google",
   "ac1c9d60f51adb0b": "Se connecter par e-mail",
@@ -37846,7 +37846,7 @@
   "0618a2b29f9e7f47": "Recherche et commandes",
   "2fbd421139ce3c29": "Revenir en arrière",
   "c4828c33d09ed09c": "Avancer",
-  "18600b36873c0a35": "Accueil Rune Client",
+  "18600b36873c0a35": "Accueil T3 Code Rune",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -37956,7 +37956,7 @@
     [
       "free"
     ],
-    " là où Rune Client conserve ses données et ses worktrees. Les agents échouent une fois l’espace plein. Supprimez les worktrees dont vous n’avez plus besoin."
+    " là où T3 Code Rune conserve ses données et ses worktrees. Les agents échouent une fois l’espace plein. Supprimez les worktrees dont vous n’avez plus besoin."
   ],
   "a2ef71d438eccb33": "Certaines tâches attendent qu’un processeur se libère.",
   "17fa2f20e4ca5c3f": "Certaines tâches attendent la fin des lectures ou écritures sur le disque.",
@@ -39334,7 +39334,7 @@
     }
   ],
   "8bd6f07136317c8f": "Aucun fournisseur des environnements sélectionnés ne signale de limites d’abonnement.",
-  "2bebb2c9c65ced7b": "Rune Client ne peut pas afficher les limites des connexions ChatGPT. Consultez votre utilisation dans ChatGPT ou utilisez une connexion par abonnement Codex CLI pour voir les limites ici.",
+  "2bebb2c9c65ced7b": "T3 Code Rune ne peut pas afficher les limites des connexions ChatGPT. Consultez votre utilisation dans ChatGPT ou utilisez une connexion par abonnement Codex CLI pour voir les limites ici.",
   "d57eef71f53204b9": "Coût",
   "794c799ae95f95cd": "Sans prix",
   "f22f04439026c7a9": "Tokens",
@@ -41371,7 +41371,7 @@
   "a7ed9f047a895afc": "Ignorer les blocs de code pendant la lecture",
   "c4bc14284dfb850e": "Aperçu",
   "327315889483ee44": "Lit un court extrait avec le fournisseur vocal sélectionné.",
-  "184c28e16922152d": "Voici Rune Client. La réponse de votre agent est prête à être lue à voix haute.",
+  "184c28e16922152d": "Voici T3 Code Rune. La réponse de votre agent est prête à être lue à voix haute.",
   "95be9183d2878d55": "Arrêter l’aperçu",
   "92d17671e6a4dff8": "Lire l’aperçu",
   "3b7e02db063aee0c": [

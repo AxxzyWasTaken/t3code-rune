@@ -103,7 +103,7 @@ fn link_target(app: &App, settings: &ClientSettings) -> El {
     let title = "Open links in";
     let options = vec![
         (BrowserLinkTarget::System, t(app, "Your default browser", &[])),
-        (BrowserLinkTarget::App, "Rune Client".to_owned()),
+        (BrowserLinkTarget::App, "T3 Code Rune".to_owned()),
     ];
     let current = settings.browser_link_target;
     let id = "browser-link-target";

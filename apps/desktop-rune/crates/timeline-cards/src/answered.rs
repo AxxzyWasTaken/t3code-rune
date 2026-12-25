@@ -259,8 +259,8 @@ pub(crate) fn message(
         .w_full()
         .gap(4.0)
         .role("article")
-        .label("Rune Client")
-        .child(text("Rune Client").font(font::SMALL_MEDIUM).color(app.colors.text_muted))
+        .label("T3 Code Rune")
+        .child(text("T3 Code Rune").font(font::SMALL_MEDIUM).color(app.colors.text_muted))
         .child(said)
 }
 

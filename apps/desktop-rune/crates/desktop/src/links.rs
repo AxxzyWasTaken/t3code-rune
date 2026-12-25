@@ -13,9 +13,9 @@ const MAX_PROMPT: usize = 8_000;
 /// Not the Electron app's, so both can be installed and open at once.
 pub(crate) const fn app_id() -> &'static str {
     if cfg!(debug_assertions) {
-        "io.github.vkpdeveloper.runeclient.dev"
+        "io.github.vkpdeveloper.t3coderune.dev"
     } else {
-        "io.github.vkpdeveloper.runeclient"
+        "io.github.vkpdeveloper.t3coderune"
     }
 }
 
@@ -76,12 +76,12 @@ impl Refused {
         match self {
             Refused::TooLong => t(
                 app,
-                "This prompt is longer than {limit} characters, so Rune Client did not open it.",
+                "This prompt is longer than {limit} characters, so T3 Code Rune did not open it.",
                 &[("limit", "8,000".into())],
             ),
             Refused::OnlyHidden => t(
                 app,
-                "This prompt had only hidden characters, so it may be malicious. Rune Client did not open it.",
+                "This prompt had only hidden characters, so it may be malicious. T3 Code Rune did not open it.",
                 &[],
             ),
         }

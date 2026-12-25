@@ -126,7 +126,7 @@ impl UsageLink {
     pub fn explanation(&self, tr: &Translator) -> Option<String> {
         if self.url == CHATGPT_USAGE {
             return Some(tr.t(
-                "Rune Client cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
+                "T3 Code Rune cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
                 &[],
             ));
         }

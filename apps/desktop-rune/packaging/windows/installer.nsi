@@ -6,13 +6,13 @@ Unicode true
 !include "FileFunc.nsh"
 !include "LogicLib.nsh"
 
-!define ID "io.github.vkpdeveloper.runeclient"
+!define ID "io.github.vkpdeveloper.t3coderune"
 ; Its own folder and entry, so the Electron app stays as it is.
-!define FOLDER "Rune Client"
+!define FOLDER "T3 Code Rune"
 !define CLASSES "Software\Classes"
 !define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\${ID}"
 
-Name "Rune Client for T3 Code (unofficial)"
+Name "T3 Code Rune"
 OutFile "${SETUP}"
 InstallDir "$LOCALAPPDATA\Programs\${FOLDER}"
 InstallDirRegKey HKCU "${UNINSTALL}" "InstallLocation"
@@ -21,11 +21,11 @@ SetCompressor /SOLID lzma
 ManifestDPIAware true
 
 VIProductVersion "${VERSION_NUMBERS}"
-VIAddVersionKey "ProductName" "Rune Client for T3 Code (unofficial)"
-VIAddVersionKey "FileDescription" "Rune Client for T3 Code (unofficial)"
+VIAddVersionKey "ProductName" "T3 Code Rune"
+VIAddVersionKey "FileDescription" "T3 Code Rune"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
-VIAddVersionKey "CompanyName" "Rune Client contributors"
+VIAddVersionKey "CompanyName" "T3 Code Rune contributors"
 VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 T3 Tools Inc. and contributors"
 
 !define MUI_ICON "${FILES}\icon.ico"
@@ -54,7 +54,7 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 T3 Tools Inc. and contribut
         SetErrorLevel 2
         Quit
       ${EndIf}
-      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Rune Client for T3 Code (unofficial) is still running. Quit it, then try again." IDRETRY +2
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "T3 Code Rune is still running. Quit it, then try again." IDRETRY +2
       Quit
       StrCpy $1 0
     ${EndIf}
@@ -74,22 +74,22 @@ Section "Install"
   File /r "${FILES}\resources"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
-  CreateShortCut "$SMPROGRAMS\Rune Client for T3 Code (unofficial).lnk" "$INSTDIR\t3code.exe" "" "$INSTDIR\icon.ico"
+  CreateShortCut "$SMPROGRAMS\T3 Code Rune.lnk" "$INSTDIR\t3code.exe" "" "$INSTDIR\icon.ico"
 
-  WriteRegStr HKCU "${CLASSES}\t3code" "" "URL:Rune Client for T3 Code (unofficial)"
+  WriteRegStr HKCU "${CLASSES}\t3code" "" "URL:T3 Code Rune"
   WriteRegStr HKCU "${CLASSES}\t3code" "URL Protocol" ""
   WriteRegStr HKCU "${CLASSES}\t3code\DefaultIcon" "" "$INSTDIR\icon.ico"
   WriteRegStr HKCU "${CLASSES}\t3code\shell\open\command" "" '"$INSTDIR\t3code.exe" "%1"'
 
   ; The name and picture on notifications.
-  WriteRegStr HKCU "${CLASSES}\AppUserModelId\${ID}" "DisplayName" "Rune Client for T3 Code (unofficial)"
+  WriteRegStr HKCU "${CLASSES}\AppUserModelId\${ID}" "DisplayName" "T3 Code Rune"
   WriteRegStr HKCU "${CLASSES}\AppUserModelId\${ID}" "IconUri" "$INSTDIR\icon.ico"
 
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
-  WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "Rune Client for T3 Code (unofficial)"
+  WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "T3 Code Rune"
   WriteRegStr HKCU "${UNINSTALL}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINSTALL}" "DisplayIcon" "$INSTDIR\icon.ico"
-  WriteRegStr HKCU "${UNINSTALL}" "Publisher" "Rune Client contributors"
+  WriteRegStr HKCU "${UNINSTALL}" "Publisher" "T3 Code Rune contributors"
   WriteRegStr HKCU "${UNINSTALL}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL}" "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegStr HKCU "${UNINSTALL}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
@@ -113,7 +113,7 @@ Section "Uninstall"
   !insertmacro WaitFor "$INSTDIR\t3code.exe"
   !insertmacro WaitFor "$INSTDIR\resources\node.exe"
 
-  Delete "$SMPROGRAMS\Rune Client for T3 Code (unofficial).lnk"
+  Delete "$SMPROGRAMS\T3 Code Rune.lnk"
   Delete "$INSTDIR\t3code.exe"
   Delete "$INSTDIR\icon.ico"
   RMDir /r "$INSTDIR\resources"

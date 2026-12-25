@@ -100,10 +100,10 @@ enum Store {
     },
 }
 
-const SERVICE: &str = "Rune Client environments";
+const SERVICE: &str = "T3 Code Rune environments";
 /// The shared item. Its service is its own, as older versions kept an item per environment id under
 /// [`SERVICE`] and an id can be any text.
-const TOGETHER: (&str, &str) = ("Rune Client machines", "tokens");
+const TOGETHER: (&str, &str) = ("T3 Code Rune machines", "tokens");
 
 impl Secrets {
     pub fn new(home: &Home) -> Self {

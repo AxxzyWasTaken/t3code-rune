@@ -391,7 +391,7 @@ pub fn stock_theme() -> &'static Arc<Theme> {
     THEME.get_or_init(|| {
         Arc::new(Theme {
             id: STOCK.to_owned(),
-            label: "Rune Client".to_owned(),
+            label: "T3 Code Rune".to_owned(),
             appearance: Appearance::Light,
             colors: stock(Appearance::Light).clone(),
             variant: Some(stock(Appearance::Dark).clone()),

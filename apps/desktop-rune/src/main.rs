@@ -9,7 +9,7 @@ fn main() {
     let spec = AppSpec {
         min_size: Some((840.0, 620.0)),
         families: (t3_ui::font::SANS, t3_ui::font::CODE),
-        ..AppSpec::new("Rune Client for T3 Code (unofficial)", (1100.0, 780.0), App::default, view)
+        ..AppSpec::new("T3 Code Rune", (1100.0, 780.0), App::default, view)
     };
     let app = t3_desktop::configure(rune::App::new(spec)).on_key_capture(
         |app: &mut App, key: &KeyEvent, tx: &mut Tx| app.on_key.is_some_and(|f| f(app, key, tx)),

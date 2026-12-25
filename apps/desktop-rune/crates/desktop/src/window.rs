@@ -12,7 +12,7 @@ use t3_core::{App, Route, Slot};
 use t3_prefs::{client, ui_state};
 use t3_store::{ShellChanged, Store};
 
-pub(crate) const NAME: &str = "Rune Client for T3 Code (unofficial)";
+pub(crate) const NAME: &str = "T3 Code Rune";
 /// As tall as the sidebar's first line and the thread header, which draw into it.
 pub(crate) const TITLEBAR: f32 = 52.0;
 const ZOOM: &str = "desktop.zoom";

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=T3 Code Rune
+Comment=Unofficial desktop GUI for coding agents
+Exec=t3-code-rune %U
+Icon=io.github.vkpdeveloper.t3coderune
+Terminal=false
+StartupWMClass=io.github.vkpdeveloper.t3coderune
+StartupNotify=true
+Categories=Development;
+MimeType=x-scheme-handler/t3code;

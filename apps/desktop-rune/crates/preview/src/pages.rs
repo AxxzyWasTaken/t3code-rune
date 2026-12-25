@@ -42,7 +42,7 @@ pub fn body(app: &App, thread: &ThreadRef) -> El {
     if !tab.on_server() {
         return centred(prose(
             app,
-            t(app, "This tab is open in the Rune Client desktop app.", &[]),
+            t(app, "This tab is open in the T3 Code Rune desktop app.", &[]),
         ));
     }
     let Some(live) = browser(app).live.as_ref().filter(|live| live.tab == tab.tab_id) else {

@@ -1,16 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.vkpdeveloper.runeclient</id>
+  <id>io.github.vkpdeveloper.t3coderune</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
-  <name>Rune Client for T3 Code (unofficial)</name>
-  <summary>Desktop GUI for coding agents</summary>
-  <developer id="io.github.vkpdeveloper.runeclient">
-    <name>Rune Client contributors</name>
+  <name>T3 Code Rune</name>
+  <summary>Unofficial desktop GUI for coding agents</summary>
+  <developer id="io.github.vkpdeveloper.t3coderune">
+    <name>T3 Code Rune contributors</name>
   </developer>
   <description>
     <p>
-      Rune Client for T3 Code (unofficial) is an open-source desktop app for coding agents. Work with your
+      T3 Code Rune is an unofficial, open-source desktop app for coding agents, not made
+      or endorsed by T3 Tools, Inc. Work with your
       existing agent subscriptions, review code changes, and run commands in
       your projects.
     </p>
@@ -18,10 +19,10 @@
       Connect from desktop, web, or mobile to continue working remotely.
     </p>
   </description>
-  <launchable type="desktop-id">io.github.vkpdeveloper.runeclient.desktop</launchable>
-  <icon type="stock">io.github.vkpdeveloper.runeclient</icon>
+  <launchable type="desktop-id">io.github.vkpdeveloper.t3coderune.desktop</launchable>
+  <icon type="stock">io.github.vkpdeveloper.t3coderune</icon>
   <provides>
-    <binary>rune-client</binary>
+    <binary>t3-code-rune</binary>
   </provides>
   <categories>
     <category>Development</category>

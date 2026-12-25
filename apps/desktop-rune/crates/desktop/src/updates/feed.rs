@@ -202,7 +202,7 @@ pub(super) enum Policy {
 pub(super) fn policy() -> Policy {
     let blocked = |path: &str| {
         Policy::Off(format!(
-            "Updates are off because Rune Client cannot use the managed policy at {path}. Contact your administrator."
+            "Updates are off because T3 Code Rune cannot use the managed policy at {path}. Contact your administrator."
         ))
     };
     // This build reads the file only. A policy deployed another way turns updates off, since
@@ -256,7 +256,7 @@ fn read_policy(bytes: &[u8]) -> Option<Policy> {
         return None;
     }
     let Some(updates) = document.pointer("/limits/updates") else { return Some(Policy::Open) };
-    let message = format!("{organization} manages Rune Client updates.");
+    let message = format!("{organization} manages T3 Code Rune updates.");
     match updates.get("mode")?.as_str()? {
         "off" => Some(Policy::Off(message)),
         "auto" => {
@@ -334,7 +334,7 @@ mod tests {
         let head = r#""schemaVersion":1,"organization":"Acme""#;
         assert_eq!(read(&format!("{{{head}}}")), Some(Policy::Open));
         let off = read(&format!(r#"{{{head},"limits":{{"updates":{{"mode":"off"}}}}}}"#));
-        assert_eq!(off, Some(Policy::Off("Acme manages Rune Client updates.".into())));
+        assert_eq!(off, Some(Policy::Off("Acme manages T3 Code Rune updates.".into())));
         assert_eq!(read(&format!(r#"{{{head},"remote":{{"url":"https://x"}}}}"#)), None);
         assert_eq!(read(&format!(r#"{{{head},"limits":{{"updates":{{"mode":"later"}}}}}}"#)), None);
         assert_eq!(read("not json"), None);

@@ -42,7 +42,7 @@ pub fn on_server(app: &mut App, tx: &mut Tx, before: &ServerStatus) {
 
 fn failed(app: &App) {
     let Some((id, failure)) = failure(app) else { return };
-    let title = t3_prefs::t(app, "Rune Client could not start", &[]);
+    let title = t3_prefs::t(app, "T3 Code Rune could not start", &[]);
     Dialog::new(FAILED, title).width(600.0).build(app, |dialog| {
         let c = &app.colors;
         let reason = failure.reason.show(app);

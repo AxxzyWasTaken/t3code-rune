@@ -171,7 +171,7 @@ fn blocked(app: &App, own: &ConnectionInfo) -> El {
     let unsupported =
         failure.is_some_and(|it| it.kind == FailureKind::Blocked(Blocked::Unsupported));
     let (title, again) = match () {
-        () if broken => (t(app, "Rune Client could not start", &[]), "Try again"),
+        () if broken => (t(app, "T3 Code Rune could not start", &[]), "Try again"),
         () => (own.status.title(app), if unsupported { "Try again" } else { "Retry now" }),
     };
     let environments = Button::new(t(app, "Open Environments", &[]))
@@ -187,7 +187,7 @@ fn stuck(app: &App) -> El {
         .key("start-reload")
         .size(ButtonSize::Md)
         .on_press(reload);
-    let reason = t(app, "Rune Client could not confirm this workspace.", &[]);
+    let reason = t(app, "T3 Code Rune could not confirm this workspace.", &[]);
     message(app, "stuck", t(app, "Still connecting", &[]), Some(reason), vec![reload])
 }
 

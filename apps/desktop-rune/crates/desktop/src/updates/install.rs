@@ -75,7 +75,7 @@ impl Download {
 /// An AppImage is staged beside the one it replaces, since a rename only works on one disk.
 fn staging(kind: Kind) -> Result<PathBuf, String> {
     if kind == Kind::AppImage {
-        let image = app_image().ok_or("Rune Client no longer runs from its AppImage.")?;
+        let image = app_image().ok_or("T3 Code Rune no longer runs from its AppImage.")?;
         let name = image.file_name().unwrap_or_default().to_string_lossy();
         return Ok(image.with_file_name(format!(".{name}.next")));
     }
@@ -151,7 +151,7 @@ pub(super) fn install(download: &Download, kind: Kind) -> Result<Next, String> {
     let path = &download.path;
     match kind {
         Kind::AppImage => {
-            let image = app_image().ok_or("Rune Client no longer runs from its AppImage.")?;
+            let image = app_image().ok_or("T3 Code Rune no longer runs from its AppImage.")?;
             fs::rename(path, image).map_err(|error| error.to_string())?;
             Ok(Next::Relaunch)
         }

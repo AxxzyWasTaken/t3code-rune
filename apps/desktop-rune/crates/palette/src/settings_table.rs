@@ -189,7 +189,7 @@ pub const SETTINGS: &[Setting] = &[
     all("Show mouse presses in recordings", "browser", "browser preview clicks buttons drag overlay capture"),
     all("Open links in", "browser", "links default browser in-app external open"),
     all("Search engine", "browser", "address bar duckduckgo google bing brave kagi ecosia custom url"),
-    all("Open pull requests in Rune Client", "diffs", "pr commit links GitHub GitLab Bitbucket Azure DevOps Forgejo browser external click default pull request view panel"),
+    all("Open pull requests in T3 Code Rune", "diffs", "pr commit links GitHub GitLab Bitbucket Azure DevOps Forgejo browser external click default pull request view panel"),
     all("Automatically pull", "source-control", "auto pull default branch current checkout fast forward upstream"),
     all("Remove agent credits when merging", "source-control", "pull request GitHub GitLab Bitbucket Azure DevOps Forgejo squash co-authored-by attribution claude codex generated"),
     all("Default merge method", "source-control", "pull request merge squash rebase last selected"),

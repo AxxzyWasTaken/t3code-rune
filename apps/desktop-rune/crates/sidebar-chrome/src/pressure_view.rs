@@ -84,7 +84,7 @@ fn explanation(app: &App, kind: Kind, pressure: Option<&Pressure>) -> String {
         },
         Kind::Disk => match pressure.and_then(|pressure| pressure.disk_free_bytes) {
             Some(free) => {
-                let source = "{free} left where Rune Client keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.";
+                let source = "{free} left where T3 Code Rune keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.";
                 return t(app, source, &[("free", tr(app).bytes(free).into())]);
             }
             None => "Agents fail once the disk is full. Remove worktrees you no longer need.",
@@ -102,12 +102,12 @@ fn mac_memory(pressure: &Pressure) -> Option<&MacMemory> {
 fn mac_words(app: &App, memory: &MacMemory) -> String {
     match memory.agent_bytes {
         Some(bytes) => {
-            let source = "Local agents and their tools use about {usage}. macOS can include this in Rune Client’s memory total.";
+            let source = "Local agents and their tools use about {usage}. macOS can include this in T3 Code Rune’s memory total.";
             t(app, source, &[("usage", tr(app).bytes(bytes).into())])
         }
         None => t(
             app,
-            "macOS can include local agents and their tools in Rune Client’s memory total.",
+            "macOS can include local agents and their tools in T3 Code Rune’s memory total.",
             &[],
         ),
     }

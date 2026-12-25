@@ -172,7 +172,7 @@ fn pick_model(
 fn place(app: &mut App, tx: &mut Tx, thread: &ThreadRef, asked: &Asked, note: Option<String>) {
     if asked.hidden > 0 {
         let title = t(app, "This prompt had hidden characters, it may be malicious", &[]);
-        let text = "{count, plural, one {Rune Client removed {count} hidden character. Read the prompt before you send it.} other {Rune Client removed {count} hidden characters. Read the prompt before you send it.}}";
+        let text = "{count, plural, one {T3 Code Rune removed {count} hidden character. Read the prompt before you send it.} other {T3 Code Rune removed {count} hidden characters. Read the prompt before you send it.}}";
         let text = t(app, text, &[("count", asked.hidden.into())]);
         toast(app, tx, Toast::warning(title).description(text).persistent());
     }

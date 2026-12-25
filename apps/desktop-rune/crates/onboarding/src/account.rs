@@ -34,7 +34,7 @@ pub fn is_asked(app: &App) -> bool {
 
 pub fn page(app: &App, cx: &mut Cx<App>) -> El {
     let c = &app.colors;
-    let title = text(t(app, "Welcome to Rune Client", &[]));
+    let title = text(t(app, "Welcome to T3 Code Rune", &[]));
     let words = text(t(app, "Sign in below for the best experience", &[]));
     let buttons = t3_cloud::sign_in_buttons(app)
         .map(|buttons| buttons.key("sign-in-ways").transition(motion::swap()));

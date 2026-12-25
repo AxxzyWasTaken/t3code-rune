@@ -106,7 +106,7 @@ pub fn sample(app: &App) -> El {
             if playing.is_some() {
                 return reader::stop(app);
             }
-            let words = "This is Rune Client. Your agent’s response is ready to read aloud.";
+            let words = "This is T3 Code Rune. Your agent’s response is ready to read aloud.";
             let words = t(app, words, &[]);
             reader::read_from(app, tx, SAMPLE, &words, 0);
         });
