@@ -4,6 +4,7 @@
 //! [`focus`] and [`new_thread`], or without depending on it through `intent::InsertText` and
 //! `intent::AddContext`.
 
+mod anywhere;
 mod balance;
 mod clones;
 mod commands;
@@ -35,6 +36,7 @@ use rune::{Live, TextEdit, Tx};
 use t3_core::{App, EnvironmentId, Route, Slot, ThreadRef, intent};
 use t3_prefs::client;
 
+pub use anywhere::{paste_anywhere, type_anywhere};
 use draft::Draft;
 pub use reply::{lead, reply_to};
 pub use saved::save_all as save_drafts;
@@ -69,6 +71,8 @@ pub(crate) struct Composer {
     pub rich: bool,
     /// Shown for the moment before a thread's draft exists.
     pub blank: TextEdit,
+    /// Whether something covers a thread's composer, see [`covered_when`].
+    pub covered: Option<fn(&App, &ThreadRef) -> bool>,
 }
 
 #[derive(Default)]
@@ -97,6 +101,11 @@ impl Composer {
 
 fn keeps_machine(app: &App, thread: &ThreadRef) -> bool {
     t3_attachments::count(app, thread) > 0 || secrets::has_any(app, thread)
+}
+
+/// Tells when the side panel covers a thread's composer, which then takes no keys meant for nobody.
+pub fn covered_when(app: &mut App, covered: fn(&App, &ThreadRef) -> bool) {
+    app.get_mut::<Composer>().covered = Some(covered);
 }
 
 pub fn register(app: &mut App) {

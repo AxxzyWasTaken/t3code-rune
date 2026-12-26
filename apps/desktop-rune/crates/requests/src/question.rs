@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rune::{
-    Color, Cursor, El, Key, KeyEvent, ScrollSpec, Spring, SpringPair, Transition, Tx, col, el, row,
-    text,
+    ClipboardContent, Color, Cursor, El, Key, KeyEvent, ScrollSpec, Spring, SpringPair, Transition,
+    Tx, col, el, row, text,
 };
 use rune_kit::Markdown;
 use t3_core::{App, ThreadRef};
@@ -142,6 +142,58 @@ pub fn take_focus(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     if let Some(ask) = first(app, thread).filter(|_| !tx.text_focused()) {
         focus_page(app, tx, &ask);
     }
+}
+
+/// Whether the question as a whole has the focus, as it does when it comes. No control in it wants
+/// the letters then.
+pub fn has_focus(app: &App, tx: &Tx, thread: &ThreadRef) -> bool {
+    first(app, thread).is_some_and(|ask| tx.focused() == Some(&*section_key(&ask.key.1)))
+}
+
+/// Types into the answer on show, but leaves the numbers of its options alone.
+pub fn type_answer(app: &mut App, tx: &mut Tx, thread: &ThreadRef, typed: &str) -> bool {
+    let picks = |question: &Question| {
+        typed.parse().is_ok_and(|number: usize| (1..=question.options.len()).contains(&number))
+    };
+    let Some((ask, question)) = writable(app, thread).filter(|(_, it)| !picks(it)) else {
+        return false;
+    };
+    append(app, tx, &ask, &question, typed);
+    true
+}
+
+/// Pastes at the end of the answer on show.
+pub fn paste_answer(app: &mut App, tx: &mut Tx, thread: &ThreadRef, content: &ClipboardContent) {
+    let Some((ask, question)) = writable(app, thread) else { return };
+    let edit = &mut ask.state(app).asking.draft_mut(&question).text;
+    edit.set_caret(edit.text.len());
+    let holds_keys = crate::pasted::holds_keys(app, thread);
+    let hidden = holds_keys && ask.state(app).asking.paste(&question, content.text());
+    append(app, tx, &ask, &question, if hidden { "" } else { content.text() });
+}
+
+/// Adds words at the end of an answer, and puts the cursor after them.
+fn append(app: &mut App, tx: &mut Tx, ask: &Ask, question: &Question, words: &str) {
+    let asking = &mut ask.state(app).asking;
+    let edit = &mut asking.draft_mut(question).text;
+    edit.set_caret(edit.text.len());
+    if !words.is_empty() {
+        edit.insert(words);
+        asking.typed(question);
+    }
+    tx.focus_when_shown(answer_key(question), false);
+    tx.animated();
+}
+
+/// The question on show, when words can answer it now.
+fn writable(app: &mut App, thread: &ThreadRef) -> Option<(Ask, Question)> {
+    let ask = first(app, thread)?;
+    if ask.is_sent(app) || !is_answerable(app, &ask) {
+        return None;
+    }
+    let answered = ask.state(app);
+    let question = answered.asking.current(answered.questions())?.clone();
+    (takes_text(&question) && !answered.asking.collapsed).then_some((ask, question))
 }
 
 /// Number keys, Return and Escape while no field has the focus.

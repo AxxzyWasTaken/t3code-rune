@@ -106,6 +106,7 @@ fn connect(app: &mut App) {
         t3_store::forget_environment(app, tx, &removed.0);
     });
     t3_desktop::set_snapshot_target(app, t3_composer::current);
+    t3_composer::covered_when(app, t3_right_panel::is_maximized);
     app.on::<t3_desktop::WindowClosed>(|app, _, _| {
         t3_composer::save_drafts(app);
         t3_file_preview::flush_all(app);
@@ -127,6 +128,7 @@ fn connect(app: &mut App) {
 
 fn view(app: &App, cx: &mut Cx<App>) -> El {
     t3_settings_appearance::library::themed(app, cx, |cx| window(app, cx))
+        .on_paste_content(t3_composer::paste_anywhere)
 }
 
 fn window(app: &App, cx: &mut Cx<App>) -> El {

@@ -21,6 +21,7 @@ use t3_ui::{motion, separator};
 use state::Requests;
 
 pub use approval_text::spelled_out;
+pub use question::{has_focus, paste_answer, type_answer};
 
 pub fn register(app: &mut App) {
     app.insert(Requests::default());
