@@ -1,5 +1,6 @@
 //! One environment's projects and threads: the compact shell stream, decoded and applied.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -48,6 +49,7 @@ pub struct Shell {
     shown: BTreeMap<Id, Arc<Thread>>,
     archived: Option<BTreeMap<Id, Arc<Thread>>>,
     overlays: Vec<Overlay>,
+    children: OnceCell<BTreeMap<Id, Vec<Id>>>,
     /// Only these children can raise a request on an ancestor.
     asking: BTreeSet<Id>,
     pub(crate) child_requests: BTreeMap<Id, ChildRequest>,
@@ -348,6 +350,26 @@ impl Shell {
         self.threads.iter().map(|(id, thread)| self.shown.get(id).unwrap_or(thread))
     }
 
+    /// Share the scan across the requests view, thread details and recursive agent lists.
+    pub(crate) fn children(&self, parent: &str) -> Vec<&Arc<Thread>> {
+        let index = self.children.get_or_init(|| {
+            let mut index = BTreeMap::<Id, Vec<Id>>::new();
+            for thread in self.threads() {
+                if let Some(parent) = &thread.lineage.parent_thread_id
+                    && !thread.is_archived()
+                {
+                    index.entry(parent.clone()).or_default().push(thread.id.clone());
+                }
+            }
+            index
+        });
+        let Some(ids) = index.get(parent) else { return Vec::new() };
+        let mut children: Vec<_> = ids.iter().filter_map(|id| self.thread(id)).collect();
+        children
+            .sort_unstable_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
+        children
+    }
+
     /// None until [`crate::load_archived`] has run.
     pub fn archived(&self) -> Option<impl ExactSizeIterator<Item = &Arc<Thread>>> {
         Some(self.archived.as_ref()?.values())
@@ -561,6 +583,8 @@ impl Shell {
     }
 
     fn settle_overlays(&mut self) {
+        // Both server changes and optimistic edits can move or archive a child.
+        self.children.take();
         self.overlays.retain(|it| it.sequence.is_none_or(|sequence| sequence > self.sequence));
         self.revision = next_revision();
         let mut before = std::mem::take(&mut self.shown);
