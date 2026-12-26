@@ -301,7 +301,7 @@ pub fn menu(app: &App, key: &str, trigger: El, fill: impl FnOnce(Menu) -> Menu) 
         });
     show(app, inner, |layer| {
         let trigger = kit.build(&app.kit, layer);
-        grow_from_trigger(layer);
+        fade_popups(layer);
         trigger
     })
 }
@@ -323,7 +323,7 @@ pub fn context_menu(app: &App, key: &str, area: El, fill: impl FnOnce(Menu) -> M
             .on_close_tx(move |app: &mut App, tx: &mut Tx| crate::state::close(app, tx, &closing));
         show(app, inner, |layer| {
             kit.build_overlay(&app.kit, layer);
-            grow_from_trigger(layer);
+            fade_popups(layer);
         });
     }
     let key = key.to_owned();
@@ -340,8 +340,7 @@ pub fn open_menu_at(app: &mut App, tx: &mut Tx, key: &str, point: [f32; 2]) {
     crate::state::open(app, tx, key);
 }
 
-/// The kit shows popups at once; the app's grow out of what opened them.
-pub(crate) fn grow_from_trigger(layer: &mut Vec<El>) {
+pub(crate) fn fade_popups(layer: &mut Vec<El>) {
     let popups = std::mem::take(layer);
     layer.extend(
         popups.into_iter().map(|popup| popup.transition(motion::overlay()).animated_changes()),
