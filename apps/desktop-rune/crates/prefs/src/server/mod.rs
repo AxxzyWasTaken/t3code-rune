@@ -162,6 +162,46 @@ pub fn config<'a>(app: &'a App, environment: &str) -> Option<&'a Map<String, Val
     server(app, environment).filter(|server| server.loaded).map(|server| &server.config)
 }
 
+/// The bundled server gives the same Homebrew example on every platform.
+pub fn install_hint<'a>(app: &App, environment: &str, provider: &'a Value) -> Option<&'a str> {
+    let hint = provider["installHint"].as_str()?;
+    let platform = config(app, environment).and_then(|config| config.get("environment"));
+    if provider["kind"] == "github"
+        && hint.contains("brew install gh")
+        && platform.is_some_and(|env| env["platform"]["os"] == "windows")
+    {
+        return Some("Install GitHub CLI from https://cli.github.com/");
+    }
+    Some(hint)
+}
+
+/// Windows marks hidden folders with attributes that filesystem.browse does not return.
+/// Only look up paths from this computer, never paths supplied by a remote server.
+pub fn visible_folders<'a>(
+    environment: &str,
+    answer: &'a Value,
+) -> impl Iterator<Item = &'a Value> {
+    let entries = answer["entries"].as_array().into_iter().flatten();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const HIDDEN_OR_SYSTEM: u32 = 0x2 | 0x4;
+        let local = is_local(environment);
+        entries.filter(move |entry| {
+            !local
+                || !entry["fullPath"]
+                    .as_str()
+                    .and_then(|path| std::fs::symlink_metadata(path).ok())
+                    .is_some_and(|meta| meta.file_attributes() & HIDDEN_OR_SYSTEM != 0)
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = environment;
+        entries
+    }
+}
+
 /// Whether a machine has a folder for threads without a project.
 pub fn has_scratch(app: &App, environment: &str) -> bool {
     config(app, environment)

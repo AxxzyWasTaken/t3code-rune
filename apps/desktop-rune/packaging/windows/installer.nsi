@@ -1,5 +1,5 @@
 ; Installs for the current user, without administrator rights.
-; /S is silent. The app updates itself with /S --force-run --updated.
+; /S is silent, except for updates from older apps that also pass --updated.
 
 Unicode true
 !include "MUI2.nsh"
@@ -12,7 +12,10 @@ Unicode true
 !define CLASSES "Software\Classes"
 !define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\${ID}"
 
+Var Updating
+Var Installing
 Name "T3 Code Rune"
+AllowSkipFiles off
 OutFile "${SETUP}"
 InstallDir "$LOCALAPPDATA\Programs\${FOLDER}"
 InstallDirRegKey HKCU "${UNINSTALL}" "InstallLocation"
@@ -31,14 +34,66 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 T3 Tools Inc. and contribut
 !define MUI_ICON "${FILES}\icon.ico"
 !define MUI_UNICON "${FILES}\icon.ico"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\t3code.exe"
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW ShowProgress
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipUpdateFinish
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
-; Waits until nothing runs from the folder. An updating app is still closing its server.
-; Never ends a program itself: agents may be at work in it.
+; Keep the handle until process exit, including the Finish page. A duplicate must
+; never get as far as checking files, even when the first copy has no window.
+!macro SingleSetup
+  System::Call 'kernel32::CreateMutexW(p 0, i 0, w "Local\${ID}.setup") p.r0 ?e'
+  Pop $1
+  ${If} $0 == 0
+  ${OrIf} $1 == 183 ; ERROR_ALREADY_EXISTS
+    ; Modern UI appends a space to the dialog caption.
+    FindWindow $0 "#32770" "T3 Code Rune Setup "
+    ${If} $0 == 0
+      FindWindow $0 "#32770" "T3 Code Rune Uninstall "
+    ${EndIf}
+    ${If} $0 != 0
+      System::Call 'user32::ShowWindow(p r0, i 9)'
+      System::Call 'user32::GetLastActivePopup(p r0) p.r0'
+      System::Call 'user32::SetForegroundWindow(p r0)'
+    ${EndIf}
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
+!macroend
+
+Function .onInit
+  !insertmacro SingleSetup
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "--updated" $1
+  ${IfNot} ${Errors}
+    StrCpy $Updating 1
+    SetSilent normal
+    SetAutoClose true
+  ${EndIf}
+FunctionEnd
+
+Function un.onInit
+  !insertmacro SingleSetup
+FunctionEnd
+
+Function ShowProgress
+  ${If} $Updating == 1
+    !insertmacro MUI_HEADER_TEXT "Updating T3 Code Rune" "The app will reopen when the update finishes."
+  ${EndIf}
+FunctionEnd
+
+Function SkipUpdateFinish
+  ${If} $Updating == 1
+    Abort
+  ${EndIf}
+FunctionEnd
+
+; Manual installs explain a lock immediately. During an update the app is
+; still closing its server, so give it time to exit without interrupting it.
 !macro WaitFor FILE
   StrCpy $1 0
   ${DoWhile} ${FileExists} "${FILE}"
@@ -48,17 +103,20 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 T3 Tools Inc. and contribut
       FileClose $0
       ${ExitDo}
     ${EndIf}
-    IntOp $1 $1 + 1
-    ${If} $1 >= 60
-      ${If} ${Silent}
-        SetErrorLevel 2
-        Quit
+    ${If} $Updating == 1
+    ${OrIf} ${Silent}
+      ${If} $1 < 60
+        ${If} $1 == 0
+          DetailPrint "Waiting for T3 Code Rune to close..."
+        ${EndIf}
+        Sleep 500
+        IntOp $1 $1 + 1
+        ${Continue}
       ${EndIf}
-      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "T3 Code Rune is still running. Quit it, then try again." IDRETRY +2
-      Quit
-      StrCpy $1 0
     ${EndIf}
-    Sleep 500
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "T3 Code Rune is still running. Quit it, then try again." /SD IDCANCEL IDRETRY +3
+    SetErrorLevel 2
+    Quit
   ${Loop}
 !macroend
 
@@ -66,12 +124,47 @@ Section "Install"
   !insertmacro WaitFor "$INSTDIR\t3code.exe"
   !insertmacro WaitFor "$INSTDIR\resources\node.exe"
 
-  ; Files an older version left behind would stay next to the new server's.
-  RMDir /r "$INSTDIR\resources"
-  SetOutPath "$INSTDIR"
+  ; The new executable can explain an early launch before the server is ready.
+  ; Replace it before touching the old server in case Windows still has it locked.
+  System::Call 'kernel32::CreateMutexW(p 0, i 0, w "Local\${ID}.installing") p.s'
+  Pop $Installing
+  ${If} $Installing == 0
+    Abort "Could not start setup."
+  ${EndIf}
+  RMDir /r "$INSTDIR\.rune-next"
+  SetOutPath "$INSTDIR\.rune-next"
   File "${FILES}\t3code.exe"
-  File "${FILES}\icon.ico"
+  ; Never expose an executable that is still being extracted. MOVEFILE_REPLACE_EXISTING
+  ; fails without disturbing the installed copy if it was opened during extraction.
+  replace:
+  System::Call 'kernel32::MoveFileExW(w "$INSTDIR\.rune-next\t3code.exe", w "$INSTDIR\t3code.exe", i 1) i.r0'
+  ${If} $0 == 0
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Could not replace T3 Code Rune. Close the app and try again." /SD IDCANCEL IDRETRY replace
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
+
+  ; Unpack alongside the working server. Cancellation or an extraction error
+  ; must not leave a partially written resources directory.
   File /r "${FILES}\resources"
+  SetOutPath "$INSTDIR"
+  RMDir /r "$INSTDIR\.rune-previous"
+  ${If} ${FileExists} "$INSTDIR\resources\*.*"
+    ClearErrors
+    Rename "$INSTDIR\resources" "$INSTDIR\.rune-previous"
+    IfErrors failed
+  ${EndIf}
+  ClearErrors
+  Rename "$INSTDIR\.rune-next\resources" "$INSTDIR\resources"
+  ${If} ${Errors}
+    Rename "$INSTDIR\.rune-previous" "$INSTDIR\resources"
+    failed:
+    MessageBox MB_ICONSTOP "Could not replace the server files. Close T3 Code Rune and run setup again." /SD IDOK
+    Abort
+  ${EndIf}
+  RMDir "$INSTDIR\.rune-next"
+  RMDir /r "$INSTDIR\.rune-previous"
+  File "${FILES}\icon.ico"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   CreateShortCut "$SMPROGRAMS\T3 Code Rune.lnk" "$INSTDIR\t3code.exe" "" "$INSTDIR\icon.ico"
@@ -96,10 +189,12 @@ Section "Install"
   WriteRegDWORD HKCU "${UNINSTALL}" "EstimatedSize" $0
   WriteRegDWORD HKCU "${UNINSTALL}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL}" "NoRepair" 1
+  System::Call 'kernel32::CloseHandle(p $Installing)'
 SectionEnd
 
 Function .onInstSuccess
-  ${If} ${Silent}
+  ${If} $Updating == 1
+  ${OrIf} ${Silent}
     ${GetParameters} $0
     ClearErrors
     ${GetOptions} $0 "--force-run" $1
@@ -113,6 +208,10 @@ Section "Uninstall"
   !insertmacro WaitFor "$INSTDIR\t3code.exe"
   !insertmacro WaitFor "$INSTDIR\resources\node.exe"
 
+  Delete "$PROFILE\.t3-code-rune\userdata\rune-updates\update.exe"
+  RMDir "$PROFILE\.t3-code-rune\userdata\rune-updates"
+  RMDir /r "$INSTDIR\.rune-next"
+  RMDir /r "$INSTDIR\.rune-previous"
   Delete "$SMPROGRAMS\T3 Code Rune.lnk"
   Delete "$INSTDIR\t3code.exe"
   Delete "$INSTDIR\icon.ico"

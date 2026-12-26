@@ -9,7 +9,7 @@ Download a package from [Releases](https://github.com/vkpdeveloper/t3code-rune/r
 
 - **Linux x64** (Ubuntu 24.04 or compatible) - Run `sudo apt install ./t3-code-rune-*.deb` or make the AppImage executable with `chmod +x *.AppImage` and open it.
 - **Mac with Apple silicon** - Open the DMG and drag the app to Applications. Builds without a Developer ID may be blocked. If you trust the download, try opening it once, then choose **System Settings > Privacy & Security > Open Anyway**.
-- **Windows x64** - Run the installer. Windows may warn that the publisher is unknown.
+- **Windows x64** - Run the unsigned .exe installer. If SmartScreen warns about an unknown publisher, verify that the file came from this repository’s Releases page. If you trust it, select **More info** and then **Run anyway**.
 
 The app downloads new versions from Releases by itself and asks you to restart. To turn that off, open **Settings > About > Automatic updates**. Versions before 0.1.3 do not update, so install a newer one by hand once.
 

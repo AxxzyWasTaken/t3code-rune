@@ -140,8 +140,10 @@ jobs:
         if: matrix.target == 'windows-x64'
         run: |
           # No console window, and nothing a fresh Windows does not have.
-          llvm-readobj --file-headers --coff-imports apps/desktop-rune/target/x86_64-pc-windows-msvc/release/t3code.exe > "$RUNNER_TEMP/program.txt"
+          llvm-readobj --file-headers --coff-imports --coff-resources apps/desktop-rune/target/x86_64-pc-windows-msvc/release/t3code.exe > "$RUNNER_TEMP/program.txt"
           grep -q IMAGE_SUBSYSTEM_WINDOWS_GUI "$RUNNER_TEMP/program.txt"
+          grep -q 'Type: GROUP_ICON' "$RUNNER_TEMP/program.txt"
+          grep -q 'Type: VERSIONINFO' "$RUNNER_TEMP/program.txt"
           ! grep -iE 'Name: (vcruntime|msvcp|api-ms-win-crt)' "$RUNNER_TEMP/program.txt"
       - name: Build pinned server
         run: scripts/build-server.sh
@@ -191,4 +193,6 @@ jobs:
       - name: Publish installers
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" out/* --verify-tag --repo "$GITHUB_REPOSITORY" --generate-notes
+        run: |
+          gh release create "$GITHUB_REF_NAME" out/* --verify-tag --repo "$GITHUB_REPOSITORY" --generate-notes \
+            --notes '**Windows** The .exe installer is unsigned. If SmartScreen warns about an unknown publisher, verify the file came from this release. If you trust it, select **More info** and then **Run anyway**.'

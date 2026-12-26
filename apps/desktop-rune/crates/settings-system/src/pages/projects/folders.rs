@@ -417,9 +417,11 @@ fn browse(app: &mut App) {
         let Some(adding) = current else { return };
         match answer {
             Ok(answer) => {
-                let entries = answer["entries"].as_array().into_iter().flatten();
-                adding.entries =
-                    Some(entries.filter_map(|entry| Entry::deserialize(entry).ok()).collect());
+                adding.entries = Some(
+                    t3_prefs::server::visible_folders(&adding.member.environment, &answer)
+                        .filter_map(|entry| Entry::deserialize(entry).ok())
+                        .collect(),
+                );
                 adding.parent = answer["parentPath"].as_str().map(str::to_owned);
             }
             Err(error) => adding.error = Some(error),

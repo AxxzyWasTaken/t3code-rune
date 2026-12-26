@@ -65,7 +65,7 @@ pub fn ask(app: &mut App, environment: &EnvironmentId) {
         input["cwd"] = json!(place.folder);
     }
     app.call(environment, "filesystem.browse", input, move |app, _, answer| {
-        let folder = read(answer);
+        let folder = read(&key.0, answer);
         let current = wanted(palette(app).typed()) == key.1;
         let listing = &mut palette_mut(app).listing;
         if let (Folder::Known(names), true) = (&folder, current) {
@@ -78,12 +78,13 @@ pub fn ask(app: &mut App, environment: &EnvironmentId) {
     });
 }
 
-fn read(answer: Result<Value, RpcError>) -> Folder {
+fn read(environment: &str, answer: Result<Value, RpcError>) -> Folder {
     match answer {
-        Ok(value) => {
-            let entries = value["entries"].as_array().into_iter().flatten();
-            Folder::Known(entries.filter_map(|it| Some(it["name"].as_str()?.to_owned())).collect())
-        }
+        Ok(value) => Folder::Known(
+            server::visible_folders(environment, &value)
+                .filter_map(|it| Some(it["name"].as_str()?.to_owned()))
+                .collect(),
+        ),
         Err(RpcError::Failed(error)) if error["pathMissing"] == true => Folder::Missing,
         Err(error) => Folder::Failed(error.to_string()),
     }

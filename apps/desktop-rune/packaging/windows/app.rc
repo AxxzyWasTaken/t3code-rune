@@ -1,0 +1,25 @@
+1 ICON "../../assets/icon.ico"
+
+1 VERSIONINFO
+FILEVERSION NUMBERS
+PRODUCTVERSION NUMBERS
+FILEOS 0x40004
+FILETYPE 1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "T3 Code Rune contributors"
+      VALUE "FileDescription", "T3 Code Rune"
+      VALUE "FileVersion", VERSION
+      VALUE "OriginalFilename", "t3code.exe"
+      VALUE "ProductName", "T3 Code Rune"
+      VALUE "ProductVersion", VERSION
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
