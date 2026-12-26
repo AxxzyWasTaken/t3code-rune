@@ -183,7 +183,7 @@ pub fn insert(app: &mut App, tx: &mut Tx, thread: &ThreadRef, text: &str) {
 }
 
 pub fn focus(app: &App, tx: &mut Tx, thread: &ThreadRef) {
-    if !read_only(app, thread) && !t3_requests::waiting(app, thread) {
+    if !read_only(app, thread) && !asks(app, thread) {
         tx.focus_when_shown(view::field_key(thread), false);
     }
 }
@@ -276,6 +276,15 @@ fn provider_agent<'a>(app: &'a App, thread: &ThreadRef) -> Option<&'a t3_store::
 
 fn read_only(app: &App, thread: &ThreadRef) -> bool {
     provider_agent(app, thread).is_some()
+}
+
+/// Whether a request takes the place of the message box, or will once the conversation is here.
+fn asks(app: &App, thread: &ThreadRef) -> bool {
+    let store = app.get::<t3_store::Store>();
+    if store.detail(thread).is_some_and(|detail| detail.is_loaded()) {
+        return t3_requests::waiting(app, thread);
+    }
+    store.thread(thread).is_some_and(|thread| thread.pending_runtime_request.is_some())
 }
 
 fn focused(app: &App, tx: &Tx) -> Option<ThreadRef> {

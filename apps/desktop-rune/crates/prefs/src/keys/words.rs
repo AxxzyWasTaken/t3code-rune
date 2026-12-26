@@ -89,6 +89,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("thread.editQueuedMessage", "Edit the last queued message"),
     ("thread.previous", "Go to the previous thread"),
     ("thread.next", "Go to the next thread"),
+    ("thread.nextWaiting", "Go to the next agent waiting for you"),
     ("thread.previousTurn", "Go to the previous prompt"),
     ("thread.nextTurn", "Go to the next prompt"),
     ("thread.recent.next", "Go to the next recent thread"),

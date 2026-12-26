@@ -24,7 +24,7 @@ use t3_sidebar_row::{Leaving, SelectThread, SelectionMenu};
 use t3_store::ShellChanged;
 use t3_thread_find::search::ThreadMenu;
 
-pub use navigate::is_reopening;
+pub use navigate::{is_reopening, waiting_threads};
 use state::Sidebar;
 
 pub fn register(app: &mut App) {
@@ -56,6 +56,7 @@ pub fn register(app: &mut App) {
     app.on::<ThreadMenu>(|app, tx, it| t3_sidebar_row::open_menu(app, tx, &it.thread, it.point));
     app.command("thread.previous", |app, tx| navigate::move_by(app, tx, false));
     app.command("thread.next", |app, tx| navigate::move_by(app, tx, true));
+    app.command("thread.nextWaiting", navigate::go_to_waiting);
     app.command("thread.jump.1", |app, tx| navigate::jump(app, tx, 0));
     app.command("thread.jump.2", |app, tx| navigate::jump(app, tx, 1));
     app.command("thread.jump.3", |app, tx| navigate::jump(app, tx, 2));

@@ -220,4 +220,28 @@ mod tests {
         assert_eq!(open(&rt), thread);
         assert_eq!(ChatPane::Side.thread(&rt.state), None);
     }
+    #[test]
+    fn the_jump_goes_round_the_agents_that_wait_and_leaves_the_message_box() {
+        let mut rt = start();
+        let busy = open(&rt);
+        rt.update(|app, tx| t3_composer::focus(app, tx, &busy));
+        rt.settle_all();
+        rt.update(|_, tx| assert!(tx.text_focused()));
+        // The longest wait first. Failed, finished and working ones need no answer.
+        for id in ["asking", "question", "asking"] {
+            command(&mut rt, "thread.nextWaiting");
+            assert_eq!(&*open(&rt).thread, id);
+            // A digit has to pick an answer, even while the conversation still loads.
+            rt.update(|_, tx| assert!(!tx.text_focused(), "{id}"));
+        }
+        // From the half the keyboard is in, not the page's own.
+        let asking = open(&rt);
+        command(&mut rt, "tabs.split");
+        assert_eq!(Split::thread(&rt.state), Some(&asking));
+        rt.update(|_, tx| tx.focus_when_shown(ChatPane::SIDE_KEY, false));
+        (0..10).for_each(|_| _ = rt.frame(0.016));
+        rt.update(|_, tx| assert!(ChatPane::focused(tx) == ChatPane::Side));
+        command(&mut rt, "thread.nextWaiting");
+        assert_eq!(&*open(&rt).thread, "question");
+    }
 }

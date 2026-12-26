@@ -148,6 +148,13 @@ impl Thread {
             .max()
     }
 
+    /// When what it waits for came up. The server gives no time for a guest's message or for what a
+    /// subagent asks.
+    pub fn waiting_since(&self) -> Timestamp {
+        let request = self.pending_runtime_request.as_ref().map(|request| request.created_at);
+        request.or(self.input_wanted_at()).unwrap_or(self.updated_at)
+    }
+
     /// A quiet check leaves the previous report in place. Older servers omit its time.
     pub fn result_at(&self) -> Option<Timestamp> {
         if matches!(self.status, Status::Interrupted | Status::Cancelled) {

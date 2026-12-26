@@ -188,12 +188,10 @@ fn active_environment(app: &App) -> Option<EnvironmentId> {
 
 /// Every rule in effect, lowest priority first.
 pub fn bindings(app: &App) -> Arc<[Binding]> {
-    let known = server_bindings(app);
-    if !client::settings(app).thread_tabs_enabled {
-        return known;
-    }
+    static RUNE: LazyLock<Vec<Binding>> = LazyLock::new(|| parsed(defaults::RUNE));
     static TABS: LazyLock<Vec<Binding>> = LazyLock::new(|| parsed(defaults::TABS));
-    known.iter().chain(&*TABS).cloned().collect()
+    let tabs: &[Binding] = if client::settings(app).thread_tabs_enabled { &TABS } else { &[] };
+    RUNE.iter().chain(&*server_bindings(app)).chain(tabs).cloned().collect()
 }
 
 fn server_bindings(app: &App) -> Arc<[Binding]> {
@@ -215,7 +213,7 @@ const OWN: [&str; 2] = ["composer.attach", "composer.toggleWorktree"];
 
 /// Whether the primary server can save a shortcut for a command.
 pub fn can_change(app: &App, command: &str) -> bool {
-    if defaults::TABS.iter().any(|(_, own, _)| *own == command) {
+    if defaults::RUNE.iter().chain(defaults::TABS).any(|(_, own, _)| *own == command) {
         return false;
     }
     !OWN.contains(&command) || server::primary_environment(app).is_none_or(|id| knows_own(app, &id))
