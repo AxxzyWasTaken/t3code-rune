@@ -167,6 +167,7 @@ struct Seen {
     tools: ToolCallVisibility,
     sending: Vec<Id>,
     setup: Option<(SetupPhase, bool, bool)>,
+    notes: Arc<[t3_bots::Note]>,
     print: u64,
 }
 
@@ -205,6 +206,7 @@ pub fn laid(app: &App, thread: &ThreadRef) -> Option<Rc<Laid>> {
         tools,
         sending: sending.iter().map(|message| message.id.clone()).collect(),
         setup: setup.map(|it| (it.phase, it.agent_started(), it.has_failed_stage())),
+        notes: t3_bots::notes(app, thread),
         print: 0,
     };
     let mut cache = timeline.laid.borrow_mut();
@@ -245,6 +247,7 @@ pub fn laid(app: &App, thread: &ThreadRef) -> Option<Rc<Laid>> {
         (before.print, before.toggles, before.tools) == (seen.print, seen.toggles, seen.tools)
             && before.sending == seen.sending
             && before.setup == seen.setup
+            && before.notes == seen.notes
             && laid.lead == lead
     });
     if same {
@@ -273,7 +276,7 @@ pub fn laid(app: &App, thread: &ThreadRef) -> Option<Rc<Laid>> {
         setup,
         toggled: toggled.unwrap_or(&none),
     };
-    let rows = derive::derive(&input);
+    let rows = derive::with_notes(derive::derive(&input), &seen.notes);
     let version = before.map_or(1, |(_, laid)| laid.version + 1);
     let turns = turns(app, thread, &rows);
     let laid = Rc::new(Laid { version, lead, rows, turns });

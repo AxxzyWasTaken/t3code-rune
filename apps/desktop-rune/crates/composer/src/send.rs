@@ -1,5 +1,7 @@
 //! Sending: to a thread, to a new one, or to several at once.
 
+mod tag;
+
 use std::time::Duration;
 
 use rune::Tx;
@@ -237,6 +239,7 @@ pub(crate) fn send_from_here(app: &mut App, tx: &mut Tx, thread: &ThreadRef, how
     let sent = Sent::take(app, tx, thread, attachments);
     match place {
         Some(place) => launch(app, tx, thread, sent, place, how),
+        None if tag::tag(app, tx, thread, &sent) => {}
         None => dispatch(app, tx, thread, sent, how),
     }
 }

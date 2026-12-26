@@ -10,6 +10,7 @@ mod details;
 mod dialogs;
 mod events;
 mod files;
+mod guests;
 mod header;
 mod list;
 mod model;
@@ -30,6 +31,7 @@ use std::collections::BTreeSet;
 use rune::{El, Tx};
 use t3_core::{App, EnvironmentId, Route, Slot, ThreadRef, intent};
 
+pub use guests::{Note, NotesChanged, here, note_row, notes};
 pub use list::section as sidebar_section;
 pub use started_by::{started_by_mark, started_by_tag};
 pub use t3_pets::{portrait, sheet_png as sheet};
@@ -38,6 +40,7 @@ use data::BotRef;
 
 pub fn register(app: &mut App) {
     data::register(app);
+    guests::register(app);
     app.insert(pets::Sheets::default());
     app.on::<intent::Navigate>(|app, tx, to| {
         data::navigated(app, tx, &to.0);

@@ -87,7 +87,7 @@ fn actions(app: &App, thread: &ThreadRef, at: &BotRef) -> El {
     })
 }
 
-fn stop(app: &mut App, at: &BotRef, thread: &ThreadRef) {
+pub fn stop(app: &mut App, at: &BotRef, thread: &ThreadRef) {
     if !state(app).unwatching.insert(thread.clone()) {
         return;
     }

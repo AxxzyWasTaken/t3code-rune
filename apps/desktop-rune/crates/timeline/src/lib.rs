@@ -53,6 +53,11 @@ pub fn register(app: &mut App) {
             tx.animated();
         }
     });
+    app.on_per_window::<t3_bots::NotesChanged>(|app, tx, t3_bots::NotesChanged(thread)| {
+        if let Some(pane) = showing(app, thread) {
+            place::refresh(app, tx, pane);
+        }
+    });
     app.on::<RevealItem>(|app, tx, it| place::reveal(app, tx, &it.thread, &it.item));
     app.on::<t3_timeline_work::Toggled>(|app, tx, it| {
         if it.open && showing(app, &it.thread).is_some() {

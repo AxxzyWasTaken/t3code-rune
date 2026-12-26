@@ -146,6 +146,8 @@ pub enum RowKind {
     Card {
         item: Id,
     },
+    /// The person asking one of their bots, or its answer.
+    BotNote(Arc<t3_bots::Note>),
 }
 
 impl RowKind {
@@ -289,6 +291,28 @@ pub fn derive(input: &Input) -> Vec<Row> {
         .into_iter()
         .partition(|entry| is_waiting_steer(entry) && entry.run() == unsettled.as_ref());
     setup::place(input, walk::rows(input, &entries, &steers))
+}
+
+/// Places bot notes, oldest first, among the rows by when they were posted. What goes on now has no
+/// time of its own and stays after them.
+pub fn with_notes(rows: Vec<Row>, notes: &[t3_bots::Note]) -> Vec<Row> {
+    let mut notes = notes.iter().peekable();
+    let mut placed = Vec::with_capacity(rows.len() + notes.len());
+    let line = |note: &t3_bots::Note| Row {
+        key: format!("bot-note:{}", note.id).into(),
+        run: None,
+        at: note.created_at,
+        kind: RowKind::BotNote(Arc::new(note.clone())),
+    };
+    for row in rows {
+        let is_now = matches!(row.kind, RowKind::Working { .. } | RowKind::Thinking { .. });
+        while let Some(note) = notes.next_if(|note| is_now || note.created_at <= row.at) {
+            placed.push(line(note));
+        }
+        placed.push(row);
+    }
+    placed.extend(notes.map(line));
+    placed
 }
 
 /// Leaves out what the settings hide, and replies that say nothing beside one that does.
