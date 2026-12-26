@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use rune::Tx;
-use t3_core::{App, EnvironmentId, intent};
+use t3_core::{App, EnvironmentId, Route, intent};
 use t3_prefs::{server, t, t_in};
 use t3_sidebar_chrome::{self as chrome, EnvironmentName, Member, ProjectGroup};
 use t3_store::Id;
@@ -74,6 +74,13 @@ impl Selection {
 pub fn register(app: &mut App) {
     app.on::<intent::Connected>(|app, tx, _| app.emit(tx, ScopeChanged));
     app.on::<intent::Disconnected>(|app, tx, _| app.emit(tx, ScopeChanged));
+    app.on::<chrome::OpenProjectSettings>(|app, tx, open| {
+        let wanted = Selection { project: open.0.clone(), ..Selection::default() };
+        if selection(app) != &wanted {
+            select(app, tx, wanted);
+        }
+        app.emit(tx, intent::Navigate(Route::Settings("projects")));
+    });
 }
 
 pub fn selection(app: &App) -> &Selection {
@@ -383,6 +390,30 @@ mod tests {
         assert!(why(Some("far"), Some("a"), None).starts_with("This project has no checkout"));
         assert!(why(Some("app"), Some("a"), Some("a:/gone")).starts_with("This checkout"));
         assert!(why(None, None, Some("a:/one")).starts_with("Select a project"));
+    }
+
+    #[test]
+    fn project_settings_open_on_the_project_asked_for() {
+        let mut app = App::default();
+        let folder = std::env::temp_dir().join(format!("t3-scope-test-{}", std::process::id()));
+        t3_store::register(&mut app);
+        t3_prefs::register_in(&mut app, &folder);
+        t3_ui::register(&mut app);
+        chrome::register(&mut app);
+        crate::register(&mut app);
+        app.on::<intent::Navigate>(|app, _, to| app.modal = Some(to.0.clone()));
+        t3_store::fixtures::fill(&mut app);
+        app.get_mut::<Settings>().selection = chosen(None, Some("fixtures"), None);
+
+        let tx = &mut Tx::default();
+        chrome::open_project_settings(&mut app, tx, "fixtures", "harbor");
+        let project = selection(&app).project.clone().unwrap();
+        assert_eq!(selection(&app), &chosen(Some(&project), None, None));
+        let all = chrome::scope(&app);
+        let group = all.groups.iter().find(|group| group.key == project).unwrap();
+        assert!(group.contains("fixtures", "harbor"));
+        assert_eq!(app.modal, Some(Route::Settings("projects")));
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]

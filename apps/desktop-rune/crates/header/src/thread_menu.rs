@@ -116,8 +116,11 @@ pub fn fill(app: &App, menu: Menu, reference: &ThreadRef, thread: &Thread) -> Me
         }))
         .item(MenuItem::new(say("Copy link")).icon(Icon::Link).on_select(act(copy_link)))
         .item(copy_item(app, reference, thread))
-        .item(MenuItem::new(say("Project settings")).icon(Icon::Settings).on_select(|app, tx| {
-            app.emit(tx, Navigate(Route::Settings("projects")));
+        .item(MenuItem::new(say("Project settings")).icon(Icon::Settings).on_select({
+            let (environment, project) = (reference.environment.clone(), thread.project_id.clone());
+            move |app, tx| {
+                t3_sidebar_chrome::open_project_settings(app, tx, &environment, &project);
+            }
         }))
         .separator()
         .item(

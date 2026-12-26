@@ -1,10 +1,8 @@
 //! The menu that narrows the sidebar to some projects or environments.
 
 use rune::{Color, El, Key, KeyEvent, PointerPress, ScrollSpec, TextEdit, Tx, col, el, row, text};
-use serde_json::json;
-use t3_core::intent::Navigate;
-use t3_core::{App, EnvironmentId, Route};
-use t3_prefs::{keys, server, t, ui_state};
+use t3_core::{App, EnvironmentId};
+use t3_prefs::{keys, server, t};
 use t3_store::{ProjectChange, quiet, update_project};
 use t3_ui::{
     Button, ButtonSize, FieldSize, Icon, Popover, Toggle, close, disclosure_chevron, font, icon,
@@ -12,7 +10,7 @@ use t3_ui::{
 };
 
 use crate::groups::ProjectGroup;
-use crate::scope::{self, EnvironmentName, Scope};
+use crate::scope::{self, EnvironmentName, OpenProjectSettings, Scope};
 
 const MENU: &str = "sidebar-scope";
 const BUTTON: &str = "sidebar-scope-button";
@@ -516,11 +514,7 @@ fn toggle_pin(app: &mut App, tx: &mut Tx, group: &ProjectGroup) {
     }
 }
 
-/// The projects page reads which project to open on from this key.
 fn open_settings(app: &mut App, tx: &mut Tx, group: &ProjectGroup) {
-    let member = group.representative();
-    let project = json!({ "environment": &*member.environment, "project": &*member.project.id });
-    ui_state::set(app, "settings.project", &project);
     close(app, tx, MENU);
-    app.emit(tx, Navigate(Route::Settings("projects")));
+    app.emit(tx, OpenProjectSettings(Some(group.key.clone())));
 }

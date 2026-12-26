@@ -472,14 +472,7 @@ fn places(app: &App, items: &mut Vec<Item>) {
         let id = project.id.clone();
         let settings =
             act("project-settings", t("Project settings"), Icon::Folder, &terms, move |app, tx| {
-                use t3_settings_general::scope;
-                let groups = t3_sidebar_chrome::scope(app);
-                let project = groups.group_of(&environment, &id).map(|group| group.key.clone());
-                let selection = scope::Selection { project, ..Default::default() };
-                if scope::selection(app) != &selection {
-                    scope::select(app, tx, selection);
-                }
-                app.emit(tx, Navigate(Route::Settings("projects")));
+                t3_sidebar_chrome::open_project_settings(app, tx, &environment, &id);
             });
         items.push(settings.note(project.title.clone()));
     }

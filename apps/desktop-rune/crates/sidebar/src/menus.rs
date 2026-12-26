@@ -2,10 +2,9 @@
 //! are built too late to add popups.
 
 use rune::{El, Tx, el};
-use t3_core::intent::Navigate;
-use t3_core::{App, Route, ThreadRef};
+use t3_core::{App, ThreadRef};
 use t3_prefs::{server, t};
-use t3_sidebar_chrome::ProjectGroup;
+use t3_sidebar_chrome::{OpenProjectSettings, ProjectGroup, open_project_settings};
 use t3_store::{ProjectChange, Store, Timestamp, update_project};
 use t3_ui::{Icon, Menu, MenuItem, context_menu, copy, open_menu_at};
 
@@ -111,7 +110,7 @@ fn folder(app: &App, menu: Menu) -> Menu {
     let first = group.representative();
     let path = first.project.workspace_root.clone();
     let pinned = group.pinned;
-    let (members, start) = (group.clone(), key.clone());
+    let (members, start, settings) = (group.clone(), key.clone(), key.clone());
     let pin = t(app, if pinned { "Unpin project" } else { "Pin project" }, &[]);
     menu.item(
         MenuItem::new(t(app, "New thread", &[]))
@@ -131,7 +130,7 @@ fn folder(app: &App, menu: Menu) -> Menu {
     .item(
         MenuItem::new(t(app, "Project settings", &[]))
             .icon(Icon::Settings)
-            .on_select(|app, tx| app.emit(tx, Navigate(Route::Settings("projects")))),
+            .on_select(move |app, tx| app.emit(tx, OpenProjectSettings(Some(settings.clone())))),
     )
 }
 
@@ -141,7 +140,8 @@ fn draft(app: &App, menu: Menu) -> Menu {
     let Some(draft) = unsent.into_iter().find(|it| Some(&it.thread) == open) else { return menu };
     let project = app.get::<Store>().project(&draft.thread.environment, &draft.project);
     let path = project.map(|project| project.workspace_root.clone());
-    let thread = draft.thread;
+    let environment = draft.thread.environment.clone();
+    let (thread, project) = (draft.thread, draft.project);
     menu.maybe(path.map(|path| {
         MenuItem::new(t(app, "Copy path", &[]))
             .icon(Icon::Copy)
@@ -150,7 +150,7 @@ fn draft(app: &App, menu: Menu) -> Menu {
     .item(
         MenuItem::new(t(app, "Project settings", &[]))
             .icon(Icon::Settings)
-            .on_select(|app, tx| app.emit(tx, Navigate(Route::Settings("projects")))),
+            .on_select(move |app, tx| open_project_settings(app, tx, &environment, &project)),
     )
     .separator()
     .item(

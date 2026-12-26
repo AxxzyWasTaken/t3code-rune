@@ -231,6 +231,15 @@ fn keys_after_hiding(
     selected.iter().filter(|key| !gone(key)).cloned().collect()
 }
 
+/// Opens settings on a project, by [`ProjectGroup::key`]. The settings window is built on this
+/// crate, so it listens for this.
+pub struct OpenProjectSettings(pub Option<String>);
+
+pub fn open_project_settings(app: &mut App, tx: &mut Tx, environment: &str, project: &str) {
+    let key = scope(app).group_of(environment, project).map(|group| group.key.clone());
+    app.emit(tx, OpenProjectSettings(key));
+}
+
 /// Saves the order used when projects are sorted by hand, by [`crate::Member::key`].
 pub fn set_project_order(app: &mut App, tx: &mut Tx, order: Vec<String>) {
     let filter = app.get_mut::<Filter>();
