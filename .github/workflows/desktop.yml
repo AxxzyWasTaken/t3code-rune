@@ -69,7 +69,7 @@ jobs:
           - runner: instabox-macos
             target: macos-arm64
           # InstaBox has no Windows machines, so this one is cross-compiled.
-          - runner: instabox-large
+          - runner: instabox-xlarge
             target: windows-x64
             platform: win32
     runs-on: ${{ matrix.runner }}
