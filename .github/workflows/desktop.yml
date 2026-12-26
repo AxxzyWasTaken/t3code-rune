@@ -6,19 +6,23 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
+# A newer PR revision supersedes the old one. Never cancel a release.
+concurrency:
+  group: desktop-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
 env:
   CARGO_INCREMENTAL: '0'
-  CARGO_BUILD_JOBS: '3'
   CARGO_PROFILE_TEST_DEBUG: '0'
   # The test programs would fill the disk of the build machine with symbols.
   CARGO_PROFILE_TEST_STRIP: symbols
 
 jobs:
   check:
-    runs-on: instabox-medium
+    runs-on: instabox-large
     timeout-minutes: 120
     defaults:
       run:
@@ -31,13 +35,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libfontconfig-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libvulkan-dev mesa-vulkan-drivers
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: check-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop-rune/Cargo.lock', 'apps/desktop-rune/rust-toolchain.toml') }}
       - run: rustup toolchain install
+      # Cache compiled dependencies, excluding workspace binaries and test programs.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/desktop-rune
+          cache-bin: false
+          save-if: ${{ github.ref_type == 'branch' && github.event_name != 'pull_request' }}
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets --no-deps
       - name: Test in a fresh home
@@ -60,12 +64,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: instabox-medium
+          - runner: instabox-large
             target: linux-x64
           - runner: instabox-macos
             target: macos-arm64
           # InstaBox has no Windows machines, so this one is cross-compiled.
-          - runner: instabox-medium
+          - runner: instabox-large
             target: windows-x64
             platform: win32
     runs-on: ${{ matrix.runner }}
@@ -104,15 +108,27 @@ jobs:
           echo "0f09f9df77889309550cf868f38172b3adc103f6509078c1130c145fc3016a85  $archive" | sha256sum -c -
           tar xzf "$archive"
           echo "$PWD" >> "$GITHUB_PATH"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Install Rust
+        working-directory: apps/desktop-rune
+        run: |
+          rustup toolchain install
+          if [[ $TARGET_PLATFORM == win32 ]]; then
+            rustup target add x86_64-pc-windows-msvc
+          fi
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            ~/.cache/cargo-xwin
-            apps/desktop-rune/target/release
-            apps/desktop-rune/target/x86_64-pc-windows-msvc/release
-          key: release-${{ matrix.target }}-${{ hashFiles('apps/desktop-rune/Cargo.lock', 'apps/desktop-rune/rust-toolchain.toml') }}
+          workspaces: apps/desktop-rune
+          key: ${{ matrix.target }}
+          cache-bin: false
+          save-if: ${{ github.ref_type == 'branch' }}
+      # The SDK is independent of both Cargo.lock and the Rust toolchain.
+      - name: Restore Windows SDK
+        if: matrix.target == 'windows-x64'
+        id: sdk
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/cargo-xwin
+          key: cargo-xwin-0.25.0-x64
       - name: Select version and verify architecture
         run: |
           target="${{ matrix.target }}"
@@ -126,16 +142,23 @@ jobs:
           if [[ $GITHUB_REF == refs/tags/v* ]]; then
             echo "T3CODE_DESKTOP_UPDATE_REPOSITORY=$GITHUB_REPOSITORY" >> "$GITHUB_ENV"
           fi
-      - name: Compile client
-        working-directory: apps/desktop-rune
+      - name: Build client and pinned server in parallel
         run: |
-          rustup toolchain install
+          scripts/build-server.sh &
+          server_pid=$!
+          cd apps/desktop-rune
           if [[ $TARGET_PLATFORM == win32 ]]; then
-            rustup target add x86_64-pc-windows-msvc
             cargo xwin build --release --locked --target x86_64-pc-windows-msvc
           else
             cargo build --release --locked
           fi
+          wait "$server_pid"
+      - name: Save Windows SDK
+        if: matrix.target == 'windows-x64' && github.ref_type == 'branch' && steps.sdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/cargo-xwin
+          key: ${{ steps.sdk.outputs.cache-primary-key }}
       - name: Check the Windows program
         if: matrix.target == 'windows-x64'
         run: |
@@ -145,8 +168,6 @@ jobs:
           grep -q 'Type: GROUP_ICON' "$RUNNER_TEMP/program.txt"
           grep -q 'Type: VERSIONINFO' "$RUNNER_TEMP/program.txt"
           ! grep -iE 'Name: (vcruntime|msvcp|api-ms-win-crt)' "$RUNNER_TEMP/program.txt"
-      - name: Build pinned server
-        run: scripts/build-server.sh
       - name: Verify the bundled server
         if: matrix.target == 'linux-x64'
         run: |
@@ -171,6 +192,7 @@ jobs:
         with:
           name: ${{ matrix.target }}
           if-no-files-found: error
+          compression-level: 0
           path: |
             out/*.deb
             out/*.AppImage
