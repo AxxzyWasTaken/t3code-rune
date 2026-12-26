@@ -130,6 +130,13 @@ jobs:
           else
             cargo build --release --locked
           fi
+      - name: Check the Windows program
+        if: matrix.target == 'windows-x64'
+        run: |
+          # No console window, and nothing a fresh Windows does not have.
+          llvm-readobj --file-headers --coff-imports apps/desktop-rune/target/x86_64-pc-windows-msvc/release/t3code.exe > "$RUNNER_TEMP/program.txt"
+          grep -q IMAGE_SUBSYSTEM_WINDOWS_GUI "$RUNNER_TEMP/program.txt"
+          ! grep -iE 'Name: (vcruntime|msvcp|api-ms-win-crt)' "$RUNNER_TEMP/program.txt"
       - name: Build pinned server
         run: scripts/build-server.sh
       - name: Verify the bundled server
