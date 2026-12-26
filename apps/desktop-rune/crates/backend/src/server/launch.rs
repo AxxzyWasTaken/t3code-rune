@@ -164,9 +164,7 @@ impl Local {
         if let Some(scope) = host_scope(&home) {
             command.env("T3CODE_DESKTOP_HOST_SCOPE", scope);
         }
-        if cfg!(debug_assertions) {
-            command.env("T3CODE_TELEMETRY_ENABLED", "false");
-        }
+        command.env("T3CODE_TELEMETRY_ENABLED", "false");
 
         let readiness_secret = crate::random::hex::<32>();
         let settings = &self.settings;

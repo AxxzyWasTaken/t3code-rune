@@ -12646,7 +12646,7 @@
   "5e80a98bcdfca4b7": "Ouvrir un dossier WSL",
   "62b66356b58cb841": "Ouvrir les pull requests",
   "6e63446be265174c": "Ouvrir les tickets",
-  "c239ef746faef305": "Utiliser T3 Code dans une autre app (MCP)",
+  "c239ef746faef305": "Utiliser T3 Code Rune dans une autre app (MCP)",
   "c4a57796810f295b": "Ouvrir les workflows",
   "cb786d50180baabf": "Ouvrir l’utilisation",
   "43bf8f748f083289": "Activer la zone de travail suivante",
@@ -16883,7 +16883,7 @@
     " pour modifier ses paramètres."
   ],
   "886648d451e3a22e": "L’aperçu est réservé à l’app desktop",
-  "5941315e5a7107f4": "Ouvrez T3 Code dans l’app desktop pour utiliser l’aperçu intégré.",
+  "5941315e5a7107f4": "Ouvrez T3 Code Rune dans l’app desktop pour utiliser l’aperçu intégré.",
   "ea57f4b5a0a6b25f": [
     [
       "mode",
@@ -17201,7 +17201,7 @@
   "c54cc9c75db9dc58": "N’approuvez qu’une connexion que vous venez de lancer.",
   "e9f4b93c4ec30453": "Code de connexion",
   "33194f3e1b80f838": [
-    "Obtenez-en un via Utiliser T3 Code dans une autre app (MCP), Paramètres → Partage et accès, ou",
+    "Obtenez-en un via Utiliser T3 Code Rune dans une autre app (MCP), Paramètres → Partage et accès, ou",
     " ",
     {
       "t": "code",
@@ -18561,7 +18561,7 @@
     [
       "server"
     ],
-    " pour les agents dans T3 Code"
+    " pour les agents dans T3 Code Rune"
   ],
   "34866ffe6c166212": "Désactiver",
   "f43fa890850a3e27": "Désactivé",
@@ -18570,7 +18570,7 @@
     [
       "server"
     ],
-    " pour les agents dans T3 Code"
+    " pour les agents dans T3 Code Rune"
   ],
   "6e033e6754f40bdd": "Activer",
   "03266c0790a8be16": [

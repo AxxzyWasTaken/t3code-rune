@@ -16877,7 +16877,7 @@
   "5e80a98bcdfca4b7": "Otwórz folder WSL",
   "62b66356b58cb841": "Otwórz pull requesty",
   "6e63446be265174c": "Otwórz zgłoszenia",
-  "c239ef746faef305": "Użyj T3 Code w innej aplikacji (MCP)",
+  "c239ef746faef305": "Użyj T3 Code Rune w innej aplikacji (MCP)",
   "c4a57796810f295b": "Otwórz przepływy pracy",
   "cb786d50180baabf": "Otwórz użycie",
   "43bf8f748f083289": "Przejdź do następnego obszaru workspace",
@@ -21787,7 +21787,7 @@
     " aby zmienić jego ustawienia."
   ],
   "886648d451e3a22e": "Podgląd tylko na desktopie",
-  "5941315e5a7107f4": "Otwórz T3 Code w aplikacji desktopowej, aby korzystać z podglądu w aplikacji.",
+  "5941315e5a7107f4": "Otwórz T3 Code Rune w aplikacji desktopowej, aby korzystać z podglądu w aplikacji.",
   "ea57f4b5a0a6b25f": [
     [
       "mode",
@@ -22120,7 +22120,7 @@
   "c54cc9c75db9dc58": "Zatwierdzaj tylko logowanie, które właśnie rozpocząłeś.",
   "e9f4b93c4ec30453": "Kod logowania",
   "33194f3e1b80f838": [
-    "Uzyskaj go w opcji Użyj T3 Code w innej aplikacji (MCP), w Ustawienia → Udostępnianie i dostęp albo po wykonaniu",
+    "Uzyskaj go w opcji Użyj T3 Code Rune w innej aplikacji (MCP), w Ustawienia → Udostępnianie i dostęp albo po wykonaniu",
     " ",
     {
       "t": "code",
@@ -23650,7 +23650,7 @@
     [
       "server"
     ],
-    " dla agentów w T3 Code"
+    " dla agentów w T3 Code Rune"
   ],
   "34866ffe6c166212": "Wyłącz",
   "f43fa890850a3e27": "Wyłączony",
@@ -23659,7 +23659,7 @@
     [
       "server"
     ],
-    " dla agentów w T3 Code"
+    " dla agentów w T3 Code Rune"
   ],
   "6e033e6754f40bdd": "Włącz",
   "03266c0790a8be16": [

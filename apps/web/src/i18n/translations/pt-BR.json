@@ -12753,7 +12753,7 @@
   "5e80a98bcdfca4b7": "Abrir pasta do WSL",
   "62b66356b58cb841": "Abrir pull requests",
   "6e63446be265174c": "Abrir issues",
-  "c239ef746faef305": "Usar o T3 Code em outro app (MCP)",
+  "c239ef746faef305": "Usar o T3 Code Rune em outro app (MCP)",
   "c4a57796810f295b": "Abrir workflows",
   "cb786d50180baabf": "Abrir uso",
   "43bf8f748f083289": "Focar a próxima área do workspace",
@@ -17023,7 +17023,7 @@
     " para alterar as configurações."
   ],
   "886648d451e3a22e": "A pré-visualização é exclusiva do desktop",
-  "5941315e5a7107f4": "Abra o T3 Code no app para desktop para usar a pré-visualização no app.",
+  "5941315e5a7107f4": "Abra o T3 Code Rune no app para desktop para usar a pré-visualização no app.",
   "ea57f4b5a0a6b25f": [
     [
       "mode",
@@ -17341,7 +17341,7 @@
   "c54cc9c75db9dc58": "Aprove apenas um login que você acabou de iniciar.",
   "e9f4b93c4ec30453": "Código de login",
   "33194f3e1b80f838": [
-    "Obtenha um em Usar o T3 Code em outro app (MCP), Configurações → Compartilhamento ou com",
+    "Obtenha um em Usar o T3 Code Rune em outro app (MCP), Configurações → Compartilhamento ou com",
     " ",
     {
       "t": "code",
@@ -18702,7 +18702,7 @@
     [
       "server"
     ],
-    " para os agentes no T3 Code"
+    " para os agentes no T3 Code Rune"
   ],
   "34866ffe6c166212": "Desativar",
   "f43fa890850a3e27": "Desativado",
@@ -18711,7 +18711,7 @@
     [
       "server"
     ],
-    " para os agentes no T3 Code"
+    " para os agentes no T3 Code Rune"
   ],
   "6e033e6754f40bdd": "Ativar",
   "03266c0790a8be16": [

@@ -12760,7 +12760,7 @@
   "5e80a98bcdfca4b7": "Öppna WSL-mapp",
   "62b66356b58cb841": "Öppna pull requests",
   "6e63446be265174c": "Öppna ärenden",
-  "c239ef746faef305": "Använd T3 Code i en annan app (MCP)",
+  "c239ef746faef305": "Använd T3 Code Rune i en annan app (MCP)",
   "c4a57796810f295b": "Öppna arbetsflöden",
   "cb786d50180baabf": "Öppna användning",
   "43bf8f748f083289": "Fokusera nästa område i arbetsytan",
@@ -17013,7 +17013,7 @@
     " för att ändra dess inställningar."
   ],
   "886648d451e3a22e": "Förhandsvisning finns bara i skrivbordsappen",
-  "5941315e5a7107f4": "Öppna T3 Code i skrivbordsappen för att använda förhandsvisningen i appen.",
+  "5941315e5a7107f4": "Öppna T3 Code Rune i skrivbordsappen för att använda förhandsvisningen i appen.",
   "ea57f4b5a0a6b25f": [
     [
       "mode",
@@ -17331,7 +17331,7 @@
   "c54cc9c75db9dc58": "Godkänn bara en inloggning som du själv precis har startat.",
   "e9f4b93c4ec30453": "Inloggningskod",
   "33194f3e1b80f838": [
-    "Hämta en från Använd T3 Code i en annan app (MCP), Inställningar → Delning och åtkomst eller",
+    "Hämta en från Använd T3 Code Rune i en annan app (MCP), Inställningar → Delning och åtkomst eller",
     " ",
     {
       "t": "code",
@@ -18692,7 +18692,7 @@
     [
       "server"
     ],
-    " för agenter i T3 Code"
+    " för agenter i T3 Code Rune"
   ],
   "34866ffe6c166212": "Stäng av",
   "f43fa890850a3e27": "Avstängd",
@@ -18701,7 +18701,7 @@
     [
       "server"
     ],
-    " igen för agenter i T3 Code"
+    " igen för agenter i T3 Code Rune"
   ],
   "6e033e6754f40bdd": "Slå på",
   "03266c0790a8be16": [

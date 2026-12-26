@@ -7,7 +7,7 @@ use t3_prefs::client::{self, EnvironmentIdentification};
 use t3_prefs::{server, t, ui_state};
 use t3_ui::{Button, ButtonSize, Icon, font};
 
-use crate::{history, keys};
+use crate::history;
 
 /// The thread header beside it is as tall, so their lines meet.
 pub const HEIGHT: f32 = 52.0;
@@ -75,24 +75,14 @@ fn toggle_button(app: &App, cx: &mut Cx<App>) -> El {
     if matches!(app.route, Route::Page("welcome" | "pair")) {
         return el().absolute(0.0, 0.0).size(0.0, 0.0);
     }
-    let button = command(
-        app,
-        Button::icon(Icon::PanelLeft, t(app, "Toggle main sidebar", &[])).expanded(is_open(app)),
-        "sidebar.toggle",
-    );
-    button
+    Button::icon(Icon::PanelLeft, t(app, "Toggle main sidebar", &[]))
+        .key("sidebar.toggle")
+        .expanded(is_open(app))
+        .size(ButtonSize::Sm)
         .on_press(toggle)
         .build(app)
         .absolute(cx.chrome_insets().leading + LEFT, (HEIGHT - CONTROL) / 2.0)
         .no_window_drag()
-}
-
-fn command(app: &App, button: Button, command: &str) -> Button {
-    let button = button.key(command).size(ButtonSize::Sm);
-    match keys(app, command) {
-        Some(keys) => button.shortcut(keys),
-        None => button,
-    }
 }
 
 pub fn view(app: &App, cx: &mut Cx<App>) -> El {
@@ -121,8 +111,10 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         .on_press(|app: &mut App, tx: &mut Tx| app.emit(tx, Navigate(Route::Home)))
         .child(row().h(CONTROL).center_y().child(t3_ui::app_icon(16.5)))
         .child(row().h(CONTROL).center_y().child(code));
-    let step = |icon, label: &str, id, enabled: bool, go: t3_core::Command| {
-        command(app, Button::icon(icon, t(app, label, &[])).disabled(!enabled), id)
+    let step = |icon, label: &str, id: &str, enabled: bool, go: t3_core::Command| {
+        Button::icon(icon, t(app, label, &[]))
+            .disabled(!enabled)
+            .key(id)
             .size(ButtonSize::Compact)
             .on_press(go)
             .build(app)

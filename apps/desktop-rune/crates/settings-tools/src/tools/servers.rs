@@ -267,7 +267,7 @@ fn edit_controls(
         Button::new(t(app, "Turn on", &[]))
             .key(format!("turn-on-{}", server.name))
             .size(ButtonSize::Sm)
-            .tooltip(t(app, "Turn {server} back on for agents in T3 Code", &named))
+            .tooltip(t(app, "Turn {server} back on for agents in T3 Code Rune", &named))
             .on_press(move |app, tx| {
                 actions::turn_on(app, tx, &environment, project.as_deref(), &name);
             })

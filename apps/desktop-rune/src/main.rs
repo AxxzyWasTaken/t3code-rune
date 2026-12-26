@@ -9,12 +9,14 @@ fn main() {
     let spec = AppSpec {
         min_size: Some((840.0, 620.0)),
         families: (t3_ui::font::SANS, t3_ui::font::CODE),
+        on_key: Some(t3_desktop::keep_from_menu),
         ..AppSpec::new("T3 Code Rune", (1100.0, 780.0), App::default, view)
     };
     let app = t3_desktop::configure(rune::App::new(spec)).on_key_capture(
         |app: &mut App, key: &KeyEvent, tx: &mut Tx| app.on_key.is_some_and(|f| f(app, key, tx)),
     );
     let app = t3_popout::configure(app.on_ime(t3_terminal::on_ime));
+    let app = t3_native::configure(app);
     let handle = app.handle();
     app.init(move || {
         let mut app = App::default();
@@ -32,6 +34,7 @@ fn register(app: &mut App) {
     t3_prefs::register(app);
     t3_ui::register(app);
     t3_backend::register(app);
+    t3_server_updates::register(app);
     t3_markdown::register(app);
     t3_sidebar_row::register(app);
     t3_sidebar_chrome::register(app);
@@ -41,6 +44,7 @@ fn register(app: &mut App) {
     t3_header::register(app);
     t3_timeline_work::register(app);
     t3_timeline_user::register(app);
+    t3_chat_pages::register(app);
     t3_timeline_cards::register(app);
     t3_timeline::register(app);
     t3_thread_find::register(app);
@@ -79,14 +83,20 @@ fn register(app: &mut App) {
     t3_settings_tools::register(app);
     t3_settings_system::register(app);
     t3_desktop::register(app);
+    t3_native::register(app);
     t3_popout::register(app, view);
 }
 
 /// Wiring between features that do not know each other.
 fn connect(app: &mut App) {
     t3_desktop::set_snapshot_target(app, t3_composer::current);
+    app.on::<t3_native::OpenFolder>(|app, tx, open| {
+        t3_palette::open_folder(app, tx, &open.environment, open.folder.clone());
+    });
     app.on::<t3_desktop::AppLink>(|app, tx, link| {
-        if !t3_palette::open_new_thread_link(app, tx, &link.0) {
+        if !t3_native::receive_link(app, tx, &link.0)
+            && !t3_palette::open_new_thread_link(app, tx, &link.0)
+        {
             t3_cloud::receive_link(app, tx, &link.0);
         }
     });
@@ -161,7 +171,7 @@ fn thread(app: &App, cx: &mut Cx<App>) -> El {
         .child(chat)
         .child(slot(Slot::Terminal, cx));
     let column = match &thread {
-        Some(thread) => t3_attachments::drop_target(app, thread, column),
+        Some(thread) => t3_composer::drop_target(app, thread, column),
         None => column,
     };
     row().w_full().h_full().child(column).child(slot(Slot::RightPanel, cx))

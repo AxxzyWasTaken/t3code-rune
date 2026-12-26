@@ -6,6 +6,7 @@ mod links;
 mod menu;
 mod notify;
 mod quit;
+mod shortcut;
 mod snapshot;
 mod sound;
 mod updates;
@@ -16,11 +17,13 @@ mod xauth;
 use rune::{Key, KeyEvent, Mods, SharedWindowSpec, Tx};
 use t3_core::App;
 
-pub use links::{AppLink, link_prompt, take_pairing_link};
+pub use links::{AppLink, link_prompt, show_thread, take_pairing_link};
+pub use menu::keep_from_menu;
+pub use shortcut::{GlobalShortcut, listen as listen_everywhere};
 pub use snapshot::{capture_window, set_snapshot_target, snapshot_available, snapshot_problem};
 pub use sound::{Sound, play as play_sound};
 pub use updates::{
-    HOW_TO_UPDATE, Track, UpdateChanged, UpdateStatus, Updates, check as check_for_updates,
+    Track, UpdateChanged, UpdateStatus, Updates, check as check_for_updates,
     download as download_update, install as install_update, set_track, track_blocked, updates,
 };
 pub use window::{reset_zoom, zoom_in, zoom_out};
@@ -49,7 +52,11 @@ pub fn configure(app: rune::App<App>) -> rune::App<App> {
     // Before anything here starts a thread.
     #[cfg(target_os = "linux")]
     xauth::prepare();
+    #[cfg(target_os = "macos")]
+    updates::before_launch();
     let app = links::configure(app);
+    #[cfg(target_os = "macos")]
+    updates::mark_started();
     let app = crash::configure(app);
     let app = window::configure(app);
     let app = notify::configure(app);

@@ -3,11 +3,11 @@
 use std::sync::Arc;
 
 use t3_core::{App, EnvironmentId, ThreadRef};
-use t3_prefs::{server, t};
+use t3_prefs::{client, server, t};
 use t3_store::{Project, Store, Thread};
 
 use crate::draft::{Draft, Mode};
-use crate::{checkout, draft, repositories};
+use crate::{Branches, checkout, draft, repositories};
 
 /// The folder on disk now. A new worktree uses the project root until its first message creates it.
 pub fn project_folder<'a>(app: &'a App, thread: &'a ThreadRef) -> Option<(&'a Project, &'a str)> {
@@ -93,7 +93,7 @@ impl<'a> Place<'a> {
     }
 
     pub fn is_scratch(&self, app: &App) -> bool {
-        is_scratch(app, self.environment(), self.project)
+        server::is_scratch(app, self.environment(), self.root())
     }
 
     pub fn offers_modes(&self, app: &App) -> bool {
@@ -118,12 +118,6 @@ impl<'a> Place<'a> {
         let label = if self.worktree.is_some() { "Current worktree" } else { "Current checkout" };
         t(app, label, &[])
     }
-}
-
-pub(crate) fn is_scratch(app: &App, environment: &str, project: &Project) -> bool {
-    let config = server::config(app, environment);
-    let root = config.and_then(|config| config.get("scratchWorkspaceRoot")?.as_str());
-    root == Some(&project.workspace_root)
 }
 
 pub(crate) fn machine_label(app: &App, environment: &str) -> String {
@@ -167,6 +161,22 @@ pub(crate) fn machines<'a>(
         (primary.as_ref() != Some(*id), machine_label(app, id).to_lowercase(), (*id).clone())
     });
     found
+}
+
+/// The message names something only its machine has.
+pub(crate) fn keeps_machine(app: &App, thread: &ThreadRef) -> bool {
+    app.get::<Branches>().keeps_machine.is_some_and(|reason| reason(app, thread))
+}
+
+/// Load balancing is on, and could find this thread another machine.
+pub(crate) fn can_balance(app: &App, place: &Place) -> bool {
+    client::settings(app).load_balancing_enabled
+        && !place.started
+        && place.server.is_none()
+        && place.worktree.is_none()
+        && !place.is_scratch(app)
+        && !keeps_machine(app, place.thread)
+        && machines(app, place).len() > 1
 }
 
 /// Whether to say which machine it is: there is a choice, or it is not the usual one.

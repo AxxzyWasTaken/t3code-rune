@@ -32,3 +32,7 @@ The server script fetches the [pinned fork](scripts/server-rev) for its matching
 
 Based on [T3 Code](https://github.com/pingdotgg/t3code), copyright 2026 T3 Tools Inc.
 The [MIT licence](LICENSE) covers the source code only. T3 names, logos and branding belong to T3 Tools, Inc. Third-party assets and software retain their own licences.
+
+## Privacy
+
+T3 Code Rune does not send usage data: it starts its server with `T3CODE_TELEMETRY_ENABLED=false`. If you sign in to T3 Connect, you use a service run by T3 Tools, Inc., and [their privacy policy](https://t3.codes/privacy-policy) applies.

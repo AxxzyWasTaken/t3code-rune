@@ -2,7 +2,9 @@
 
 mod add;
 mod address;
+mod balance;
 mod link_dialog;
+pub use link_dialog::dialog as link_dialog;
 pub mod linked;
 mod row;
 
@@ -54,6 +56,7 @@ pub fn view(app: &App, _: &mut Cx<App>) -> El {
             let sections = hosts.iter().map(|host| linked::section(app, host, several));
             col().key("linked-environments").w_full().gap(28.0).children(sections)
         }))
+        .children(balance::section(app))
 }
 
 fn this_app(app: &App) -> Option<El> {
@@ -106,7 +109,8 @@ fn environments(app: &App) -> El {
         .lead(Icon::Plus)
         .on_press(add::open)
         .build(app);
-    let section = SettingsSection::new(t(app, "Environments", &[])).action(add);
+    let actions = line().gap(4.0).children(t3_server_updates::update_all(app)).child(add);
+    let section = SettingsSection::new(t(app, "Environments", &[])).action(actions);
     // The account's other machines, once somebody is signed in.
     let signed_in = t3_cloud::account(app).is_some();
     let offered = if signed_in { t3_cloud::connect_items(app) } else { Vec::new() };

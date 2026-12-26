@@ -16,6 +16,15 @@ git checkout --quiet --detach FETCH_HEAD
 [[ $(git rev-parse HEAD) == "$pin" ]]
 # Neither a local desktop session nor its relay configuration belongs in the bundle.
 while read -r key; do unset "$key"; done < <(compgen -e | grep -E '^(T3CODE_|T3_|VITE_|EXPO_PUBLIC_)' || true)
+if [[ ${TARGET_PLATFORM:-} == win32 && $(node -p process.platform) != win32 ]]; then
+  # The Windows server ships the Windows build of the same Node.
+  node=node-$(node -p process.version)-win-x64
+  url=https://nodejs.org/dist/$(node -p process.version)
+  curl -fsSL --retry 3 -o "$work/$node.zip" "$url/$node.zip"
+  curl -fsSL --retry 3 "$url/SHASUMS256.txt" | grep " $node.zip\$" | (cd "$work" && sha256sum -c -)
+  unzip -q "$work/$node.zip" "$node/node.exe" "$node/LICENSE" -d "$work"
+  export WINDOWS_NODE=$work/$node/node.exe
+fi
 vp install --frozen-lockfile --filter t3... --filter @t3tools/monorepo --filter @t3tools/scripts...
 (cd apps/server && vp pack)
 cp "$root/scripts/stage.mjs" scripts/stage.mjs

@@ -53,6 +53,7 @@ pub mod needs {
     pub const WSL: u32 = 1 << 12;
     pub const MAC: u32 = 1 << 13;
     pub const WINDOWS: u32 = 1 << 14;
+    pub const SEVERAL_MACHINES: u32 = 1 << 15;
 }
 
 pub struct Entry {
@@ -90,11 +91,16 @@ pub fn find(id: &str) -> Option<&'static Entry> {
 
 /// The title search shows for a setting, which is also its row's title.
 pub fn title(app: &App, id: &str) -> String {
-    let title = |entry: &Entry| match entry.id.strip_prefix("keybinding-") {
-        Some(command) => keys::command_label(app, command),
-        None => t(app, entry.title, &[]),
-    };
-    find(id).map(title).unwrap_or_default()
+    find(id).map(|entry| entry.label(app)).unwrap_or_default()
+}
+
+impl Entry {
+    pub fn label(&self, app: &App) -> String {
+        match self.id.strip_prefix("keybinding-") {
+            Some(command) => keys::command_label(app, command),
+            None => t(app, self.title, &[]),
+        }
+    }
 }
 
 pub fn has_secrets(app: &App) -> bool {
@@ -118,6 +124,9 @@ fn available(app: &App) -> u32 {
     }
     if cfg!(target_os = "windows") {
         have |= needs::WINDOWS;
+    }
+    if app.environments.len() > 1 {
+        have |= needs::SEVERAL_MACHINES;
     }
     if server::primary_environment(app).is_some() {
         have |= needs::PRIMARY;
@@ -148,6 +157,15 @@ fn available(app: &App) -> u32 {
         }
     }
     have
+}
+
+/// The same settings as the settings window, for the command palette's fuzzy search.
+pub fn available_settings(app: &App) -> impl Iterator<Item = (&'static Entry, &'static str)> {
+    let have = available(app);
+    ENTRIES
+        .iter()
+        .filter(move |entry| entry.needs & !have == 0)
+        .filter_map(|entry| Some((entry, sections::find(entry.section)?.label)))
 }
 
 /// Lower case without accents, so "resume" finds "Résumé".

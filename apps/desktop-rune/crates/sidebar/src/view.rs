@@ -39,6 +39,7 @@ pub fn sidebar(app: &App, cx: &mut Cx<App>) -> El {
         .child(header(app, cx))
         .child(body(app))
         .child(footer(app, cx));
+    let content = crate::drop_files::sidebar(app, content);
     frame::view(app, cx, content, ghost(app))
 }
 
@@ -131,9 +132,11 @@ fn list_row(app: &App, list: &Rc<List>, index: usize) -> El {
     let lifted = dragging.is_some_and(|drag| is_lifted(drag, row));
     let content = if lifted { content.opacity(0.35) } else { content };
     let wrapper = el().w_full().data(RowTag(row.key.clone())).child(content);
-    if !matches!(row.kind, Kind::Thread { .. } | Kind::Group(_) | Kind::Folder(_)) {
-        return wrapper;
-    }
+    let wrapper = match &row.kind {
+        Kind::Thread { thread, .. } => crate::drop_files::row(app, wrapper, thread, false),
+        Kind::Group(_) | Kind::Folder(_) => wrapper,
+        _ => return wrapper,
+    };
     let key = row.key.clone();
     wrapper.claims_drag_axis(false).on_drag(move |app: &mut App, drag: &mut Drag, tx: &mut Tx| {
         drag::on_drag(app, tx, &key, drag);
@@ -179,7 +182,7 @@ fn group_heading(app: &App, group: &Group) -> GroupHeading {
         open: group.open,
         active: holds_open_thread(app, &group.id),
         on_toggle: Rc::new(move |app, tx| state::toggle(app, tx, &key)),
-        new_thread: None,
+        new_thread: Some(crate::menus::new_thread_in_group),
     }
 }
 

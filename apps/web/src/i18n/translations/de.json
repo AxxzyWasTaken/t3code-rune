@@ -12670,7 +12670,7 @@
   "5e80a98bcdfca4b7": "WSL-Ordner öffnen",
   "62b66356b58cb841": "Pull Requests öffnen",
   "6e63446be265174c": "Issues öffnen",
-  "c239ef746faef305": "T3 Code in einer anderen App verwenden (MCP)",
+  "c239ef746faef305": "T3 Code Rune in einer anderen App verwenden (MCP)",
   "c4a57796810f295b": "Workflows öffnen",
   "cb786d50180baabf": "Nutzung öffnen",
   "43bf8f748f083289": "Nächsten Arbeitsbereich fokussieren",
@@ -17012,7 +17012,7 @@
     " neu, um die Einstellungen zu ändern."
   ],
   "886648d451e3a22e": "Vorschau nur auf dem Desktop",
-  "5941315e5a7107f4": "Öffne T3 Code in der Desktop-App, um die App-Vorschau zu nutzen.",
+  "5941315e5a7107f4": "Öffne T3 Code Rune in der Desktop-App, um die App-Vorschau zu nutzen.",
   "ea57f4b5a0a6b25f": [
     [
       "mode",
@@ -17330,7 +17330,7 @@
   "c54cc9c75db9dc58": "Genehmige nur eine Anmeldung, die du gerade selbst gestartet hast.",
   "e9f4b93c4ec30453": "Anmeldecode",
   "33194f3e1b80f838": [
-    "Hol dir einen über „T3 Code in einer anderen App verwenden (MCP)“, Einstellungen → Freigabe & Zugriff oder",
+    "Hol dir einen über „T3 Code Rune in einer anderen App verwenden (MCP)“, Einstellungen → Freigabe & Zugriff oder",
     " ",
     {
       "t": "code",
@@ -18690,7 +18690,7 @@
     [
       "server"
     ],
-    " für Agenten in T3 Code deaktivieren"
+    " für Agenten in T3 Code Rune deaktivieren"
   ],
   "34866ffe6c166212": "Deaktivieren",
   "f43fa890850a3e27": "Deaktiviert",
@@ -18698,7 +18698,7 @@
     [
       "server"
     ],
-    " für Agenten in T3 Code wieder aktivieren"
+    " für Agenten in T3 Code Rune wieder aktivieren"
   ],
   "6e033e6754f40bdd": "Aktivieren",
   "03266c0790a8be16": [

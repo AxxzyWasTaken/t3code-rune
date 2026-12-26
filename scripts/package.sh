@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 export OUT="$PWD/out" SERVER="$PWD/server" VERSION=${VERSION:-0.1.0}
 ARCH=$(node -p process.arch)
 export ARCH
-case "$(node -p process.platform)" in
+case "${TARGET_PLATFORM:-$(node -p process.platform)}" in
   linux) platform=linux ;;
   darwin) platform=macos ;;
   win32) platform=windows ;;
@@ -12,5 +12,10 @@ case "$(node -p process.platform)" in
 esac
 cd apps/desktop-rune
 export BINARY="$PWD/target/release/t3code"
-if [[ $platform == windows ]]; then BINARY+=.exe; fi
+if [[ $platform == windows ]]; then
+  if [[ $(node -p process.platform) != win32 ]]; then
+    export ARCH=x64 BINARY="$PWD/target/x86_64-pc-windows-msvc/release/t3code"
+  fi
+  BINARY+=.exe
+fi
 bash "packaging/$platform/build.sh"

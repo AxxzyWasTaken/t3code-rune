@@ -213,7 +213,7 @@ fn turn_on(app: &App, environment: &str, name: &str) -> El {
     let button = Button::new(t(app, "Turn on", &[]))
         .key(format!("agent-on-{name}"))
         .size(ButtonSize::Sm)
-        .tooltip(t(app, "Turn {server} back on for agents in T3 Code", &[("server", name)]))
+        .tooltip(t(app, "Turn {server} back on for agents in T3 Code Rune", &[("server", name)]))
         .on_press(move |app, tx| actions::turn_agent_server_on(app, tx, &environment, &server));
     explained(app, locked, button.build(app))
 }

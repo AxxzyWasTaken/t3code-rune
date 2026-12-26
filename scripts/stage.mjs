@@ -14,8 +14,11 @@ import root from "../package.json" with { type: "json" };
 import server from "../apps/server/package.json" with { type: "json" };
 
 const stage = path.resolve(process.argv[2]);
-const platform = { darwin: "mac", win32: "win", linux: "linux" }[process.platform];
-const arch = process.arch;
+const platform = { darwin: "mac", win32: "win", linux: "linux" }[process.env.TARGET_PLATFORM || process.platform];
+const windows = platform === "win";
+const cross = windows && process.platform !== "win32";
+const arch = cross ? "x64" : process.arch;
+const nodeProgram = process.env.WINDOWS_NODE ?? process.execPath;
 const yaml = createRequire(new URL("../apps/server/package.json", import.meta.url))("yaml");
 const dest = (file) => path.join(stage, file);
 
@@ -29,7 +32,11 @@ if (process.argv[3] === "prepare") {
   };
   const patchedDependencies = createStagePatchedDependencies(workspace.patchedDependencies, dependencies);
   const config = createStageWorkspaceConfig({
-    platform, arch, patchedDependencies, allowBuilds: workspace.allowBuilds,
+    platform, arch, patchedDependencies, 
+    // Install scripts would build for this machine instead of the target.
+    allowBuilds: cross
+      ? Object.fromEntries(Object.keys(workspace.allowBuilds).map((name) => [name, false]))
+      : workspace.allowBuilds,
     overrides: resolve(workspace.overrides),
   });
   fs.writeFileSync(dest("package.json"), JSON.stringify({
@@ -41,9 +48,18 @@ if (process.argv[3] === "prepare") {
   await Effect.runPromise(Effect.all([
     pruneOnnxBindings(stage, platform, arch), pruneCursorSdkBuilds(stage),
   ]).pipe(Effect.provide(NodeServices.layer)));
+  const pty = dest("node_modules/node-pty");
+  if (cross) {
+    // What node-pty's own install script does on Windows.
+    const conpty = path.join(pty, "third_party/conpty");
+    const [version] = fs.readdirSync(conpty);
+    for (const file of ["conpty.dll", "OpenConsole.exe"]) {
+      fs.cpSync(path.join(conpty, version, "win10-" + arch, file), path.join(pty, "build/Release/conpty", file));
+    }
+  }
   const prebuilds = "node_modules/node-pty/prebuilds";
   for (const entry of fs.readdirSync(dest(prebuilds))) {
-    if (entry !== process.platform + "-" + arch) fs.rmSync(dest(prebuilds + "/" + entry), { recursive: true });
+    if (entry !== (windows ? "win32" : process.platform) + "-" + arch) fs.rmSync(dest(prebuilds + "/" + entry), { recursive: true });
   }
   for (const entry of ["package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml", "patches",
     "node_modules/.pnpm", "node_modules/.modules.yaml", "node_modules/.pnpm-workspace-state-v1.json",
@@ -61,10 +77,9 @@ if (process.argv[3] === "prepare") {
     fs.copyFileSync("apps/server/node_modules/@betteroffice/" + entry + ".wasm",
       path.join(assets, path.basename(entry) + "-native.wasm"));
   }
-  const windows = platform === "win";
   const node = dest(windows ? "node.exe" : "node");
-  fs.copyFileSync(process.execPath, node);
+  fs.copyFileSync(nodeProgram, node);
   fs.chmodSync(node, 0o755);
-  fs.copyFileSync(path.resolve(path.dirname(process.execPath), windows ? "." : "..", "LICENSE"),
+  fs.copyFileSync(path.resolve(path.dirname(nodeProgram), windows ? "." : "..", "LICENSE"),
     dest("NODE-LICENSE"));
 }

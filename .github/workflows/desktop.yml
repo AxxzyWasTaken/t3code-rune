@@ -62,10 +62,14 @@ jobs:
             target: linux-x64
           - runner: instabox-macos
             target: macos-arm64
-          - runner: windows-2025
+          # InstaBox has no Windows machines, so this one is cross-compiled.
+          - runner: instabox-medium
             target: windows-x64
+            platform: win32
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 150
+    env:
+      TARGET_PLATFORM: ${{ matrix.platform }}
     defaults:
       run:
         shell: bash
@@ -80,24 +84,32 @@ jobs:
           run-install: false
           cache: false
       - name: Install Linux libraries and packaging tools
-        if: runner.os == 'Linux'
+        if: matrix.target == 'linux-x64'
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libfontconfig-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libvulkan-dev imagemagick desktop-file-utils
           scripts/appimage-tools.sh "$RUNNER_TEMP/appimage"
           echo "$RUNNER_TEMP/appimage" >> "$GITHUB_PATH"
-      - name: Install NSIS
-        if: runner.os == 'Windows'
-        shell: pwsh
+      - name: Install Windows build tools
+        if: matrix.target == 'windows-x64'
         run: |
-          choco install nsis -y --no-progress
-          "${env:ProgramFiles(x86)}\NSIS" >> $env:GITHUB_PATH
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm nasm nsis
+          archive=cargo-xwin-v0.25.0.x86_64-unknown-linux-musl.tar.gz
+          mkdir -p "$RUNNER_TEMP/xwin"
+          cd "$RUNNER_TEMP/xwin"
+          curl -fsSLO --retry 3 "https://github.com/rust-cross/cargo-xwin/releases/download/v0.25.0/$archive"
+          echo "0f09f9df77889309550cf868f38172b3adc103f6509078c1130c145fc3016a85  $archive" | sha256sum -c -
+          tar xzf "$archive"
+          echo "$PWD" >> "$GITHUB_PATH"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
+            ~/.cache/cargo-xwin
             apps/desktop-rune/target/release
+            apps/desktop-rune/target/x86_64-pc-windows-msvc/release
           key: release-${{ matrix.target }}-${{ hashFiles('apps/desktop-rune/Cargo.lock', 'apps/desktop-rune/rust-toolchain.toml') }}
       - name: Select version and verify architecture
         run: |
@@ -112,11 +124,16 @@ jobs:
         working-directory: apps/desktop-rune
         run: |
           rustup toolchain install
-          cargo build --release --locked
+          if [[ $TARGET_PLATFORM == win32 ]]; then
+            rustup target add x86_64-pc-windows-msvc
+            cargo xwin build --release --locked --target x86_64-pc-windows-msvc
+          else
+            cargo build --release --locked
+          fi
       - name: Build pinned server
         run: scripts/build-server.sh
       - name: Verify the bundled server
-        if: runner.os == 'Linux'
+        if: matrix.target == 'linux-x64'
         run: |
           apps/desktop-rune/scripts/test-server.sh server/node -e '
             const response = await fetch(process.env.T3_URL + "/.well-known/t3/environment")
