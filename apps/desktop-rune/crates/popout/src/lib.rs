@@ -120,7 +120,7 @@ pub fn open(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     app.add_window(tx, key.clone(), route);
     let completed = app.get::<Store>().thread(thread).and_then(|it| it.latest_run_completed_at);
     app.within(Some(&key), |app| app.get_mut::<Visited>().0 = completed);
-    let window = tx.open_shared_window(t3_desktop::configure_window(spec));
+    let window = tx.open_shared_window(t3_desktop::configure_window(app, spec));
     app.get_mut::<Popouts>().open.insert(key, window);
 }
 

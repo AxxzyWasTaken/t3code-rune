@@ -3869,6 +3869,7 @@ dependencies = [
  "rune-dbus",
  "rune-kit",
  "rune-media-av",
+ "rune-objc",
  "rune-update",
  "rune-url",
  "serde",
