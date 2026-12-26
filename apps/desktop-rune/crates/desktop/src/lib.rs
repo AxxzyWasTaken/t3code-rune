@@ -6,6 +6,8 @@ mod links;
 mod menu;
 mod presence;
 mod quit;
+#[cfg(target_os = "macos")]
+mod secure_input;
 mod shortcut;
 mod snapshot;
 mod sound;
@@ -73,6 +75,10 @@ pub fn configure(app: rune::App<App>) -> rune::App<App> {
     let app = links::configure(app);
     #[cfg(target_os = "macos")]
     updates::mark_started();
+    #[cfg(target_os = "macos")]
+    if !rune::is_headless() {
+        secure_input::watch_deactivation();
+    }
     let app = crash::configure(app);
     let app = window::configure(app);
     let input = app.handle();
@@ -154,6 +160,8 @@ fn on_focus(app: &mut App, focused: bool, tx: &mut Tx) {
         app.emit(tx, WindowFocused);
         t3_backend::wake(app);
     } else {
+        #[cfg(target_os = "macos")]
+        secure_input::window_blurred();
         presence::changed(app);
         menu::disarm(app);
         quit::cancel(app, tx);

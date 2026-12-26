@@ -37,8 +37,9 @@ libc = "0.2"
 rune-dbus = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# Says whether the Mac is in Low Power Mode. Same revision as the workspace's rune.
+# App activation and Low Power Mode. Same revision as the workspace's rune.
 rune-objc = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", features = [
+  "app-kit",
   "foundation",
 ] }
 
