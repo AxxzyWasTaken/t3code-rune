@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use rune::{Cx, Spring, Tx};
 use t3_composer::current;
 use t3_core::intent::{Navigate, OpenPanel};
-use t3_core::{App, ChatPane, Slot, ThreadRef};
+use t3_core::{App, ChatPane, Route, Slot, Split, ThreadRef};
 use t3_prefs::{keys, ui_state};
 
 use state::{Surface, Tabs};
@@ -155,6 +155,8 @@ pub fn register(app: &mut App) {
     keys::when(app, "rightPanelOpen", |app, _| {
         current(app).is_some_and(|thread| is_open(app, &thread))
     });
+    // The contents rather than the panel itself, as a sheet has only those.
+    keys::when(app, "rightPanelFocus", |_, tx| tx.focus_within(frame::CONTENTS));
     keys::only_when(app, "rightPanel.close", |app, _| {
         current(app)
             .and_then(|thread| tabs(app, &thread))
@@ -186,7 +188,7 @@ pub fn is_open(app: &App, thread: &ThreadRef) -> bool {
 
 /// Whether the thread's panel is open beside or over the conversation, not as a sheet.
 pub fn is_docked(app: &App, cx: &Cx<App>, thread: &ThreadRef) -> bool {
-    tabs(app, thread).is_some_and(|tabs| tabs.open && !frame::is_sheet(cx, tabs))
+    tabs(app, thread).is_some_and(|tabs| tabs.open && !frame::is_sheet(app, cx, tabs))
 }
 
 /// Whether the panel covers the conversation.
@@ -246,8 +248,13 @@ fn destination(app: &App, source: &ThreadRef, surface: Surface) -> (ThreadRef, S
 }
 
 fn show(app: &mut App, tx: &mut Tx, thread: &ThreadRef, surface: Surface) {
+    let child = surface.child();
+    // The other half has the only place for a second conversation.
+    if let Some(child) = child.clone().filter(|_| Split::thread(app).is_some()) {
+        return app.emit(tx, Navigate(Route::Thread(child)));
+    }
     // A thread beside itself would only repeat what is already on screen.
-    if surface.child().as_ref() != Some(thread) {
+    if child.as_ref() != Some(thread) {
         update(app, tx, thread, |tabs| tabs.show(surface));
     }
 }

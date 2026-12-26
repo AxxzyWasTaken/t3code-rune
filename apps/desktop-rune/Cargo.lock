@@ -4775,6 +4775,58 @@ dependencies = [
 ]
 
 [[package]]
+name = "t3-thread-tabs"
+version = "0.1.0"
+dependencies = [
+ "rune",
+ "serde",
+ "serde_json",
+ "t3-attachments",
+ "t3-bots",
+ "t3-branch",
+ "t3-chat-pages",
+ "t3-composer",
+ "t3-composer-menus",
+ "t3-core",
+ "t3-device",
+ "t3-diff",
+ "t3-documents",
+ "t3-file-preview",
+ "t3-files",
+ "t3-git-actions",
+ "t3-header",
+ "t3-images",
+ "t3-issues",
+ "t3-machines",
+ "t3-markdown",
+ "t3-model-picker",
+ "t3-palette",
+ "t3-popout",
+ "t3-pr-code",
+ "t3-pr-detail",
+ "t3-prefs",
+ "t3-preview",
+ "t3-queue",
+ "t3-requests",
+ "t3-right-panel",
+ "t3-rpc",
+ "t3-settings-appearance",
+ "t3-sidebar",
+ "t3-sidebar-chrome",
+ "t3-sidebar-row",
+ "t3-store",
+ "t3-terminal",
+ "t3-thread-details",
+ "t3-thread-find",
+ "t3-timeline",
+ "t3-timeline-cards",
+ "t3-timeline-user",
+ "t3-timeline-work",
+ "t3-ui",
+ "tungstenite",
+]
+
+[[package]]
 name = "t3-timeline"
 version = "0.1.0"
 dependencies = [
@@ -5054,6 +5106,7 @@ dependencies = [
  "t3-terminal",
  "t3-thread-details",
  "t3-thread-find",
+ "t3-thread-tabs",
  "t3-timeline",
  "t3-timeline-cards",
  "t3-timeline-user",

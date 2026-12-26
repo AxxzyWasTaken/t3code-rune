@@ -3,8 +3,8 @@
 
 use rune::Tx;
 use t3_core::intent::Navigate;
-use t3_core::{App, Route, ThreadRef};
-use t3_prefs::ui_state;
+use t3_core::{App, ChatPane, Route, Split, ThreadRef};
+use t3_prefs::{t, ui_state};
 use t3_store::{Store, Timestamp, close_thread, open_thread, quiet, visit};
 
 use crate::list::thread_key;
@@ -32,6 +32,11 @@ fn reopen(app: &mut App, tx: &mut Tx, environment: &str) {
     if is_there && app.route == Route::Home {
         app.emit(tx, Navigate(Route::Thread(thread)));
     }
+}
+
+/// Whether the thread from the last launch is yet to open.
+pub fn is_reopening(app: &App) -> bool {
+    app.get::<Sidebar>().reopen.is_some()
 }
 
 #[derive(Default)]
@@ -157,6 +162,52 @@ pub fn move_by(app: &mut App, tx: &mut Tx, forward: bool) {
 pub fn jump(app: &mut App, tx: &mut Tx, index: usize) {
     if let Some(thread) = state::list(app).threads().nth(index) {
         app.emit(tx, Navigate(Route::Thread(thread.clone())));
+    }
+}
+
+/// The threads where nothing moves until the person does something, on every connected machine
+/// and in every project, the one that has waited longest first.
+pub fn waiting_threads(app: &App) -> Vec<ThreadRef> {
+    let store = app.get::<Store>();
+    let bots = t3_bots::chat_threads(app);
+    let connected =
+        store.shells().filter(|(environment, _)| app.environments.contains_key(*environment));
+    let mut waiting: Vec<(Timestamp, ThreadRef)> = connected
+        .flat_map(|(environment, shell)| {
+            let waits = shell.threads().filter(move |thread| {
+                state::is_shown(store, thread) && shell.status(thread).needs_user()
+            });
+            waits.map(move |thread| {
+                let id = ThreadRef { environment: environment.clone(), thread: thread.id.clone() };
+                (thread.waiting_since(), id)
+            })
+        })
+        .filter(|(_, thread)| !bots.contains(thread))
+        .collect();
+    waiting.sort_unstable();
+    waiting.into_iter().map(|(_, thread)| thread).collect()
+}
+
+/// Goes round the threads that wait for the person, on from the one they are in.
+pub fn go_to_waiting(app: &mut App, tx: &mut Tx) {
+    let other_half = Split::thread(app).filter(|_| ChatPane::focused(tx) == ChatPane::Side);
+    let here = other_half.or_else(|| open_thread_of(app)).cloned();
+    let waiting = waiting_threads(app);
+    let at = waiting.iter().position(|thread| Some(thread) == here.as_ref());
+    let next = waiting.get(at.map_or(0, |at| (at + 1) % waiting.len()));
+    let Some(next) = next.filter(|next| Some(*next) != here.as_ref()).cloned() else {
+        let words = if at.is_some() {
+            "No other agent is waiting for you"
+        } else {
+            "No agent is waiting for you"
+        };
+        let title = t(app, words, &[]);
+        return t3_ui::toast(app, tx, t3_ui::Toast::info(title).key("next-waiting"));
+    };
+    let route = Route::Thread(next);
+    match app.window_of(&route) {
+        Some(window) => tx.focus_window(&**window),
+        None => app.emit(tx, Navigate(route)),
     }
 }
 

@@ -1,0 +1,263 @@
+//! Which tabs are open and what can be done to them, apart from any drawing.
+
+use t3_core::ThreadRef;
+
+/// A new thread has its id before its first message, so its tab stays the same one when it starts.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Tabs {
+    pub open: Vec<ThreadRef>,
+    /// Only looked at so far, so the next thread takes its place.
+    pub preview: Option<ThreadRef>,
+    /// On screen, or the last that was while a page without a tab is.
+    pub active: Option<ThreadRef>,
+    /// Tabs whose threads show side by side, the left one first. They stand next to each other.
+    pub pairs: Vec<[ThreadRef; 2]>,
+}
+
+impl Tabs {
+    /// The other half of a tab's split view, and whether it is the right one.
+    pub fn partner(&self, thread: &ThreadRef) -> Option<(&ThreadRef, bool)> {
+        self.pairs.iter().find_map(|[left, right]| {
+            if left == thread {
+                return Some((right, true));
+            }
+            (right == thread).then_some((left, false))
+        })
+    }
+
+    /// Puts two tabs in one split view, where `anchor` stands. What either was in before is over.
+    pub fn pair(&mut self, pair: [ThreadRef; 2], anchor: &ThreadRef) {
+        for thread in &pair {
+            self.separate(thread);
+            self.add(thread, None);
+        }
+        self.pairs.push(pair);
+        self.gather(Some(anchor));
+    }
+
+    pub fn separate(&mut self, thread: &ThreadRef) {
+        self.pairs.retain(|pair| !pair.contains(thread));
+    }
+
+    /// Brings the tabs of each pair together, beside the `anchor` if it is one of them.
+    pub fn gather(&mut self, anchor: Option<&ThreadRef>) {
+        let open = &mut self.open;
+        self.pairs.retain(|pair| pair.iter().all(|thread| open.contains(thread)));
+        for [left, right] in &self.pairs {
+            let stays_right = anchor == Some(right);
+            let (stays, comes) = if stays_right { (right, left) } else { (left, right) };
+            open.retain(|tab| tab != comes);
+            let at = open.iter().position(|tab| tab == stays).unwrap_or(open.len());
+            open.insert(if stays_right { at } else { at + 1 }, comes.clone());
+        }
+    }
+
+    pub fn index(&self, thread: &ThreadRef) -> Option<usize> {
+        self.open.iter().position(|tab| tab == thread)
+    }
+
+    fn after_active(&self) -> usize {
+        let active = self.active.as_ref();
+        // Not between the halves of a split view.
+        let last = active.map(|active| match self.partner(active) {
+            Some((right, true)) => right,
+            _ => active,
+        });
+        last.and_then(|last| self.index(last)).map_or(self.open.len(), |at| at + 1)
+    }
+
+    /// Goes to a thread. Without a tab it gets the preview, which there is one of.
+    pub fn show(&mut self, thread: &ThreadRef) {
+        if self.index(thread).is_none() {
+            match self.preview.as_ref().and_then(|preview| self.index(preview)) {
+                Some(at) => self.open[at] = thread.clone(),
+                None => self.open.insert(self.after_active(), thread.clone()),
+            }
+            self.preview = Some(thread.clone());
+        }
+        self.active = Some(thread.clone());
+    }
+
+    /// Adds a tab that stays, at a place or beside the active one, without going to it.
+    pub fn add(&mut self, thread: &ThreadRef, at: Option<usize>) {
+        if self.index(thread).is_some() {
+            return self.keep(thread);
+        }
+        let at = at.unwrap_or_else(|| self.after_active()).min(self.open.len());
+        self.open.insert(at, thread.clone());
+    }
+
+    pub fn keep(&mut self, thread: &ThreadRef) {
+        if self.preview.as_ref() == Some(thread) {
+            self.preview = None;
+        }
+    }
+
+    /// The other half of an active tab that closes becomes active, or else the tab after it, or the
+    /// one before.
+    pub fn close(&mut self, closing: &[ThreadRef]) {
+        let active = self.active.as_ref().and_then(|active| self.index(active));
+        let stays = |tab: &&ThreadRef| !closing.contains(tab);
+        if let Some(at) = active.filter(|at| closing.contains(&self.open[*at])) {
+            let (before, after) = self.open.split_at(at);
+            let partner = self.partner(&self.open[at]).map(|(partner, _)| partner).filter(stays);
+            let next = partner.or_else(|| after.iter().find(stays));
+            self.active = next.or_else(|| before.iter().rev().find(stays)).cloned();
+        }
+        self.preview.take_if(|preview| closing.contains(preview));
+        self.open.retain(|tab| !closing.contains(tab));
+        self.gather(None);
+    }
+
+    pub fn move_to(&mut self, from: usize, to: usize) {
+        if from.max(to) < self.open.len() {
+            let tab = self.open.remove(from);
+            self.open.insert(to, tab.clone());
+            let open = &self.open;
+            let place = |thread: &ThreadRef| open.iter().position(|tab| tab == thread);
+            // Moved to the other side of its own half, they trade places.
+            for pair in self.pairs.iter_mut().filter(|pair| pair.contains(&tab)) {
+                if place(&pair[1]).map(|at| at + 1) == place(&pair[0]) {
+                    pair.swap(0, 1);
+                }
+            }
+            self.gather(Some(&tab));
+        }
+    }
+
+    /// The tab after or before one, going round at the ends.
+    pub fn step(&self, from: Option<&ThreadRef>, forward: bool) -> Option<&ThreadRef> {
+        let count = self.open.len();
+        let next = match from.and_then(|from| self.index(from)) {
+            Some(at) if forward => (at + 1) % count,
+            Some(at) => (at + count - 1) % count,
+            None => 0,
+        };
+        self.open.get(next)
+    }
+
+    /// The thread in a tab goes on under another id.
+    pub fn rename(&mut self, from: &ThreadRef, to: &ThreadRef) {
+        if self.index(to).is_some() {
+            return self.close(std::slice::from_ref(from));
+        }
+        let names = self.open.iter_mut().chain(&mut self.preview).chain(&mut self.active);
+        let names = names.chain(self.pairs.iter_mut().flatten());
+        names.filter(|name| *name == from).for_each(|name| *name = to.clone());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(id: &str) -> ThreadRef {
+        ThreadRef { environment: "here".into(), thread: id.into() }
+    }
+
+    fn tabs(open: &str, active: &str) -> Tabs {
+        let open = open.chars().map(|id| at(&id.to_string())).collect();
+        Tabs { open, active: Some(at(active)), ..Tabs::default() }
+    }
+
+    fn order(tabs: &Tabs) -> String {
+        tabs.open.iter().map(|tab| &*tab.thread).collect()
+    }
+
+    #[test]
+    fn looking_around_reuses_one_tab_until_it_is_kept() {
+        let mut tabs = tabs("abc", "a");
+        tabs.show(&at("x"));
+        assert_eq!(order(&tabs), "axbc");
+        tabs.show(&at("y"));
+        assert_eq!((order(&tabs), tabs.active.clone()), ("aybc".into(), Some(at("y"))));
+        tabs.show(&at("c"));
+        assert_eq!((order(&tabs), tabs.preview.clone()), ("aybc".into(), Some(at("y"))));
+        tabs.keep(&at("y"));
+        tabs.show(&at("z"));
+        assert_eq!((order(&tabs), tabs.preview), ("aybcz".into(), Some(at("z"))));
+    }
+
+    #[test]
+    fn a_tab_added_on_purpose_leaves_the_preview_alone() {
+        let mut tabs = tabs("ab", "a");
+        tabs.show(&at("x"));
+        tabs.add(&at("n"), Some(usize::MAX));
+        tabs.show(&at("n"));
+        assert_eq!((order(&tabs), tabs.preview.clone()), ("axbn".into(), Some(at("x"))));
+        tabs.add(&at("x"), None);
+        assert_eq!((order(&tabs), tabs.preview), ("axbn".into(), None));
+    }
+
+    #[test]
+    fn closing_the_active_tab_goes_right_then_left() {
+        let mut tabs = tabs("abcd", "b");
+        tabs.close(&[at("b")]);
+        assert_eq!(tabs.active, Some(at("c")));
+        tabs.close(&[at("a")]);
+        assert_eq!(tabs.active, Some(at("c")));
+        tabs.active = Some(at("d"));
+        tabs.close(&[at("d")]);
+        assert_eq!(tabs.active, Some(at("c")));
+        tabs.close(&[at("c")]);
+        assert_eq!(tabs, Tabs::default());
+    }
+
+    #[test]
+    fn stepping_goes_round() {
+        let tabs = tabs("abc", "c");
+        assert_eq!(tabs.step(Some(&at("c")), true), Some(&at("a")));
+        assert_eq!(tabs.step(Some(&at("c")), false), Some(&at("b")));
+        assert_eq!(Tabs::default().step(None, true), None);
+    }
+
+    fn pair(left: &str, right: &str) -> [ThreadRef; 2] {
+        [at(left), at(right)]
+    }
+
+    #[test]
+    fn a_pair_stands_together_wherever_its_tabs_were() {
+        let mut tabs = tabs("abcd", "a");
+        tabs.pair(pair("a", "d"), &at("a"));
+        assert_eq!(order(&tabs), "adbc");
+        assert_eq!(tabs.partner(&at("d")), Some((&at("a"), false)));
+        // A tab opened next goes after both halves.
+        tabs.show(&at("x"));
+        assert_eq!(order(&tabs), "adxbc");
+        tabs.pair(pair("c", "a"), &at("a"));
+        assert_eq!((order(&tabs), tabs.pairs.len()), ("cadxb".into(), 1));
+    }
+
+    #[test]
+    fn dragging_a_half_takes_the_other_along_or_swaps_them() {
+        let mut tabs = tabs("abcd", "a");
+        tabs.pair(pair("a", "b"), &at("a"));
+        tabs.move_to(1, 3);
+        assert_eq!(order(&tabs), "cdab");
+        tabs.move_to(2, 3);
+        assert_eq!((order(&tabs), tabs.pairs.clone()), ("cdba".into(), vec![pair("b", "a")]));
+        // One dropped between them ends up beside them.
+        tabs.move_to(0, 2);
+        assert_eq!(order(&tabs), "dbac");
+    }
+
+    #[test]
+    fn closing_half_of_a_pair_leaves_the_other_alone() {
+        let mut tabs = tabs("abc", "b");
+        tabs.pair(pair("a", "b"), &at("a"));
+        tabs.close(&[at("b")]);
+        assert_eq!((order(&tabs), tabs.active.clone()), ("ac".into(), Some(at("a"))));
+        assert!(tabs.pairs.is_empty());
+    }
+
+    #[test]
+    fn a_thread_that_moves_machine_keeps_its_tab() {
+        let mut tabs = tabs("abc", "b");
+        tabs.preview = Some(at("b"));
+        tabs.rename(&at("b"), &at("x"));
+        assert_eq!(order(&tabs), "axc");
+        assert_eq!((tabs.active.clone(), tabs.preview.clone()), (Some(at("x")), Some(at("x"))));
+        tabs.rename(&at("a"), &at("c"));
+        assert_eq!(order(&tabs), "xc");
+    }
+}

@@ -83,6 +83,7 @@ pub(crate) fn changed(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
         t3_composer_menus::set_context(app, thread, context);
     }
     t3_composer_menus::update(app, tx, thread, &text, caret, true);
+    app.emit(tx, crate::Edited(thread.clone()));
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]

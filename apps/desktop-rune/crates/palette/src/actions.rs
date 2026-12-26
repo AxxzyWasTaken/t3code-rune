@@ -90,6 +90,9 @@ fn prompt_links(app: &App, items: &mut Vec<Item>) {
 
 fn starting(app: &App, items: &mut Vec<Item>) {
     let t = |text| t(app, text, &[]);
+    let terms = ["next", "waiting", "approval", "question", "input", "needs", "attention"];
+    let title = t("Go to next waiting agent");
+    items.push(command("next-waiting", title, Icon::Bell, &terms, "thread.nextWaiting"));
     if let Some((environment, project)) = start::current_project(app) {
         let title =
             t3_prefs::t(app, "New thread in {project}", &[("project", (&project.title).into())]);

@@ -99,12 +99,21 @@ pub fn open_side(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     place::open(app, tx, pane, thread.clone());
 }
 
+/// Gives the side to a thread that waits for its first message, so there is nothing to follow yet.
+pub fn hold_side(app: &mut App, thread: &ThreadRef) {
+    if let Some(previous) = ChatPane::Side.thread(app).cloned() {
+        close_side(app, &previous);
+    }
+    app.get_mut::<SideThread>().0 = Some(thread.clone());
+}
+
 pub fn close_side(app: &mut App, thread: &ThreadRef) {
     if ChatPane::Side.thread(app) == Some(thread) {
         t3_store::close_thread(app, thread);
         t3_thread_find::forget_side(app);
         app.get_mut::<SideThread>().0 = None;
-        *ChatPane::Side.get_mut::<state::Timeline>(app) = state::Timeline::default();
+        let side = std::mem::take(ChatPane::Side.get_mut::<state::Timeline>(app));
+        ChatPane::Main.get_mut::<state::Timeline>(app).memories.extend(side.memories);
     }
 }
 

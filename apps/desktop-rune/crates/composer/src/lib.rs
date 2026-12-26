@@ -45,7 +45,7 @@ pub use reply::{lead, reply_to};
 pub use saved::save_all as save_drafts;
 pub use send::send_apart;
 pub use stop::{is_stopping, stop_background};
-pub use unsent::{Unsent, discard_unsent, unsent};
+pub use unsent::{Unsent, discard_if_blank, discard_unsent, first_line, is_blank, unsent};
 pub use view::{drop_target, embedded};
 
 #[derive(Default)]
@@ -79,6 +79,12 @@ pub(crate) struct Composer {
     /// Whether something covers a thread's composer, see [`covered_when`].
     pub covered: Option<fn(&App, &ThreadRef) -> bool>,
 }
+
+/// The home page, which was on screen already, shows another new thread.
+pub struct NewThreadShown;
+
+/// Something changed what is written in a thread's composer.
+pub struct Edited(pub ThreadRef);
 
 #[derive(Default)]
 struct EditorMotion {
@@ -194,7 +200,7 @@ pub fn insert(app: &mut App, tx: &mut Tx, thread: &ThreadRef, text: &str) {
 }
 
 pub fn focus(app: &App, tx: &mut Tx, thread: &ThreadRef) {
-    if !read_only(app, thread) && !t3_requests::waiting(app, thread) {
+    if !read_only(app, thread) && !asks(app, thread) {
         tx.focus_when_shown(view::field_key(thread), false);
     }
 }
@@ -222,6 +228,34 @@ pub fn new_thread_in_group(
     thread
 }
 
+/// Begins one more new thread in the project, to show with [`resume_draft`]. `like` is the
+/// conversation it takes its model, effort, permissions and kind of workspace from.
+pub fn begin_in_tab(
+    app: &mut App,
+    tx: &mut Tx,
+    environment: &EnvironmentId,
+    project: &t3_store::Id,
+    like: Option<&ThreadRef>,
+) -> ThreadRef {
+    let thread = home::start_in_tab(app, tx, environment, project);
+    if let Some(like) = like {
+        t3_branch::start_like(app, tx, &thread, like);
+        t3_model_picker::start_like(app, &thread, like);
+    }
+    thread
+}
+
+/// Whether the thread waits for its first message.
+pub fn is_unsent(app: &App, thread: &ThreadRef) -> bool {
+    app.get::<Composer>().homes.iter().any(|home| home.thread_ref() == *thread)
+}
+
+/// A new thread's project.
+pub fn unsent_project<'a>(app: &'a App, thread: &ThreadRef) -> Option<&'a t3_store::Id> {
+    let homes = &app.get::<Composer>().homes;
+    homes.iter().find(|home| home.thread_ref() == *thread).map(|home| &home.project)
+}
+
 pub fn resume_draft(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     let homes = &mut app.get_mut::<Composer>().homes;
     let Some(at) = homes.iter().position(|home| home.thread_ref() == *thread) else { return };
@@ -234,6 +268,7 @@ fn show_draft(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     if app.route == Route::Home {
         focus(app, tx, thread);
         tx.animated();
+        app.emit(tx, NewThreadShown);
     } else {
         app.emit(tx, intent::Navigate(Route::Home));
     }
@@ -258,6 +293,15 @@ fn provider_agent<'a>(app: &'a App, thread: &ThreadRef) -> Option<&'a t3_store::
 
 fn read_only(app: &App, thread: &ThreadRef) -> bool {
     provider_agent(app, thread).is_some()
+}
+
+/// Whether a request takes the place of the message box, or will once the conversation is here.
+fn asks(app: &App, thread: &ThreadRef) -> bool {
+    let store = app.get::<t3_store::Store>();
+    if store.detail(thread).is_some_and(|detail| detail.is_loaded()) {
+        return t3_requests::waiting(app, thread);
+    }
+    store.thread(thread).is_some_and(|thread| thread.pending_runtime_request.is_some())
 }
 
 fn focused(app: &App, tx: &Tx) -> Option<ThreadRef> {

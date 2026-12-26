@@ -27,6 +27,7 @@ pub use words::{
     command_label, condition_names, knows_condition, plain_command, web_command_label, when_label,
 };
 
+use crate::client::{self, ClientSettingsChanged};
 use crate::types::KeyShortcut;
 use crate::{SaveFailed, server};
 
@@ -70,6 +71,11 @@ struct Keys {
 pub(crate) fn register(app: &mut App) {
     app.insert(Keys::default());
     app.on::<KeybindingsChanged>(|app, _, _| app.get::<Keys>().chords.borrow_mut().clear());
+    app.on::<ClientSettingsChanged>(|app, tx, changed| {
+        if changed.before.thread_tabs_enabled != client::settings(app).thread_tabs_enabled {
+            app.emit(tx, KeybindingsChanged);
+        }
+    });
     app.on::<t3_core::intent::Connected>(|app, tx, _| app.emit(tx, KeybindingsChanged));
     app.on::<t3_core::intent::Disconnected>(|app, tx, _| app.emit(tx, KeybindingsChanged));
 }
@@ -189,6 +195,13 @@ fn active_environment(app: &App) -> Option<EnvironmentId> {
 
 /// Every rule in effect, lowest priority first.
 pub fn bindings(app: &App) -> Arc<[Binding]> {
+    static RUNE: LazyLock<Vec<Binding>> = LazyLock::new(|| parsed(defaults::RUNE));
+    static TABS: LazyLock<Vec<Binding>> = LazyLock::new(|| parsed(defaults::TABS));
+    let tabs: &[Binding] = if client::settings(app).thread_tabs_enabled { &TABS } else { &[] };
+    RUNE.iter().chain(&*server_bindings(app)).chain(tabs).cloned().collect()
+}
+
+fn server_bindings(app: &App) -> Arc<[Binding]> {
     let primary = server::primary_environment(app);
     let Some((known, id)) = primary.and_then(|id| Some((server::bindings(app, &id)?, id))) else {
         return defaults();
@@ -207,6 +220,9 @@ const OWN: [&str; 2] = ["composer.attach", "composer.toggleWorktree"];
 
 /// Whether the primary server can save a shortcut for a command.
 pub fn can_change(app: &App, command: &str) -> bool {
+    if defaults::RUNE.iter().chain(defaults::TABS).any(|(_, own, _)| *own == command) {
+        return false;
+    }
     !OWN.contains(&command) || server::primary_environment(app).is_none_or(|id| knows_own(app, &id))
 }
 
@@ -215,16 +231,17 @@ fn knows_own(app: &App, environment: &str) -> bool {
 }
 
 pub fn defaults() -> Arc<[Binding]> {
-    static DEFAULTS: LazyLock<Arc<[Binding]>> = LazyLock::new(|| {
-        let rules = defaults::DEFAULTS.iter().map(|(keys, command, when)| Binding {
-            command: (*command).into(),
-            chord: Chord::parse(keys).expect("a default shortcut is valid"),
-            when: (!when.is_empty())
-                .then(|| When::parse(when).expect("a default condition is valid")),
-        });
-        rules.collect()
-    });
+    static DEFAULTS: LazyLock<Arc<[Binding]>> = LazyLock::new(|| parsed(defaults::DEFAULTS).into());
     DEFAULTS.clone()
+}
+
+fn parsed(rules: &[(&str, &str, &str)]) -> Vec<Binding> {
+    let rules = rules.iter().map(|(keys, command, when)| Binding {
+        command: (*command).into(),
+        chord: Chord::parse(keys).expect("a default shortcut is valid"),
+        when: (!when.is_empty()).then(|| When::parse(when).expect("a default condition is valid")),
+    });
+    rules.collect()
 }
 
 /// The keys that run a command, for the platform this runs on. A command whose rule needs some
@@ -263,6 +280,8 @@ fn chord_in(bindings: &[Binding], command: &str, platform: KeyPlatform) -> Optio
             "isMac" => platform == KeyPlatform::Mac,
             "isDesktop" => true,
             "isWeb" => false,
+            // Its rules are only there while it holds.
+            "threadTabs" => true,
             name => wanted.contains(&name),
         };
         // Skips keys a later rule takes first, and rules for another platform.

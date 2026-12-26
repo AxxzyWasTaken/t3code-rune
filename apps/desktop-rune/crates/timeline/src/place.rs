@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rune::{ScrollAnchor, Tx};
-use t3_core::{App, ChatPane, Route, ThreadRef};
+use t3_core::{App, ChatPane, Route, Split, ThreadRef};
 use t3_prefs::client;
 use t3_store::Store;
 
@@ -31,11 +31,14 @@ pub fn go_to(app: &mut App, tx: &mut Tx, route: &Route) {
         return;
     }
     let previous = timeline.open.take();
-    if let Some(side) = ChatPane::Side.thread(app).cloned() {
+    // The other half of a split view stays when only the page's own thread changes.
+    let side = ChatPane::Side.thread(app).filter(|side| Split::thread(app) != Some(*side));
+    if let Some(side) = side.cloned() {
+        remember(app, tx, ChatPane::Side, &side);
         crate::close_side(app, &side);
     }
     if let Some(thread) = previous {
-        remember(app, tx, &thread);
+        remember(app, tx, ChatPane::Main, &thread);
         t3_store::close_thread(app, &thread);
     }
     t3_timeline_cards::follow_setup(app, next.as_ref());
@@ -50,7 +53,10 @@ pub fn open(app: &mut App, tx: &mut Tx, pane: ChatPane, thread: ThreadRef) {
     t3_store::open_thread(app, &thread);
     // A launch from Home has already sent its first message before navigation.
     let sending = app.get::<Store>().sending(&thread).any(|message| !message.queued);
+    // The main one remembers for both, so a thread keeps its place when it changes sides.
+    let memory = ChatPane::Main.get::<Timeline>(app).memories.get(&thread).cloned();
     let timeline = pane.get_mut::<Timeline>(app);
+    timeline.memories.extend(memory.map(|memory| (thread.clone(), memory)));
     timeline.forget_rows();
     timeline.goal = (!sending).then_some(Goal::Return);
     timeline.open = Some(thread);
@@ -58,8 +64,7 @@ pub fn open(app: &mut App, tx: &mut Tx, pane: ChatPane, thread: ThreadRef) {
 }
 
 /// Reads the place off the list on screen, which is still that of `thread`.
-fn remember(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
-    let pane = ChatPane::Main;
+fn remember(app: &mut App, tx: &mut Tx, pane: ChatPane, thread: &ThreadRef) {
     let timeline = pane.get_mut::<Timeline>(app);
     // A thread left before it could go back to its place keeps the place it had.
     if timeline.goal.take().is_some() || timeline.last().is_none() {
@@ -70,10 +75,18 @@ fn remember(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
         return;
     }
     let thread = thread.clone();
-    tx.read_anchor(rows_key(pane), move |app: &mut App, anchor, _| {
-        if let Some((key, offset)) = anchor {
-            let place = Place::Row { key, offset };
-            pane.get_mut::<Timeline>(app).memory(&thread).place = Some(place);
+    tx.read_anchor(rows_key(pane), move |app: &mut App, anchor, tx| {
+        let Some((key, offset)) = anchor else { return };
+        let key = match key.strip_prefix(&row_key(pane, "")) {
+            Some(row) => row_key(ChatPane::Main, row),
+            None => key,
+        };
+        let timeline = ChatPane::Main.get_mut::<Timeline>(app);
+        timeline.memory(&thread).place = Some(Place::Row { key, offset });
+        // It came straight from the other side, before its place there was known.
+        if timeline.open.as_ref() == Some(&thread) {
+            timeline.goal = Some(Goal::Return);
+            refresh(app, tx, ChatPane::Main);
         }
     });
 }
@@ -190,8 +203,9 @@ fn go_back(app: &mut App, tx: &mut Tx, thread: &ThreadRef, laid: &Laid) {
     match pane.get_mut::<Timeline>(app).memory(thread).place.clone() {
         Some(Place::End) => {}
         Some(Place::Row { key, offset }) => {
-            let known = key.strip_prefix("row:").is_some_and(|key| laid.find(key).is_some());
-            if known {
+            let row = key.strip_prefix("row:").filter(|row| laid.find(row).is_some());
+            if let Some(row) = row {
+                let key = row_key(pane, row);
                 tx.release_stick_bottom(viewport);
                 tx.scroll_to_anchor(ScrollAnchor::from_viewport_offset(key, offset.into()));
             }

@@ -9,6 +9,23 @@ pub struct SideThread(pub Option<ThreadRef>);
 #[derive(Default)]
 pub struct PageThread(pub Option<ThreadRef>);
 
+/// The thread in the other half of the window, while two are open side by side. The page's own
+/// thread is the one the header, the right panel and the terminal belong to.
+#[derive(Default)]
+pub struct Split(pub Option<ThreadRef>);
+
+impl Split {
+    pub fn thread(app: &App) -> Option<&ThreadRef> {
+        app.try_get::<Self>()?.0.as_ref()
+    }
+
+    /// Whether the thread is in either half.
+    pub fn shows(app: &App, thread: &ThreadRef) -> bool {
+        matches!(&app.route, Route::Thread(open) if open == thread)
+            || Self::thread(app) == Some(thread)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ChatPane {
     Main,

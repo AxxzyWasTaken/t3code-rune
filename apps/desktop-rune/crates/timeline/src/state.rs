@@ -44,7 +44,7 @@ pub enum Place {
 }
 
 /// What a thread remembers while others are open.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Memory {
     /// Folds that are not as they start out.
     pub toggled: HashSet<Key>,

@@ -28,6 +28,13 @@ const COMMANDS: &[(&str, &str)] = &[
     ("rightPanel.toggleMaximized", "Maximize or restore the right panel"),
     ("rightPanel.close", "Close the tab in the right panel"),
     ("view.reopenClosed", "Reopen the last closed tab"),
+    ("tabs.new", "Open a new tab"),
+    ("tabs.newIn", "Open a new tab in another project"),
+    ("tabs.close", "Close the tab"),
+    ("tabs.reopen", "Reopen the last closed tab"),
+    ("tabs.next", "Go to the next tab"),
+    ("tabs.previous", "Go to the previous tab"),
+    ("tabs.split", "Open or close split view"),
     ("pullRequest.copyNumber", "Copy the pull request number"),
     ("diff.toggle", "Show or hide the diff"),
     ("preview.toggle", "Show or hide the browser"),
@@ -82,6 +89,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("thread.editQueuedMessage", "Edit the last queued message"),
     ("thread.previous", "Go to the previous thread"),
     ("thread.next", "Go to the next thread"),
+    ("thread.nextWaiting", "Go to the next agent waiting for you"),
     ("thread.previousTurn", "Go to the previous prompt"),
     ("thread.nextTurn", "Go to the next prompt"),
     ("thread.recent.next", "Go to the next recent thread"),
@@ -149,7 +157,8 @@ const CONDITIONS: &[(&str, &str, &str)] = &[
 fn jump(command: &str) -> Option<(&'static str, &str)> {
     let thread = command.strip_prefix("thread.jump.").map(|n| ("Go to thread {n}", n));
     let model = || command.strip_prefix("modelPicker.jump.").map(|n| ("Choose model {n}", n));
-    thread.or_else(model)
+    let tab = || command.strip_prefix("tabs.jump.").map(|n| ("Go to tab {n}", n));
+    thread.or_else(model).or_else(tab)
 }
 
 fn script(command: &str) -> Option<String> {

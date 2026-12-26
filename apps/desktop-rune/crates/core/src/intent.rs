@@ -10,6 +10,12 @@ use crate::{EnvironmentId, Route, ThreadRef};
 /// [`ModalChanged`] instead of this.
 pub struct Navigate(pub Route);
 
+/// Begins another new thread in a project, in a tab of its own.
+pub struct NewTab {
+    pub environment: EnvironmentId,
+    pub project: Arc<str>,
+}
+
 /// Another page is open over the main one, or none is any more.
 pub struct ModalChanged(pub Option<Route>);
 

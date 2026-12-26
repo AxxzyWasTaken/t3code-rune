@@ -228,7 +228,7 @@ fn build(app: &App, sidebar: &Sidebar, now: Timestamp) -> (List, Option<Timestam
 }
 
 /// Threads a task or another machine's copy already stands for have no row of their own.
-fn is_shown(store: &Store, thread: &t3_store::Thread) -> bool {
+pub fn is_shown(store: &Store, thread: &t3_store::Thread) -> bool {
     if thread.is_archived() || !thread.is_listed() {
         return false;
     }

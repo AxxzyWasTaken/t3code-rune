@@ -4,7 +4,7 @@ use rune::{AppHandle, Taskbar, Tx};
 use rune_notify::{Click, Identity, Notification, NotificationImage};
 use t3_bots::notices::{self, Ask as BotAsk, Need, News};
 use t3_core::intent::Navigate;
-use t3_core::{App, Route, ThreadRef};
+use t3_core::{App, Route, Split, ThreadRef};
 use t3_desktop::{Sound, app_id, is_focused, play_sound, set_taskbar, show_thread};
 use t3_prefs::client::{self, NotificationMode};
 use t3_prefs::t;
@@ -59,6 +59,7 @@ pub fn configure(app: rune::App<App>) -> rune::App<App> {
 
 fn is_on_screen(app: &App, thread: &ThreadRef) -> bool {
     match app.front_route() {
+        front if *front == app.route && Split::shows(app, thread) => true,
         Route::Thread(open) => open == thread,
         Route::Page("bots") => notices::chat_on_screen(app) == Some(thread),
         _ => false,

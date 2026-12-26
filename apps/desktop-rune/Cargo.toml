@@ -22,6 +22,7 @@ t3-markdown = { path = "crates/markdown" }
 t3-sidebar-row = { path = "crates/sidebar-row" }
 t3-sidebar-chrome = { path = "crates/sidebar-chrome" }
 t3-sidebar = { path = "crates/sidebar" }
+t3-thread-tabs = { path = "crates/thread-tabs" }
 t3-git-actions = { path = "crates/git-actions" }
 t3-branch = { path = "crates/branch" }
 t3-header = { path = "crates/header" }

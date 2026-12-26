@@ -1,0 +1,424 @@
+//! Tabs of threads above the conversation, turned on in Labs. Opening a thread shows it in the one
+//! preview tab, and doing anything to it keeps that tab. They follow the page rather than lead it:
+//! whatever navigates to a thread ends up in a tab.
+//!
+//! Two tabs can share a split view. Going to either shows both, and going to another tab leaves
+//! them together for later.
+
+mod split;
+mod state;
+#[cfg(test)]
+mod tests;
+mod view;
+
+use std::collections::HashSet;
+
+use rune::Tx;
+use serde::{Deserialize, Serialize};
+use t3_branch::DraftMoved;
+use t3_composer::{Edited, NewThreadShown};
+use t3_core::intent::{Navigate, NewTab};
+use t3_core::{App, ChatPane, EnvironmentId, Route, Split, ThreadRef};
+use t3_prefs::client::{self, ClientSettingsChanged};
+use t3_prefs::{keys, ui_state};
+use t3_sidebar_row::{Leaving, OpenBehind};
+use t3_store::{Id, ShellChanged, Store, ThreadCommand, Timestamp, quiet, visit};
+
+pub use split::page;
+use state::Tabs;
+pub use view::strip;
+
+const SAVED: &str = "threadTabs";
+/// How many closed tabs can be opened again.
+const MOST_CLOSED: usize = 25;
+
+#[derive(Default)]
+struct ThreadTabs {
+    tabs: Tabs,
+    /// With the place each had, the last closed at the end.
+    closed: Vec<(ThreadRef, usize)>,
+    /// Threads a server has listed, so one that is deleted can be told from one that is starting.
+    listed: HashSet<ThreadRef>,
+    strip: view::Strip,
+    /// The left half's share of a split view.
+    share: f32,
+    /// The finished run the thread in the other half was last marked visited for.
+    visited: Option<Timestamp>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Saved {
+    open: Vec<(EnvironmentId, Id)>,
+    preview: Option<(EnvironmentId, Id)>,
+    #[serde(default)]
+    pairs: Vec<[(EnvironmentId, Id); 2]>,
+}
+
+pub fn register(app: &mut App) {
+    let saved: Saved = ui_state::get(app, SAVED).unwrap_or_default();
+    let thread = |(environment, thread)| ThreadRef { environment, thread };
+    let open: Vec<ThreadRef> = saved.open.into_iter().map(thread).collect();
+    let listed = open.iter().cloned().collect();
+    let pairs = saved.pairs.into_iter().map(|pair| pair.map(thread)).collect();
+    let tabs = Tabs { open, preview: saved.preview.map(thread), active: None, pairs };
+    let share = ui_state::get(app, split::SHARE).unwrap_or(0.5);
+    app.insert(ThreadTabs { tabs, listed, share, ..ThreadTabs::default() });
+    app.insert_per_window::<Split>();
+
+    app.on::<Navigate>(|app, tx, _| follow(app, tx));
+    app.on::<NewThreadShown>(|app, tx, _| follow(app, tx));
+    app.on::<ClientSettingsChanged>(|app, tx, changed| {
+        if changed.before.thread_tabs_enabled != client::settings(app).thread_tabs_enabled {
+            follow(app, tx);
+        }
+    });
+    app.on::<ShellChanged>(|app, tx, ShellChanged(environment)| {
+        close_deleted(app, tx, environment);
+        follow(app, tx);
+        read_other_half(app, tx, environment);
+    });
+    app.on::<Edited>(|app, tx, Edited(thread)| keep(app, tx, thread));
+    app.on::<ThreadCommand>(|app, tx, ThreadCommand(thread)| keep(app, tx, thread));
+    app.on::<DraftMoved>(|app, tx, moved| {
+        update(app, tx, |tabs| tabs.rename(&moved.from, &moved.to));
+    });
+    app.on::<Leaving>(|app, tx, Leaving(threads)| leave(app, tx, threads));
+    app.on::<OpenBehind>(|app, tx, OpenBehind(thread)| {
+        if is_on(app) {
+            update(app, tx, |tabs| tabs.add(thread, None));
+        }
+    });
+    app.on::<NewTab>(|app, tx, NewTab { environment, project }| {
+        if is_on(app) {
+            begin(app, tx, environment, project, None);
+        } else {
+            t3_composer::new_thread(app, tx, environment, project);
+        }
+    });
+
+    keys::when(app, "threadTabs", |app, _| is_on(app));
+    app.command("tabs.new", new_tab);
+    app.command("tabs.newIn", t3_palette::open_new_tab_in);
+    app.command("tabs.close", |app, tx| {
+        // Holding the key would otherwise close them all.
+        if let Some(thread) = focused(app, tx).filter(|_| !tx.key_repeat()) {
+            close(app, tx, &[thread]);
+        }
+    });
+    app.command("tabs.reopen", reopen);
+    app.command("tabs.next", |app, tx| step(app, tx, true));
+    app.command("tabs.previous", |app, tx| step(app, tx, false));
+    app.command("tabs.split", toggle_split);
+    app.command("tabs.jump.1", |app, tx| jump(app, tx, 0));
+    app.command("tabs.jump.2", |app, tx| jump(app, tx, 1));
+    app.command("tabs.jump.3", |app, tx| jump(app, tx, 2));
+    app.command("tabs.jump.4", |app, tx| jump(app, tx, 3));
+    app.command("tabs.jump.5", |app, tx| jump(app, tx, 4));
+    app.command("tabs.jump.6", |app, tx| jump(app, tx, 5));
+    app.command("tabs.jump.7", |app, tx| jump(app, tx, 6));
+    app.command("tabs.jump.8", |app, tx| jump(app, tx, 7));
+    // As in a browser, the last one however many there are.
+    app.command("tabs.jump.9", |app, tx| jump(app, tx, usize::MAX));
+}
+
+/// Another window is on one thread, so only the main one has tabs.
+fn is_on(app: &App) -> bool {
+    app.window().is_none() && client::settings(app).thread_tabs_enabled
+}
+
+fn tabs(app: &App) -> &Tabs {
+    &app.get::<ThreadTabs>().tabs
+}
+
+/// The thread on screen, which has a tab.
+fn shown(app: &App) -> Option<ThreadRef> {
+    t3_composer::current(app).filter(|thread| tabs(app).index(thread).is_some())
+}
+
+/// The thread the keyboard is in, in either half.
+fn focused(app: &App, tx: &Tx) -> Option<ThreadRef> {
+    let other = Split::thread(app).filter(|_| ChatPane::focused(tx) == ChatPane::Side);
+    other.cloned().or_else(|| shown(app))
+}
+
+/// Shows the other half of the thread on screen beside it, or nothing.
+fn show_split(app: &mut App, tx: &mut Tx) {
+    let here = t3_composer::current(app).filter(|_| is_on(app));
+    let other = here.and_then(|here| Some(tabs(app).partner(&here)?.0.clone()));
+    if Split::thread(app) == other.as_ref() {
+        return;
+    }
+    // First, as marking it visited is news that leads back here.
+    app.get_mut::<Split>().0 = other.clone();
+    tx.animated();
+    let known = other.as_ref().and_then(|other| app.get::<Store>().thread(other));
+    let completed = known.map(|thread| thread.latest_run_completed_at);
+    if let (Some(other), Some(completed)) = (other, completed) {
+        app.get_mut::<ThreadTabs>().visited = completed;
+        visit(app, tx, &other, true, None, quiet);
+    }
+}
+
+/// Keeps the thread in the other half read as it finishes. The sidebar does so for the page's own.
+fn read_other_half(app: &mut App, tx: &mut Tx, environment: &EnvironmentId) {
+    let Some(other) = Split::thread(app).filter(|it| it.environment == *environment) else {
+        return;
+    };
+    let Some(thread) = app.get::<Store>().thread(other) else { return };
+    let (other, completed, unread) =
+        (other.clone(), thread.latest_run_completed_at, thread.is_unread());
+    let visited = std::mem::replace(&mut app.get_mut::<ThreadTabs>().visited, completed);
+    // Marking it unread by hand finishes no run, so that stays.
+    if unread && visited != completed {
+        visit(app, tx, &other, false, None, quiet);
+    }
+}
+
+/// Every change goes through here, so it is saved and seen.
+fn update(app: &mut App, tx: &mut Tx, change: impl FnOnce(&mut Tabs)) {
+    let tabs = &mut app.get_mut::<ThreadTabs>().tabs;
+    let before = tabs.clone();
+    change(tabs);
+    tabs.gather(None);
+    if *tabs == before {
+        return;
+    }
+    let name = |thread: &ThreadRef| (thread.environment.clone(), thread.thread.clone());
+    let saved = Saved {
+        open: tabs.open.iter().map(name).collect(),
+        preview: tabs.preview.as_ref().map(name),
+        pairs: tabs.pairs.iter().map(|pair| pair.each_ref().map(name)).collect(),
+    };
+    if let Some(active) = tabs.active.as_ref().filter(|_| tabs.active != before.active) {
+        tx.scroll_into_view_in(view::STRIP, view::tab_key(active));
+    }
+    ui_state::set(app, SAVED, &saved);
+    show_split(app, tx);
+    tx.animated();
+}
+
+/// Gives the thread on screen the active tab, and the other half of its split view a place.
+fn follow(app: &mut App, tx: &mut Tx) {
+    activate(app, tx);
+    show_split(app, tx);
+}
+
+fn activate(app: &mut App, tx: &mut Tx) {
+    // The page is empty for a moment before the thread of the last launch opens on it.
+    if !is_on(app) || app.route == Route::Home && t3_sidebar::is_reopening(app) {
+        return;
+    }
+    let Some(thread) = t3_composer::current(app) else { return };
+    if tabs(app).active.as_ref() == Some(&thread) {
+        return;
+    }
+    let preview = tabs(app).preview.clone();
+    update(app, tx, |tabs| tabs.show(&thread));
+    if let Some(replaced) = preview.filter(|it| tabs(app).index(it).is_none()) {
+        t3_composer::discard_if_blank(app, tx, &replaced);
+    }
+}
+
+fn keep(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
+    if tabs(app).preview.as_ref() == Some(thread) {
+        update(app, tx, |tabs| tabs.keep(thread));
+    }
+}
+
+fn show(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
+    if t3_composer::is_unsent(app, thread) {
+        t3_composer::resume_draft(app, tx, thread);
+    } else {
+        app.emit(tx, Navigate(Route::Thread(thread.clone())));
+    }
+}
+
+fn step(app: &mut App, tx: &mut Tx, forward: bool) {
+    let from = focused(app, tx).or_else(|| tabs(app).active.clone());
+    if let Some(next) = tabs(app).step(from.as_ref(), forward).cloned() {
+        show(app, tx, &next);
+    }
+}
+
+fn jump(app: &mut App, tx: &mut Tx, index: usize) {
+    let open = &tabs(app).open;
+    let tab = if index == usize::MAX { open.last() } else { open.get(index) };
+    if let Some(tab) = tab.cloned() {
+        show(app, tx, &tab);
+    }
+}
+
+/// Closes the split view the keyboard is in, keeping both tabs, or opens one with a new thread.
+fn toggle_split(app: &mut App, tx: &mut Tx) {
+    let Some(thread) = focused(app, tx).filter(|_| !tx.key_repeat()) else { return };
+    if tabs(app).partner(&thread).is_some() {
+        separate(app, tx, &thread);
+    } else {
+        split_with_new(app, tx, &thread);
+    }
+}
+
+/// Ends a split view and stays on `thread`.
+fn separate(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
+    update(app, tx, |tabs| tabs.separate(thread));
+    show(app, tx, thread);
+}
+
+/// Puts a new thread, set up like this one, on its right.
+fn split_with_new(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
+    let Some(project) = project_of(app, thread) else { return };
+    let new = t3_composer::begin_in_tab(app, tx, &thread.environment, &project, Some(thread));
+    split(app, tx, &new, true);
+}
+
+/// Shows a thread in one half, beside the one on screen. That one is asked for itself when it is
+/// dragged, and then goes beside the tab next to it.
+fn split(app: &mut App, tx: &mut Tx, thread: &ThreadRef, right: bool) {
+    let on_screen = shown(app).filter(|shown| shown != thread);
+    let own = || tabs(app).partner(thread).map(|(other, _)| other.clone());
+    let next = || {
+        let after = tabs(app).step(Some(thread), true);
+        after.filter(|after| *after != thread).cloned()
+    };
+    let Some(other) = on_screen.or_else(own).or_else(next) else {
+        return split_with_new(app, tx, thread);
+    };
+    let pair = [other.clone(), thread.clone()];
+    let pair = if right { pair } else { [thread.clone(), other.clone()] };
+    update(app, tx, |tabs| tabs.pair(pair, &other));
+    show(app, tx, thread);
+}
+
+fn project_of(app: &App, thread: &ThreadRef) -> Option<Id> {
+    let started = app.get::<Store>().thread(thread).map(|thread| &thread.project_id);
+    started.or_else(|| t3_composer::unsent_project(app, thread)).cloned()
+}
+
+/// A new thread in the project of the open one, set up as that one is.
+fn new_tab(app: &mut App, tx: &mut Tx) {
+    if tx.key_repeat() {
+        return;
+    }
+    let like = focused(app, tx).or_else(|| t3_composer::current(app));
+    let like = like.or_else(|| tabs(app).active.clone());
+    match like.and_then(|like| Some((project_of(app, &like)?, like))) {
+        Some((project, like)) => begin(app, tx, &like.environment, &project, Some(&like)),
+        None => _ = app.run_command("chat.new", tx),
+    }
+}
+
+fn begin(
+    app: &mut App,
+    tx: &mut Tx,
+    environment: &EnvironmentId,
+    project: &Id,
+    like: Option<&ThreadRef>,
+) {
+    let thread = t3_composer::begin_in_tab(app, tx, environment, project, like);
+    update(app, tx, |tabs| tabs.add(&thread, Some(usize::MAX)));
+    t3_composer::resume_draft(app, tx, &thread);
+}
+
+fn is_blank(app: &App, thread: &ThreadRef) -> bool {
+    t3_composer::is_unsent(app, thread) && t3_composer::is_blank(app, thread)
+}
+
+/// Closes tabs. What is written in a new thread stays with the unsent ones in the sidebar.
+fn close(app: &mut App, tx: &mut Tx, closing: &[ThreadRef]) {
+    let on_screen = shown(app).filter(|thread| closing.contains(thread));
+    let is_last = tabs(app).open.iter().all(|tab| closing.contains(tab));
+    if let Some(thread) = on_screen.as_ref().filter(|_| is_last) {
+        if tabs(app).open.len() == 1 && is_blank(app, thread) {
+            return;
+        }
+        // As the last tab closes, an empty one takes its place, which the next thread replaces.
+        if let Some(project) = project_of(app, thread) {
+            let next =
+                t3_composer::begin_in_tab(app, tx, &thread.environment, &project, Some(thread));
+            update(app, tx, |tabs| {
+                tabs.add(&next, None);
+                tabs.preview = Some(next);
+            });
+        }
+    }
+    remember(app, closing);
+    update(app, tx, |tabs| tabs.close(closing));
+    if on_screen.is_some() {
+        match tabs(app).active.clone() {
+            Some(next) => show(app, tx, &next),
+            None => app.emit(tx, Navigate(Route::Home)),
+        }
+    }
+    for thread in closing {
+        t3_composer::discard_if_blank(app, tx, thread);
+    }
+}
+
+fn remember(app: &mut App, closing: &[ThreadRef]) {
+    let open = tabs(app).open.iter().enumerate();
+    let gone = open.filter(|(_, tab)| closing.contains(tab) && !is_blank(app, tab));
+    // From the right, so that opening them again from the left puts each back in its place.
+    let gone: Vec<_> = gone.map(|(at, tab)| (tab.clone(), at)).rev().collect();
+    let closed = &mut app.get_mut::<ThreadTabs>().closed;
+    closed.extend(gone);
+    let extra = closed.len().saturating_sub(MOST_CLOSED);
+    closed.drain(..extra);
+}
+
+fn can_reopen(app: &App, thread: &ThreadRef) -> bool {
+    tabs(app).index(thread).is_none()
+        && (t3_composer::is_unsent(app, thread) || app.get::<Store>().thread(thread).is_some())
+}
+
+fn reopen(app: &mut App, tx: &mut Tx) {
+    while let Some((thread, at)) = app.get_mut::<ThreadTabs>().closed.pop() {
+        if can_reopen(app, &thread) {
+            update(app, tx, |tabs| tabs.add(&thread, Some(at)));
+            return show(app, tx, &thread);
+        }
+    }
+}
+
+/// Threads that are settled, snoozed, archived or deleted take their tabs with them. When no other
+/// tab is left the sidebar, which hears this next, chooses where to go.
+fn leave(app: &mut App, tx: &mut Tx, threads: &[ThreadRef]) {
+    if !is_on(app) || tabs(app).open.iter().all(|tab| threads.contains(tab)) {
+        remember(app, threads);
+        update(app, tx, |tabs| tabs.close(threads));
+    } else {
+        close(app, tx, threads);
+    }
+}
+
+fn close_deleted(app: &mut App, tx: &mut Tx, environment: &EnvironmentId) {
+    let store = app.get::<Store>();
+    if !store.shell(environment).is_some_and(|shell| shell.is_loaded()) {
+        return;
+    }
+    let mut listed = Vec::new();
+    let mut gone = Vec::new();
+    for tab in tabs(app).open.iter().filter(|tab| tab.environment == *environment) {
+        let is_listed = store.thread(tab).is_some();
+        if is_listed || t3_composer::is_unsent(app, tab) {
+            listed.push((tab.clone(), is_listed));
+        } else if app.get::<ThreadTabs>().listed.contains(tab) {
+            gone.push(tab.clone());
+        }
+    }
+    let known = &mut app.get_mut::<ThreadTabs>().listed;
+    for (tab, is_listed) in listed {
+        if is_listed {
+            known.insert(tab)
+        } else {
+            known.remove(&tab)
+        };
+    }
+    if gone.is_empty() {
+        return;
+    }
+    if is_on(app) {
+        close(app, tx, &gone);
+    } else {
+        update(app, tx, |tabs| tabs.close(&gone));
+    }
+}

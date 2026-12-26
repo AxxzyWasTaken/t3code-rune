@@ -56,6 +56,9 @@ pub use wire::{Id, Timestamp, new_id};
 /// An environment's projects or threads changed.
 pub struct ShellChanged(pub EnvironmentId);
 
+/// A command about a thread is on its way: a message, an answer, a new name. Looking at it is none.
+pub struct ThreadCommand(pub ThreadRef);
+
 /// An open thread changed.
 pub struct DetailChanged(pub ThreadRef);
 
