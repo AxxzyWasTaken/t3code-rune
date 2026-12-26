@@ -2,7 +2,7 @@
 
 use url::Url;
 
-use crate::catalog::{Route, Saved, Secrets};
+use crate::catalog::{Address, Catalog, Route, Saved, Secrets};
 use crate::connection::{Blocked, Failure, FailureKind};
 use crate::http::{self, Descriptor};
 use crate::message::Message;
@@ -44,8 +44,13 @@ impl PairingTarget {
         Ok(Self { http_base, credential })
     }
 
-    /// Redeems the code and stores the token. Blocks.
-    pub(crate) fn redeem(&self, secrets: &Secrets) -> Result<Saved, Failure> {
+    /// Redeems the code and stores the token. With `expected` only that machine will do. Blocks.
+    pub(crate) fn redeem(
+        &self,
+        secrets: &Secrets,
+        known: &Catalog,
+        expected: Option<&str>,
+    ) -> Result<Saved, Failure> {
         let host = Url::parse(&self.http_base).ok();
         let host = host.as_ref().and_then(Url::host_str).unwrap_or(&self.http_base).to_owned();
         let descriptor = Descriptor::fetch(&self.http_base).map_err(|failure| {
@@ -61,16 +66,20 @@ impl PairingTarget {
             }
         })?;
         // The code works once, so do not spend it on a server this app cannot use.
+        expected.map_or(Ok(()), |expected| descriptor.must_be(expected))?;
         descriptor.check(None)?;
         let token = http::sign_in(&self.http_base, &self.credential, None)?;
+        let address = Address::Bearer { http_base: self.http_base.clone() };
+        let credential = known.credential(&descriptor.environment_id, &address);
+        let route = Route { address, credential };
         secrets
-            .write(&descriptor.environment_id, &token)
+            .write(route.token(&descriptor.environment_id), &token)
             .map_err(|error| Failure::blocked(Blocked::Configuration, Message::plain(error)))?;
         Ok(Saved {
             environment_id: descriptor.environment_id,
             label: descriptor.label,
             enabled: true,
-            route: Route::Bearer { http_base: self.http_base.clone() },
+            routes: vec![route],
         })
     }
 }
