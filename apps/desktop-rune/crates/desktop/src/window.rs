@@ -14,6 +14,16 @@ use t3_store::{ShellChanged, Store};
 
 pub const NAME: &str = "T3 Code Rune";
 
+/// The default size, before restoring a saved placement.
+pub fn initial_size() -> (f32, f32) {
+    let size: (f32, f32) = (1100.0, 780.0);
+    #[cfg(windows)]
+    if let Some((width, height)) = crate::windows::work_size() {
+        return (size.0.min(width), size.1.min(height));
+    }
+    size
+}
+
 /// Whether the user is in one of the app's windows.
 pub fn is_focused(app: &App) -> bool {
     app.get::<Window>().focused

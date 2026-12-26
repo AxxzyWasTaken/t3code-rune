@@ -135,6 +135,10 @@ pub(crate) fn register(app: &mut App) {
         download: None,
         turn: 0,
     };
+    #[cfg(windows)]
+    if updates.kind == Kind::Windows {
+        crate::windows::clear_download();
+    }
     #[cfg(target_os = "macos")]
     if updates.kind == Kind::Mac {
         updates.refusal = bundle::Bundle::own().and_then(|bundle| bundle.refusal());

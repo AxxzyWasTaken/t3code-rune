@@ -10,6 +10,8 @@ mod snapshot;
 mod sound;
 mod updates;
 mod window;
+#[cfg(windows)]
+mod windows;
 #[cfg(target_os = "linux")]
 mod xauth;
 
@@ -25,7 +27,7 @@ pub use updates::{
     UpdateChanged, UpdateStatus, Updates, check as check_for_updates, download as download_update,
     install as install_update, set_automatic as set_automatic_updates, updates,
 };
-pub use window::{NAME, is_focused, reset_zoom, set_taskbar, zoom_in, zoom_out};
+pub use window::{NAME, initial_size, is_focused, reset_zoom, set_taskbar, zoom_in, zoom_out};
 
 /// One of the app's windows came to the front.
 pub struct WindowFocused;
@@ -61,6 +63,8 @@ pub fn configure(app: rune::App<App>) -> rune::App<App> {
     xauth::prepare();
     #[cfg(target_os = "macos")]
     updates::before_launch();
+    #[cfg(windows)]
+    windows::check_install();
     let app = links::configure(app);
     #[cfg(target_os = "macos")]
     updates::mark_started();

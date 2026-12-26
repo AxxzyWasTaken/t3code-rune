@@ -9,11 +9,12 @@ use t3_prefs::t;
 use t3_ui::motion;
 
 fn main() {
+    let (width, height) = t3_desktop::initial_size();
     let spec = AppSpec {
-        min_size: Some((840.0, 620.0)),
+        min_size: Some((width.min(840.0), height.min(620.0))),
         families: (t3_ui::font::SANS, t3_ui::font::CODE),
         on_key: Some(t3_desktop::keep_from_menu),
-        ..AppSpec::new("T3 Code Rune", (1100.0, 780.0), App::default, view)
+        ..AppSpec::new("T3 Code Rune", (width, height), App::default, view)
     };
     let app = t3_desktop::configure(rune::App::new(spec)).on_key_capture(
         |app: &mut App, key: &KeyEvent, tx: &mut Tx| {

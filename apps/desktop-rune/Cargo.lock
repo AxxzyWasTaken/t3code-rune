@@ -3883,6 +3883,7 @@ dependencies = [
  "t3-ui",
  "tungstenite",
  "ureq",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -169,7 +169,7 @@ pub(super) fn install(download: &Download, kind: Kind) -> Result<Next, String> {
             Ok(Next::Relaunch)
         }
         Kind::Windows => {
-            let run = Command::new(path).args(["/S", "--force-run", "--updated"]).spawn();
+            let run = Command::new(path).args(["--force-run", "--updated"]).spawn();
             run.map(|_| Next::Quit).map_err(|error| error.to_string())
         }
         #[cfg(target_os = "macos")]

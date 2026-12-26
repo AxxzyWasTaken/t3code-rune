@@ -78,14 +78,8 @@ fn item_row(app: &App, item: &Item, active: bool) -> El {
     let lead = row().size(16.0, 16.0).center().child(lead(app, &item.lead));
     let mut whole = row().child(lead).child(words);
     if item.disabled {
-        whole = row().child(
-            row().w_full().gap(10.0).items_center().opacity(0.64).children([whole
-                .grow(1.0)
-                .min_w(0.0)
-                .shrink()
-                .gap(10.0)
-                .items_center()]),
-        );
+        whole =
+            row().child(whole.grow(1.0).min_w(0.0).shrink().gap(10.0).items_center().opacity(0.64));
         whole = whole.children(item.button.as_ref().map(|button| {
             let run = button.run.clone();
             Button::new(button.label.clone())
