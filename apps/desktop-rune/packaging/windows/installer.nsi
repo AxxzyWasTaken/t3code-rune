@@ -20,7 +20,12 @@ OutFile "${SETUP}"
 InstallDir "$LOCALAPPDATA\Programs\${FOLDER}"
 InstallDirRegKey HKCU "${UNINSTALL}" "InstallLocation"
 RequestExecutionLevel user
-SetCompressor /SOLID zlib
+!ifdef RELEASE
+  SetCompressor /SOLID lzma
+  SetCompressorDictSize 16
+!else
+  SetCompressor /SOLID zlib
+!endif
 ManifestDPIAware true
 
 VIProductVersion "${VERSION_NUMBERS}"
