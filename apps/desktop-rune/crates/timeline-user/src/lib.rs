@@ -43,7 +43,8 @@ pub use actions::fork_from_run;
 use folds::Folds;
 pub use media::{Picture, Source, fetch, image, retry};
 pub use preview::fetch_html;
-pub use row::{revision, sending_row};
+pub use row::{revision, sending_row, words};
+pub use text::own_words;
 pub use viewer::{Media, open_media, thumbnail};
 
 pub fn register(app: &mut App) {

@@ -7,14 +7,15 @@ use std::time::Duration;
 
 use rune::{TextEdit, Tx};
 use serde_json::{Value, json};
-use t3_core::{App, EnvironmentId, Route, RpcError, StreamEvent, Subscription, ThreadRef, intent};
+use t3_core::{
+    App, EnvironmentId, PageThread, Route, RpcError, StreamEvent, Subscription, ThreadRef, intent,
+};
 use t3_prefs::{server, ui_state};
 use t3_store::{Id, Store, Timestamp};
 
 use crate::details::Details;
 use crate::dialogs::Dialogs;
 use crate::model::*;
-use crate::reply::Reply;
 use crate::rows::ChatRows;
 
 const SELECTED: &str = "bots.selected";
@@ -71,8 +72,6 @@ pub struct Chat {
     pub opened_at: i64,
     /// When it was last read before this, which is where "New" goes.
     pub read_until: Option<i64>,
-    pub draft: TextEdit,
-    pub reply: Option<Reply>,
     pub selected_message: Option<Id>,
     /// Failures whose message is shown.
     pub explained: HashSet<Id>,
@@ -93,7 +92,6 @@ pub struct Bots {
     pub machines: BTreeMap<EnvironmentId, Machine>,
     pub selected: Option<BotRef>,
     pub chat: Option<Chat>,
-    pub drafts: HashMap<ThreadRef, String>,
     pub details: Details,
     pub dialogs: Dialogs,
     pub expanded: HashSet<BotRef>,
@@ -391,17 +389,11 @@ pub fn sync_chat(app: &mut App, tx: &mut Tx) {
         return;
     }
     if let Some(chat) = state(app).chat.take() {
-        let draft = chat.draft.text.clone();
-        if draft.trim().is_empty() {
-            state(app).drafts.remove(&chat.thread);
-        } else {
-            state(app).drafts.insert(chat.thread.clone(), draft);
-        }
         t3_store::close_thread(app, &chat.thread);
     }
+    app.insert(PageThread(wanted.as_ref().map(|(_, thread)| thread.clone())));
     let Some((at, thread)) = wanted else { return };
     let read_until = app.get::<Store>().thread(&thread).and_then(|it| it.last_visited_at);
-    let draft = bots(app).drafts.get(&thread).cloned().unwrap_or_default();
     state(app).chat = Some(Chat {
         at,
         thread: thread.clone(),
@@ -410,8 +402,6 @@ pub fn sync_chat(app: &mut App, tx: &mut Tx) {
         cards: Vec::new(),
         opened_at: Timestamp::now().0,
         read_until: read_until.map(|at| at.0),
-        draft: TextEdit::new(draft),
-        reply: None,
         selected_message: None,
         explained: HashSet::new(),
         asked: HashSet::new(),

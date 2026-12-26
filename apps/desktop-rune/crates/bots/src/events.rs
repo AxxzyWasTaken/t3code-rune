@@ -353,6 +353,14 @@ pub fn open_file(app: &mut App, tx: &mut Tx, thread: &ThreadRef, path: &str) {
     app.emit(tx, intent::OpenPanel { thread: thread.clone(), panel });
 }
 
+/// The composer opens files and side chats, which show beside the plain thread.
+pub fn panel_opened(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
+    let bots = data::bots(app);
+    if bots.on_page && bots.chat.as_ref().is_some_and(|chat| chat.thread == *thread) {
+        show_work(app, tx);
+    }
+}
+
 /// How a session looks at a glance.
 pub fn session_mark(app: &App, status: SessionStatus, activity: Option<&str>) -> El {
     let c = &app.colors;

@@ -3,7 +3,7 @@
 
 pub mod activity;
 mod chat;
-pub use chat::{ChatPane, Panes, SideThread};
+pub use chat::{ChatPane, PageThread, Panes, SideThread};
 pub mod demo;
 pub mod intent;
 pub mod motion;

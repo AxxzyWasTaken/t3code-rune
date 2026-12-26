@@ -46,6 +46,8 @@ pub fn register(app: &mut App) {
         }
     });
     app.on::<t3_store::ShellChanged>(|app, tx, _| notices::review(app, tx));
+    app.on::<t3_store::MessageSending>(|app, tx, sending| composer::follow(app, tx, &sending.0));
+    app.on::<intent::OpenPanel>(|app, tx, open| events::panel_opened(app, tx, &open.thread));
     app.fill(Slot::Page("bots"), page::view);
     app.fill(Slot::Overlay("bots"), dialogs::draw);
 }

@@ -149,7 +149,9 @@ fn derive(app: &App, chat: &Chat, bot: &Bot) -> Vec<(String, Row)> {
         None => &from_runs,
     };
     let said = shown_items(|| detail.items(), hidden);
-    let sending: Vec<Id> = store.sending(&chat.thread).map(|it| it.id.clone()).collect();
+    // What waits its turn stands over the composer.
+    let sending = store.sending(&chat.thread).filter(|it| !it.queued);
+    let sending: Vec<Id> = sending.map(|it| it.id.clone()).collect();
 
     let mut placed: Vec<(i64, Row)> = Vec::new();
     let mut cards = chat.cards.iter().peekable();

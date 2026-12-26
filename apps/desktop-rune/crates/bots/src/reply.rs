@@ -72,8 +72,7 @@ fn context_id(message: &str) -> String {
 
 impl Reply {
     pub fn new(bubble: &crate::rows::Bubble, words: &str, passage: Option<(&str, usize)>) -> Self {
-        let whole =
-            if bubble.mine { squash(words) } else { squash(&t3_markdown::plain_text(words)) };
+        let whole = squash(&t3_markdown::plain_text(words));
         let selected = passage.map(|(words, offset)| (squash(words), offset));
         let (before, text) = match selected.as_ref() {
             Some((text, offset)) if !text.is_empty() => {
@@ -109,17 +108,16 @@ impl Reply {
     }
 }
 
-/// The text and context of a message that answers another.
-pub fn quoting(thread: &ThreadRef, reply: &Reply, text: &str) -> (String, Value) {
+/// How a message names the one it answers.
+pub fn record(thread: &ThreadRef, reply: &Reply) -> Value {
     let opening = &reply.text;
     let end = reply.start + opening.encode_utf16().count();
     let label = squash(&first(opening, LABEL).replace(['[', ']', '\\'], " "));
     let label = if label.is_empty() { "response" } else { &label };
-    let id = context_id(&reply.message);
     let mut record = json!({
         "version": 1,
         "kind": "response",
-        "contextId": id,
+        "contextId": context_id(&reply.message),
         "label": label,
         "citation": {
             "version": 1,
@@ -137,8 +135,7 @@ pub fn quoting(thread: &ThreadRef, reply: &Reply, text: &str) -> (String, Value)
     if reply.mine {
         record["author"] = "user".into();
     }
-    let text = format!("[{label}{LINK}response/{id}) {text}");
-    (text, json!({ "version": 1, "records": [record] }))
+    record
 }
 
 /// Splits what a sent reply answers off its text.
@@ -239,7 +236,12 @@ mod tests {
             ..Default::default()
         };
         let reply = Reply::new(&bubble, &format!("Fixed [the]  test.\n{}", "a".repeat(400)), None);
-        let (text, context) = quoting(&thread, &reply, "Thanks!");
+        let said = |reply: &Reply, words: &str| {
+            let record = record(&thread, reply);
+            let text = t3_composer::lead(&record, words);
+            (text, json!({ "version": 1, "records": [record] }))
+        };
+        let (text, context) = said(&reply, "Thanks!");
         let citation = &context["records"][0]["citation"];
         assert_eq!(citation["end"], 300);
         assert_eq!(citation["suffix"].as_str().unwrap().len(), 32);
@@ -251,7 +253,7 @@ mod tests {
         assert_eq!(split(&text, None).0, None);
 
         let reply = Reply::new(&bubble, "First 🐝 **the second** reply", Some(("the second", 11)));
-        let (_, context) = quoting(&thread, &reply, "Why?");
+        let (_, context) = said(&reply, "Why?");
         let citation = &context["records"][0]["citation"];
         assert_eq!(citation["text"], "the second");
         assert_eq!(citation["start"], 9);

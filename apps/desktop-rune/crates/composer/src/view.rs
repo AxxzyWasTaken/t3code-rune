@@ -19,7 +19,7 @@ use crate::send::{self, How, Primary};
 use crate::stop::{self, Stop};
 use crate::tokens::{self, Kind};
 use crate::{
-    Composer, EditorMotion, EditorPlace, balance, clones, current, dictation, input, limits,
+    Composer, EditorMotion, EditorPlace, balance, clones, current, dictation, input, limits, reply,
     secrets, suggestion, welcome,
 };
 
@@ -136,6 +136,7 @@ fn surface(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> El {
         .child(part(app, cx, thread, "read-aloud", read_aloud::bar(app, thread)))
         .child(part(app, cx, thread, "queued", queued))
         .child(part(app, cx, thread, "notice", notice(app, thread)))
+        .child(part(app, cx, thread, "reply", reply::banner(app, thread)))
         .children(answer_or_editor(app, cx, thread))
 }
 
@@ -365,7 +366,9 @@ fn footer(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> El {
     let embedded = t3_core::ChatPane::Side.thread(app) == Some(thread);
     let key = format!("composer-footer-{}-{}", thread.environment, thread.thread);
     let narrow = cx.layout_size(&key).map_or(embedded, |[w, _]| w < 500.0);
-    let branch = (!embedded).then(|| t3_branch::toolbar(app, cx, thread));
+    // A bot has its place, so there is none to choose on its page.
+    let placed = embedded || matches!(app.route, Route::Page(_));
+    let branch = (!placed).then(|| t3_branch::toolbar(app, cx, thread));
     let picker = t3_model_picker::control(app, cx, thread);
     let base = col().key(key).w_full().pl(10.0).pr(8.0).pb(8.0);
     let mut controls = row()

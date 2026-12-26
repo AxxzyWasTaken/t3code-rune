@@ -15,6 +15,7 @@ mod input;
 mod limits;
 mod markdown;
 mod queued;
+mod reply;
 mod saved;
 mod secrets;
 mod send;
@@ -35,6 +36,7 @@ use t3_core::{App, EnvironmentId, Route, Slot, ThreadRef, intent};
 use t3_prefs::client;
 
 use draft::Draft;
+pub use reply::{lead, reply_to};
 pub use saved::save_all as save_drafts;
 pub use unsent::{Unsent, discard_unsent, unsent};
 pub use view::{drop_target, embedded};
@@ -138,9 +140,9 @@ pub fn register(app: &mut App) {
         if std::mem::replace(&mut composer.rich, rich) != rich {
             let aside = composer.aside.values_mut().map(|aside| &mut aside.draft);
             for draft in composer.drafts.values_mut().chain(aside) {
-                let keys = std::mem::take(&mut draft.keys);
+                let (keys, reply) = (std::mem::take(&mut draft.keys), draft.reply.take());
                 *draft = Draft::new(&draft.prompt(), std::mem::take(&mut draft.contexts), rich);
-                draft.keys = keys;
+                (draft.keys, draft.reply) = (keys, reply);
             }
         }
     });
@@ -149,9 +151,8 @@ pub fn register(app: &mut App) {
 /// The thread whose composer is on screen: the open one, or on the home page the new one.
 pub fn current(app: &App) -> Option<ThreadRef> {
     match &app.route {
-        Route::Thread(thread) => Some(thread.clone()),
         Route::Home => home::current(app).map(home::Home::thread_ref),
-        _ => None,
+        _ => t3_core::ChatPane::Main.thread(app).cloned(),
     }
 }
 
