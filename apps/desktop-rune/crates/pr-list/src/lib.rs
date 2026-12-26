@@ -33,6 +33,7 @@ pub fn register(app: &mut App) {
     let list = state::PrList::load(app);
     app.insert(list);
     app.fill(Slot::Page(PAGE), page::view);
+    t3_ui::keep_fresh(app, Route::Page(PAGE), load::refresh_quietly);
     t3_images::register(app);
     app.on::<Navigate>(|app, tx, to| match to.0 {
         Route::Page(PAGE) => {

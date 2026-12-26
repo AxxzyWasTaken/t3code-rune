@@ -104,6 +104,8 @@ pub struct Grants {
     pub change_settings: bool,
     /// May act on machines.
     pub operate: bool,
+    /// May change branches and worktrees.
+    pub source_control: bool,
 }
 
 impl Machines {
@@ -233,6 +235,7 @@ fn read_grants(base: &str, signer: &Signer) -> Result<Grants, ureq::Error> {
     Ok(Grants {
         change_settings: grants(&session, "settings:write", Some("orchestration:operate")),
         operate: grants(&session, "orchestration:operate", None),
+        source_control: grants(&session, "source-control:write", Some("orchestration:operate")),
     })
 }
 
@@ -548,7 +551,7 @@ pub fn feed(
     let server = machines.servers.entry(environment.into()).or_default();
     server.label = label.into();
     server.connected = true;
-    server.grants = Grants { change_settings: true, operate: true };
+    server.grants = Grants { change_settings: true, operate: true, source_control: true };
     hear_machines(server, StreamEvent::Values(events));
     hear_linked(server, StreamEvent::Values(linked));
     refresh(app, tx);

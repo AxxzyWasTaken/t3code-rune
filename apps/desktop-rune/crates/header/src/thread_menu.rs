@@ -2,7 +2,7 @@
 
 use rune::{TextEdit, Tx};
 use t3_core::intent::Navigate;
-use t3_core::{App, Route, ThreadRef};
+use t3_core::{App, Route, RpcError, ThreadRef};
 use t3_prefs::{client, server, t, t_in};
 use t3_sidebar_row::{toggle_pinned, toggle_settled};
 use t3_store::{Store, Thread, ThreadGroup, Timestamp, new_id};
@@ -116,8 +116,11 @@ pub fn fill(app: &App, menu: Menu, reference: &ThreadRef, thread: &Thread) -> Me
         }))
         .item(MenuItem::new(say("Copy link")).icon(Icon::Link).on_select(act(copy_link)))
         .item(copy_item(app, reference, thread))
-        .item(MenuItem::new(say("Project settings")).icon(Icon::Settings).on_select(|app, tx| {
-            app.emit(tx, Navigate(Route::Settings("projects")));
+        .item(MenuItem::new(say("Project settings")).icon(Icon::Settings).on_select({
+            let (environment, project) = (reference.environment.clone(), thread.project_id.clone());
+            move |app, tx| {
+                t3_sidebar_chrome::open_project_settings(app, tx, &environment, &project);
+            }
         }))
         .separator()
         .item(
@@ -244,12 +247,13 @@ fn archive(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
 fn delete(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     fn run(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
         let deleted = thread.clone();
-        t3_store::delete_thread(app, tx, thread, move |app, tx, result| {
+        let done = move |app: &mut App, tx: &mut Tx, result: Result<(), RpcError>| {
             if result.is_ok() {
                 leave(app, tx, &deleted);
             }
             report("Failed to delete thread")(app, tx, result);
-        });
+        };
+        t3_sidebar_row::delete_thread(app, tx, thread, |_, _| {}, done);
     }
     let Some(found) = app.get::<Store>().thread(thread) else { return };
     if !client::settings(app).confirm_thread_delete {

@@ -9,36 +9,41 @@ use t3_ui::{
 };
 
 use crate::load::{hidden, refresh, search_changed, shown};
-use crate::state::{Browser, browser, browser_mut, root_of, set_all_open};
+use crate::state::{Browser, browser, browser_mut, root_of, set_all_open, show_cursor};
 use crate::{breadcrumbs, keys, menu as menus, row as rows};
 
 pub const TREE: &str = "files-tree";
 pub const SCROLLER: &str = "files-scroller";
 pub const FIELD: &str = "files-search";
 
-pub fn panel(app: &App, thread: &ThreadRef) -> El {
+/// `beside` is the open file this tree stands next to, whose header has the way to it.
+pub fn panel(app: &App, thread: &ThreadRef, beside: Option<&str>) -> El {
     let Some((root, project)) = root_of(app, thread) else { return col() };
     let (thread_shown, root_shown, root_hidden) = (thread.clone(), root.clone(), root.clone());
+    let file = beside.map(str::to_owned);
     let panel = col()
         .key(format!("files:{}:{}:{}", root.environment, thread.thread, root.cwd))
         .w_full()
         .h_full()
         .min_h(0.0)
-        .on_mount(move |app: &mut App, _: &mut Tx| shown(app, &thread_shown, &root_shown))
+        .on_mount(move |app: &mut App, tx: &mut Tx| {
+            shown(app, &thread_shown, &root_shown);
+            if let Some(file) = &file {
+                crate::follow(app, tx, &thread_shown, file);
+                show_cursor(app, tx, &root_shown);
+            }
+        })
         .on_unmount(move |app: &mut App, _: &mut Tx| hidden(app, &root_hidden));
     // It appears once the panel is there.
     let Some(browser) = browser(app, &root) else { return panel };
     let place = browser.selection.cursor().cloned().unwrap_or_default();
+    let trail = beside.is_none().then(|| {
+        let trail = breadcrumbs::trail(app, thread, &root, &project, &place, false);
+        col().w_full().child(row().w_full().h(26.0).px(8.0).child(trail)).child(separator(app))
+    });
     panel
         .child(header(app, browser))
-        .child(
-            row()
-                .w_full()
-                .h(26.0)
-                .px(8.0)
-                .child(breadcrumbs::trail(app, thread, &root, &project, &place, false)),
-        )
-        .child(separator(app))
+        .children(trail)
         .child(body(app, browser))
         .children(footer(app, browser))
         .child(menus::layer(app, browser))

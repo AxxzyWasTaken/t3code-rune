@@ -39,6 +39,7 @@ pub fn register(app: &mut App) {
     state::restore(app);
     t3_images::register(app);
     app.fill(Slot::Page("issues"), page::view);
+    t3_ui::keep_fresh(app, Route::Page("issues"), state::refresh_quietly);
     // What can be listed, and which projects are hidden, follows the servers.
     app.on(|app, tx, _: &ServerConfigChanged| state::reload(app, tx, Again::No));
     app.on(|app, tx, _: &ShellChanged| state::reload(app, tx, Again::No));

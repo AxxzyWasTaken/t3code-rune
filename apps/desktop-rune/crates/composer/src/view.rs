@@ -11,6 +11,7 @@ use rune::{
 use t3_core::{App, Route, ThreadRef, intent};
 use t3_prefs::client::{self, ChatWidth};
 use t3_prefs::{keys, now_ms, t, tr};
+use t3_settings_system::read_aloud;
 use t3_store::Store;
 use t3_ui::{Button, ButtonKind, ButtonSize, Icon, font, icon, motion, separator};
 
@@ -19,7 +20,7 @@ use crate::stop::{self, Stop};
 use crate::tokens::{self, Kind};
 use crate::{
     Composer, EditorMotion, EditorPlace, balance, clones, current, dictation, input, limits,
-    secrets, suggestion, welcome,
+    offline, reply, secrets, suggestion, welcome,
 };
 
 /// The box, which `composerFocus` asks about.
@@ -49,7 +50,8 @@ pub fn drop_target(app: &App, thread: &ThreadRef, content: El) -> El {
     if crate::read_only(app, thread) {
         content
     } else {
-        t3_attachments::drop_target(app, thread, content)
+        let answer = t3_requests::answering(app, thread);
+        t3_attachments::drop_target(app, answer.as_ref().unwrap_or(thread), content)
     }
 }
 
@@ -65,7 +67,9 @@ fn for_thread(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, embedded: bool) -
     let is_home = if embedded { crate::is_unsent(app, thread) } else { app.route == Route::Home };
     // The list hangs over the page, so opening it moves nothing. On the home page the room is
     // under the box and the heading over it.
-    let menu = t3_composer_menus::menu(app, cx, thread);
+    let answer = t3_requests::answering(app, thread);
+    let writes = answer.as_ref().unwrap_or(thread);
+    let menu = t3_composer_menus::menu(app, cx, writes);
     let (top, bottom) = if is_home { (Some(8.0), None) } else { (None, Some(8.0)) };
     let menu = el().key("menu").w_full().h(0.0).child(menu.pin(Some(0.0), top, Some(0.0), bottom));
     let surface = surface(app, cx, thread);
@@ -77,7 +81,7 @@ fn for_thread(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, embedded: bool) -
         .children(is_home.then(|| welcome::heading(app, thread)))
         .child(t3_queue::stash(app, cx, thread))
         .children(t3_machines::handoff_notice(app, thread))
-        .children(dictation::notice(app, thread))
+        .children(dictation::notice(app, writes))
         .child(boxed);
     // Dropped files land on the page around it, which is one target for the whole thread.
     let frame = frame(thread).child(place);
@@ -128,6 +132,7 @@ fn surface(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> El {
         .fill(c.composer)
         .border(1.0, edge)
         .focus_within_ring(1.0, -1.0, c.text.alpha(0.14))
+        .child(part(app, cx, thread, "offline", offline::banner(app, cx, thread)))
         .child(part(
             app,
             cx,
@@ -137,8 +142,10 @@ fn surface(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> El {
         ))
         .child(part(app, cx, thread, "limits", limits::banner(app, thread)))
         .child(part(app, cx, thread, "clone", clones::banner(app, thread)))
+        .child(part(app, cx, thread, "read-aloud", read_aloud::bar(app, thread)))
         .child(part(app, cx, thread, "queued", queued))
         .child(part(app, cx, thread, "notice", notice(app, thread)))
+        .child(part(app, cx, thread, "reply", reply::banner(app, thread)))
         .children(answer_or_editor(app, cx, thread))
 }
 
@@ -368,7 +375,9 @@ fn footer(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> El {
     let embedded = t3_core::ChatPane::Side.thread(app) == Some(thread);
     let key = format!("composer-footer-{}-{}", thread.environment, thread.thread);
     let narrow = cx.layout_size(&key).map_or(embedded, |[w, _]| w < 500.0);
-    let branch = (!embedded).then(|| t3_branch::toolbar(app, cx, thread));
+    // A bot has its place, so there is none to choose on its page.
+    let placed = embedded || matches!(app.route, Route::Page(_));
+    let branch = (!placed).then(|| t3_branch::toolbar(app, cx, thread));
     let picker = t3_model_picker::control(app, cx, thread);
     let base = col().key(key).w_full().pl(10.0).pr(8.0).pb(8.0);
     let mut controls = row()

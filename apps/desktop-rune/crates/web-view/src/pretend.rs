@@ -17,6 +17,14 @@ pub fn pretend() {
     PRETEND.store(true, Ordering::Relaxed);
 }
 
+/// What a page sends when it opens a window.
+#[doc(hidden)]
+pub fn pretend_popup() -> Event {
+    Event::Popup(crate::Popup::next())
+}
+
+pub fn forget_popup(_: u64) {}
+
 pub fn supported() -> bool {
     PRETEND.load(Ordering::Relaxed)
 }
@@ -50,6 +58,16 @@ impl Page {
         Some(page)
     }
 
+    /// A window another page opened. No page goes with it.
+    pub fn popup(_: &NativeView, _: u64, emit: Emit) -> Option<Self> {
+        supported().then(|| Self {
+            emit,
+            asked: RefCell::default(),
+            visited: RefCell::default(),
+            last_used: Cell::new(None),
+        })
+    }
+
     fn ask(&self, what: impl Into<String>) {
         self.asked.borrow_mut().push(what.into());
     }
@@ -72,7 +90,7 @@ impl Page {
             .h_full()
             .center()
             .gap(4.0)
-            .child(words("Stand-in: a Mac shows the page here".into()))
+            .child(words("Stand-in: a Mac or a Windows PC shows the page here".into()))
             .child(words(url));
         host.border(1.0, ink.alpha(0.5)).child(note)
     }
@@ -153,6 +171,10 @@ impl Page {
 
     pub fn take_picture(&self, _: std::sync::Arc<str>) {
         self.ask("picture");
+    }
+
+    pub fn evaluate(&self, request: std::sync::Arc<str>, _: &str) {
+        self.ask(format!("evaluate {request}"));
     }
 
     pub fn focus(&self) {

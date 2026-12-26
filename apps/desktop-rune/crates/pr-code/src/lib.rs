@@ -7,6 +7,7 @@
 mod act;
 mod compose;
 mod drafts;
+mod find;
 mod folds;
 mod guide;
 mod handoff;
@@ -18,6 +19,7 @@ mod reactions;
 mod reference;
 mod review;
 mod state;
+pub mod suggest;
 mod tab;
 mod threads;
 mod toolbar;
@@ -33,6 +35,7 @@ use crate::state::{Key, PrCode};
 
 pub fn register(app: &mut App) {
     app.insert(PrCode::default());
+    app.insert(suggest::Suggestions::default());
     app.insert(handoff::Checkout::default());
     app.on::<ShellChanged>(|app, tx, ShellChanged(environment)| {
         load::projects_changed(app, tx, environment, false);

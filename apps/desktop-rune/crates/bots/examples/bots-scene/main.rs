@@ -28,7 +28,8 @@ fn scene() -> String {
 fn setup(app: &mut App) {
     t3_ui::register(app);
     t3_sidebar_chrome::register(app);
-    t3_prefs::register_in(app, &std::env::temp_dir().join("bots-scene"));
+    let folder = format!("bots-scene-{}", std::process::id());
+    t3_prefs::register_in(app, &std::env::temp_dir().join(folder));
     // The scene has no sidebar, so its bars make room for the button that brings one back.
     if t3_sidebar_chrome::is_open(app) {
         t3_sidebar_chrome::toggle(app, &mut Tx::default());
@@ -37,8 +38,14 @@ fn setup(app: &mut App) {
     t3_markdown::register(app);
     t3_attachments::register(app);
     t3_timeline_user::register(app);
-    t3_requests::register(app);
+    t3_machines::register(app);
+    t3_branch::register(app);
+    t3_composer_menus::register(app);
     t3_model_picker::register(app);
+    t3_queue::register(app);
+    t3_requests::register(app);
+    t3_composer::register(app);
+    t3_settings_system::register(app);
     t3_workflows::register(app);
     t3_bots::register(app);
     if std::env::var("THEME").is_ok_and(|theme| theme == "light") {
@@ -142,4 +149,83 @@ fn config() -> Value {
             provider("codex", "Codex", json!([model("gpt-5-codex", "GPT-5 Codex", true)])),
         ],
     } })
+}
+
+#[test]
+fn a_draft_stays_with_its_bot_and_a_reply_names_its_message() {
+    use rune::{AppSpec, Env, Ime, Key, KeyEvent};
+    use std::time::{Duration, Instant};
+    use t3_store::Store;
+
+    let size = (1280.0, 860.0);
+    let app = rune::App::new(AppSpec::new("Bots", size, App::default, |app: &App, cx| {
+        let page = view(app, cx);
+        app.compose(page, cx)
+    }));
+    let handle = app.handle();
+    let mut rt = app.headless_runtime(size, Env::default());
+    rt.state.handle = Some(handle.clone());
+    setup(&mut rt.state);
+    // The page is a route of its own in the app.
+    rt.state.route = t3_core::Route::Page("bots");
+    let frames = |rt: &mut rune::Runtime<App>, count: usize| {
+        for _ in 0..count {
+            rt.frame(0.016);
+        }
+    };
+    let until = |rt: &mut rune::Runtime<App>, ready: &dyn Fn(&App) -> bool| {
+        let started = Instant::now();
+        while !ready(&rt.state) {
+            assert!(started.elapsed() < Duration::from_secs(20), "still waiting");
+            std::thread::sleep(Duration::from_millis(4));
+            rt.frame(0.016);
+        }
+        frames(rt, 30);
+    };
+    let (bolt, piper) = (thread("bolt-chat"), thread("piper-chat"));
+    let shows = |of: &ThreadRef| {
+        let of = of.clone();
+        move |app: &App| {
+            let loaded = app.get::<Store>().detail(&of).is_some_and(|it| it.is_loaded());
+            loaded && t3_composer::current(app).as_ref() == Some(&of)
+        }
+    };
+    let go = |bot: &'static str| {
+        handle.update(move |app, tx| t3_bots::open(app, tx, &EnvironmentId::from(HOME), bot));
+    };
+
+    until(&mut rt, &shows(&bolt));
+    rt.ime(Ime::Commit("Look at it".into()));
+    frames(&mut rt, 3);
+    go("piper");
+    until(&mut rt, &shows(&piper));
+    assert!(t3_composer::is_empty(&rt.state, &piper));
+    go("bolt");
+    until(&mut rt, &shows(&bolt));
+    assert_eq!(t3_composer::text(&rt.state, &bolt), "Look at it");
+
+    let press = |rt: &mut rune::Runtime<App>, key| {
+        rt.key(KeyEvent { key, mods: Default::default() });
+        frames(rt, 10);
+    };
+    let reply = |rt: &mut rune::Runtime<App>| {
+        let button = rt.find_all_by_role("button", "Reply").pop().expect("a message to answer");
+        rt.click(&button.path);
+        frames(rt, 30);
+        assert!(rt.a11y_json().contains("Replying to"));
+    };
+    reply(&mut rt);
+    press(&mut rt, Key::Enter);
+    let sent = rt.state.get::<Store>().sending(&bolt).next().expect("a message on its way");
+    assert!(sent.text.starts_with('[') && sent.text.ends_with(") Look at it"), "{}", sent.text);
+    let record = &sent.context.as_ref().expect("what it answers")["records"][0];
+    assert_eq!(record["kind"], "response");
+    assert!(sent.text.contains(record["contextId"].as_str().expect("an id")));
+    assert!(t3_composer::is_empty(&rt.state, &bolt));
+    assert!(!rt.a11y_json().contains("Replying to"));
+    // Escape in an empty box calls a reply off.
+    reply(&mut rt);
+    press(&mut rt, Key::Escape);
+    frames(&mut rt, 30);
+    assert!(!rt.a11y_json().contains("Replying to"));
 }

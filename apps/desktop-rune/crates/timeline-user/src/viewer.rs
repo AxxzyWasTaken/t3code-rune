@@ -104,6 +104,21 @@ pub(crate) fn open_picture(app: &mut App, tx: &mut Tx, asked: &OpenPicture) {
         }
         (PictureSource::Host { .. }, None) => return,
     };
+    show_picture(app, tx, asked, source, path);
+}
+
+pub(crate) fn open_upload(app: &mut App, tx: &mut Tx, asked: &t3_markdown::OpenUpload) {
+    let source = Source::resource(&asked.environment, &asked.resource);
+    show_picture(app, tx, &asked.picture, source, None);
+}
+
+fn show_picture(
+    app: &mut App,
+    tx: &mut Tx,
+    asked: &OpenPicture,
+    source: Source,
+    path: Option<String>,
+) {
     media::keep(app, &source, asked.image.clone());
     let name = if asked.name.is_empty() { "image".to_owned() } else { asked.name.clone() };
     let item =
@@ -478,8 +493,7 @@ fn video(app: &App, open: &Open, stage: [f32; 2]) -> El {
         );
     }
     let Some(player) = player else { return frame };
-    let playing = player.is_playing();
-    let (pressed, toggled) = (player.clone(), player.clone());
+    let pressed = player.clone();
     let screen =
         el().key("video").absolute(0.0, 0.0).size(w, h).video(&player, SurfaceFit::Fit).on_press(
             move |app: &mut App, _: &mut Tx| {
@@ -487,26 +501,31 @@ fn video(app: &App, open: &Open, stage: [f32; 2]) -> El {
                 media::changed(app);
             },
         );
-    let controls = row()
+    let controls = controls(app, &player).absolute(8.0, h - 44.0).w((w - 16.0).max(0.0));
+    with_menu(app, "viewer-menu", frame.child(screen).child(controls), item, open.thread.as_ref())
+}
+
+/// Play, the position and the sound, on one line over a video.
+pub(crate) fn controls(app: &App, player: &Player) -> El {
+    let toggled = player.clone();
+    row()
         .key("controls")
-        .absolute(8.0, h - 44.0)
-        .size((w - 16.0).max(0.0), 36.0)
+        .h(36.0)
         .px(4.0)
         .gap(8.0)
         .items_center()
         .radius(8.0)
         .fill(app.colors.canvas.alpha(0.7))
         .child(
-            playback::play_button(app, "play", playing)
+            playback::play_button(app, "play", player.is_playing())
                 .on_press(move |app, _| {
                     playback::toggle(app, &toggled);
                     media::changed(app);
                 })
                 .build(app),
         )
-        .child(playback::progress(app, "video", &player).pr(4.0))
-        .children((player.has_sound() == Some(true)).then(|| mute(app, &player)));
-    with_menu(app, "viewer-menu", frame.child(screen).child(controls), item, open.thread.as_ref())
+        .child(playback::progress(app, "video", player).pr(4.0))
+        .children((player.has_sound() == Some(true)).then(|| mute(app, player)))
 }
 
 fn mute(app: &App, player: &Player) -> El {

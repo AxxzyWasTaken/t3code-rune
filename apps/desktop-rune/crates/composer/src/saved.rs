@@ -19,6 +19,8 @@ struct Saved {
     prompt: String,
     #[serde(default)]
     contexts: Vec<Value>,
+    #[serde(default)]
+    reply: Option<Value>,
 }
 
 fn key(thread: &ThreadRef) -> String {
@@ -32,7 +34,9 @@ pub(crate) fn load(app: &App) -> Vec<(ThreadRef, Draft)> {
         let (environment, thread) = key.strip_prefix(PREFIX)?.rsplit_once('/')?;
         let thread = ThreadRef { environment: environment.into(), thread: thread.into() };
         let saved: Saved = ui_state::get(app, key)?;
-        Some((thread, Draft::new(&saved.prompt, saved.contexts, rich)))
+        let mut draft = Draft::new(&saved.prompt, saved.contexts, rich);
+        draft.reply = saved.reply;
+        Some((thread, draft))
     };
     ui_state::keys(app, PREFIX).filter_map(read).collect()
 }
@@ -58,11 +62,12 @@ pub(crate) fn save(app: &mut App, thread: &ThreadRef) {
         return;
     }
     let prompt = draft.keys.for_disk(draft.prompt());
-    if prompt.trim().is_empty() {
+    if prompt.trim().is_empty() && draft.reply.is_none() {
         ui_state::remove(app, &key(thread));
         return;
     }
-    let saved = Saved { prompt, contexts: draft.contexts.clone() };
+    let (contexts, reply) = (draft.contexts.clone(), draft.reply.clone());
+    let saved = Saved { prompt, contexts, reply };
     ui_state::set(app, &key(thread), &saved);
 }
 

@@ -35,8 +35,8 @@ pub use host_pressure::set_host_pressure;
 pub use provider_updates::set_provider_updates;
 use rune::{Cx, El, col};
 pub use scope::{
-    EnvironmentName, Scope, clear_scope, environments, scope, set_environments_hidden,
-    set_project_order, set_scope, toggle_scope,
+    EnvironmentName, OpenProjectSettings, Scope, clear_scope, environments, open_project_settings,
+    scope, set_environments_hidden, set_project_order, set_scope, toggle_scope,
 };
 pub use scope_menu::group_icon;
 pub use search::{
@@ -45,7 +45,7 @@ pub use search::{
 use t3_core::App;
 pub use top_bar::{HEIGHT as TOP_BAR_HEIGHT, content_inset, fit_bar, is_open, toggle};
 pub use undo::{UndoAction, show_undo, undo};
-pub use update::{AppUpdate, UpdateStage};
+pub use update::{AppUpdate, UpdateLine, UpdateStage, update_line};
 
 pub fn register(app: &mut App) {
     header::register(app);

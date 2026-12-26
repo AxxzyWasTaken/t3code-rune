@@ -181,8 +181,9 @@ fn details_toggle(
         .build(app)
 }
 
-fn hint(item: &Value) -> String {
-    string(item, "installHint")
+fn hint(app: &App, item: &Value) -> String {
+    let environment = app.get::<SourceControl>().environment.as_deref().unwrap_or_default();
+    server::install_hint(app, environment, item).unwrap_or_default().to_owned()
 }
 
 /// One sentence on whether the server can use a code host.
@@ -194,7 +195,9 @@ fn provider_about(app: &App, item: &Value) -> El {
     let signed_in_somewhere =
         || list(auth, "accounts").iter().any(|account| account["authenticated"] == true);
     let line = match auth["status"].as_str() {
-        _ if !available => t(app, "Not available on this server: {hint}", &[("hint", &hint(item))]),
+        _ if !available => {
+            t(app, "Not available on this server: {hint}", &[("hint", &hint(app, item))])
+        }
         Some("authenticated") => {
             let detail = detail.map(|detail| muted(app, format!("\u{b7} {detail}")).shrink());
             let Some(account) = optional(&auth["account"]) else {
@@ -212,7 +215,7 @@ fn provider_about(app: &App, item: &Value) -> El {
                 .children(detail);
         }
         Some("unauthenticated") => match optional(&item["executable"]) {
-            None => t(app, "Available. {hint}", &[("hint", &hint(item))]),
+            None => t(app, "Available. {hint}", &[("hint", &hint(app, item))]),
             Some(_) if signed_in_somewhere() => detail.unwrap_or_else(|| {
                 t(app, "Every {label} host is turned off.", &[("label", &label)])
             }),
@@ -224,7 +227,7 @@ fn provider_about(app: &App, item: &Value) -> El {
             ),
         },
         _ => {
-            let why = detail.unwrap_or_else(|| hint(item));
+            let why = detail.unwrap_or_else(|| hint(app, item));
             t(app, "Could not verify {label}. {why}", &[("label", &label), ("why", &why)])
         }
     };
@@ -238,7 +241,7 @@ fn vcs_row(app: &App, item: &Value) -> El {
     let about = if available {
         t(app, "Available", &[])
     } else {
-        t(app, "Not available on this server: {hint}", &[("hint", &hint(item))])
+        t(app, "Not available on this server: {hint}", &[("hint", &hint(app, item))])
     };
     let mark = match &*kind {
         "git" => brand(app, Brand::Git, 18.0),

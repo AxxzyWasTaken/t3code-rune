@@ -8,7 +8,6 @@ use t3_core::App;
 use t3_prefs::Arg;
 use t3_ui::{Button, Dialog, FieldSize, font, input};
 
-use crate::manifest::SERVER;
 use crate::server::{FailureKind, ServerStatus, StartupFailure};
 use crate::ssh::PasswordQuestion;
 use crate::state::Backend;
@@ -46,7 +45,7 @@ fn failed(app: &App) {
     Dialog::new(FAILED, title).width(600.0).build(app, |dialog| {
         let c = &app.colors;
         let reason = failure.reason.show(app);
-        let version = SERVER.version.as_str();
+        let version = option_env!("T3CODE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
         let logs = crate::server_log(app, id).map(|log| log.folder.display().to_string());
         let footnote = if failure.retrying {
             "Version {version}. T3 Code tries again in the background. Logs: {logDir}"
@@ -63,7 +62,7 @@ fn failed(app: &App) {
             failure.output.clone()
         };
         let details = format!(
-            "T3 Code {version} ({} {}) could not start.\n{reason}\n\n{}",
+            "T3 Code Rune {version} ({} {}) could not start.\n{reason}\n\n{}",
             std::env::consts::OS,
             std::env::consts::ARCH,
             failure.output,

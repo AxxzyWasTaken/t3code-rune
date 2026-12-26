@@ -3,10 +3,11 @@
 use rune::{El, ScrollSpec, TextStyle, Tx, col, el, row, text};
 use rune_kit::markdown::Dialect;
 use rune_kit::{Markdown, MarkdownStyle};
+use serde_json::Value;
 use t3_core::intent::Navigate;
 use t3_core::{App, Route, ThreadRef};
 use t3_prefs::{now_ms, t, tr};
-use t3_store::{Item, ItemBody, SendingMessage, Store, ThreadDetail, UserMessage};
+use t3_store::{Attachment, Item, ItemBody, SendingMessage, Store, ThreadDetail, UserMessage};
 use t3_thread_find::Marks;
 use t3_ui::{
     Button, ButtonKind, ButtonSize, Icon, copy_button, disclosure_chevron, font, icon, motion,
@@ -85,6 +86,48 @@ pub fn sending_row(app: &App, thread: &ThreadRef, sending: &SendingMessage) -> E
         sending: true,
     };
     body.draw(&Place { joins: [false; 2], detail: None }, None)
+}
+
+/// The words of a message, formatted and with their chips, for a chat with bubbles of its own.
+pub fn words(
+    app: &App,
+    thread: &ThreadRef,
+    key: &str,
+    text: &str,
+    context: Option<&Value>,
+    files: &[Attachment],
+) -> El {
+    let note = Note::new(app, thread, key, text.to_owned(), context, files);
+    draw_words(&note, &note.split(), None)
+}
+
+/// The text itself, with its chips and quotes.
+fn draw_words(note: &Note, files: &Files, marks: Option<Marks>) -> El {
+    let c = &note.app.colors;
+    let (markdown, chips, quotes) = prepare(note, &files.gallery);
+    let (thread, opened) = (note.thread.clone(), note.thread.clone());
+    let words = (!markdown.trim().is_empty()).then(|| {
+        let markdown = markdown.trim();
+        let dialect = Dialect::new().hard_breaks(true).html_as_text(true);
+        let marks = marks.map(|marks| marks.markdown(markdown, dialect));
+        Markdown::new(markdown)
+            .key(format!("markdown-{}", note.key))
+            .dialect(dialect)
+            .highlights(marks.unwrap_or_default())
+            .selectable(true)
+            .on_link_tx(move |app: &mut App, url: &str, tx: &mut Tx| {
+                if !url.starts_with(SCHEME) {
+                    follow(app, tx, &opened, url);
+                }
+            })
+            .on_inline_text(move |ctx, _| decorate(&chips, &thread, ctx))
+            .render(&style(note.app))
+    });
+    col()
+        .gap(8.0)
+        .color(c.text)
+        .children(words)
+        .children(quotes.iter().enumerate().map(|(at, quote)| quote_card(note, at, quote)))
 }
 
 struct Place<'a> {
@@ -221,33 +264,8 @@ impl Body<'_> {
         t3_thread_find::marks(self.app, self.thread, self.key)
     }
 
-    /// The text itself, with its chips and quotes.
     fn words(&self, note: &Note, files: &Files) -> El {
-        let c = &self.app.colors;
-        let (markdown, chips, quotes) = prepare(note, &files.gallery);
-        let (thread, opened) = (self.thread.clone(), self.thread.clone());
-        let words = (!markdown.trim().is_empty()).then(|| {
-            let markdown = markdown.trim();
-            let dialect = Dialect::new().hard_breaks(true).html_as_text(true);
-            let marks = self.marks().map(|marks| marks.markdown(markdown, dialect));
-            Markdown::new(markdown)
-                .key(format!("markdown-{}", self.key))
-                .dialect(dialect)
-                .highlights(marks.unwrap_or_default())
-                .selectable(true)
-                .on_link_tx(move |app: &mut App, url: &str, tx: &mut Tx| {
-                    if !url.starts_with(SCHEME) {
-                        follow(app, tx, &opened, url);
-                    }
-                })
-                .on_inline_text(move |ctx, _| decorate(&chips, &thread, ctx))
-                .render(&style(self.app))
-        });
-        col()
-            .gap(8.0)
-            .color(c.text)
-            .children(words)
-            .children(quotes.iter().enumerate().map(|(at, quote)| quote_card(note, at, quote)))
+        draw_words(note, files, self.marks())
     }
 
     /// Files and text together, for messages the person did not write.

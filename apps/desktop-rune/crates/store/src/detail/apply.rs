@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use super::event::{Change, Delta, Loaded, Snapshot, Target};
+use super::saved::Window;
 use super::{DetailEvent, DetailState, Row, ThreadDetail, Visibility};
 use crate::model::*;
 use crate::next_revision;
@@ -83,6 +84,8 @@ impl ThreadDetail {
         // unless too much happened meanwhile for the two to meet.
         let old_rows = std::mem::take(&mut self.rows);
         let first = rows.first().map(|row| &row.item);
+        self.window =
+            first.map(|first| Window { first: first.clone(), has_more, cursor: cursor.clone() });
         let older = first
             .and_then(|first| old_rows.iter().position(|row| row.item == *first))
             .filter(|&count| has_more && count > 0)

@@ -8,7 +8,7 @@ use t3_store::{DetailState, Store, Thread};
 use t3_ui::{Button, ButtonSize, Confirm, Icon, Toast, confirm, font, toast};
 
 use crate::state::Surface;
-use crate::{Shown, show, storage_key, titles, update};
+use crate::{Shown, reopen, show, storage_key, titles};
 
 pub fn pane(app: &App, cx: &mut Cx<App>, owner: &ThreadRef, child: &ThreadRef) -> El {
     if Split::thread(app).is_some() {
@@ -74,7 +74,7 @@ pub fn pane(app: &App, cx: &mut Cx<App>, owner: &ThreadRef, child: &ThreadRef) -
 
 fn close(app: &mut App, tx: &mut Tx, owner: &ThreadRef, child: &ThreadRef) {
     let id = Surface::thread(child).id();
-    update(app, tx, owner, |tabs| tabs.close(|other| other == id));
+    reopen::closing(app, tx, owner, |tabs| tabs.close(|other| other == id));
 }
 
 fn header(app: &App, owner: &ThreadRef, child: &ThreadRef, thread: Option<&Thread>) -> El {
@@ -160,6 +160,7 @@ fn delete_chat(app: &mut App, tx: &mut Tx, owner: &ThreadRef, child: &ThreadRef,
                     Ok(()) => {
                         t3_composer::discard_unsent(app, tx, &chat);
                         close(app, tx, &owner, &chat);
+                        reopen::forget(app, &owner, &Surface::thread(&chat));
                     }
                     Err(error) => {
                         let title = t(app, "Could not delete the side chat", &[]);

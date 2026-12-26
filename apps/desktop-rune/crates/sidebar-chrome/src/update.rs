@@ -33,12 +33,23 @@ pub struct AppUpdate {
     pub warning: Option<(String, String)>,
 }
 
-/// Looks for an update. Once there is one, [`notice`] takes over.
+/// What the line above the footer shows instead of the app's own update, while it has something.
+/// `update-everything` puts it in the app.
+pub struct UpdateLine(pub fn(&App) -> Option<El>);
+
+/// What there is to update, for above the footer's buttons.
+pub fn line(app: &App) -> Option<El> {
+    let own = || {
+        let update = app.try_get::<AppUpdate>()?;
+        let is_quiet = matches!(update.stage, UpdateStage::Idle | UpdateStage::Checking);
+        (!is_quiet).then(|| update_line(app, update))
+    };
+    app.try_get::<UpdateLine>().and_then(|line| (line.0)(app)).or_else(own)
+}
+
+/// Looks for an update, while there is no [`line`] about one.
 pub fn button(app: &App) -> Option<El> {
     let update = app.try_get::<AppUpdate>()?;
-    if !matches!(update.stage, UpdateStage::Idle | UpdateStage::Checking) {
-        return None;
-    }
     let button = Button::icon(Icon::RefreshCw, update.tooltip.clone())
         .key("sidebar-app-update")
         .kind(ButtonKind::GhostMuted)
@@ -50,15 +61,15 @@ pub fn button(app: &App) -> Option<El> {
     Some(button.build(app))
 }
 
-/// The line that says there is a new version. It opens above the footer's buttons.
-pub fn notice(app: &App) -> Option<El> {
-    let update = app.try_get::<AppUpdate>()?;
-    let is_open = !matches!(update.stage, UpdateStage::Idle | UpdateStage::Checking);
-    let content = if is_open { line(app, update) } else { el() };
-    Some(motion::expand("sidebar-app-update-line", is_open, content))
+/// Opens and closes with the line it holds.
+pub fn notice(line: Option<El>) -> El {
+    // Keeps its distance from the buttons only while it is there.
+    let line = line.map(|line| row().w_full().pb(6.0).child(line));
+    motion::expand("sidebar-app-update-line", line.is_some(), line.unwrap_or_else(el))
 }
 
-fn line(app: &App, update: &AppUpdate) -> El {
+/// The line that says there is a new version, as wide as the sidebar.
+pub fn update_line(app: &App, update: &AppUpdate) -> El {
     let c = &app.colors;
     let is_ready = update.stage == UpdateStage::Ready;
     let (mark, tint) = match update.stage {
@@ -85,7 +96,7 @@ fn line(app: &App, update: &AppUpdate) -> El {
     } else {
         line.help(update.tooltip.clone()).help_side(Side::Top)
     };
-    let line = match update.stage {
+    match update.stage {
         UpdateStage::Downloading(done) => {
             let bar = el().h_full().w_frac(done.clamp(0.0, 1.0)).fill(c.accent);
             line.child(row().absolute(0.0, 30.0).w_full().h(2.0).child(bar))
@@ -98,7 +109,5 @@ fn line(app: &App, update: &AppUpdate) -> El {
             .focus_ring(1.5, -1.5, c.focus)
             .hover_fill(if is_ready { c.accent_faint() } else { c.hover() })
             .on_press(update.press),
-    };
-    // Keeps its distance from the buttons only while it is there.
-    row().w_full().pb(6.0).child(line)
+    }
 }

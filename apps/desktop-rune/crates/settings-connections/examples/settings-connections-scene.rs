@@ -1,6 +1,7 @@
 //! One page on a throwaway server, with a few clients and links to show:
 //! `PAGE=access scripts/test-server.sh <this example> --realtime --at 5 --snap out.png`.
-//! `OTHER_URL` and `OTHER_TOKEN` name a second throwaway server to pair with, `EMPTY=1` leaves
+//! `OTHER_URL` and `OTHER_TOKEN` name a second throwaway server to pair with, `OTHER_ROUTE` is one
+//! more address of it, `EMPTY=1` leaves
 //! the first as it starts, and `PRETEND=1` shares links on a
 //! made-up network address once they are made.
 
@@ -59,8 +60,17 @@ fn setup(app: &mut App) {
         let session = Session::sign_in(&url, &token).expect("signs in to the other server");
         let code = invite(&url, &session.access_token, json!({ "label": "Desktop app" }));
         let target = t3_backend::PairingTarget::from_host(&url, &code).expect("an address");
-        t3_backend::pair(app, target, |_, _, result| {
-            result.expect("pairs with the other server");
+        let route = std::env::var("OTHER_ROUTE").ok().map(|route| {
+            let code = invite(&url, &session.access_token, json!({ "label": "Desktop app" }));
+            t3_backend::PairingTarget::from_host(&route, &code).expect("an address")
+        });
+        t3_backend::pair(app, target, |app, _, result| {
+            let id = result.expect("pairs with the other server");
+            if let Some(route) = route {
+                t3_backend::pair_route(app, &id, route, |_, _, result| {
+                    result.expect("pairs over the other address");
+                });
+            }
         });
     }
 }

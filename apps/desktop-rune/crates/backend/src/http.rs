@@ -32,11 +32,25 @@ pub struct Descriptor {
 
 impl Descriptor {
     pub fn fetch(http_base: &str) -> Result<Self, Failure> {
+        Self::fetch_within(http_base, REQUEST_LIMIT)
+    }
+
+    pub fn fetch_within(http_base: &str, limit: Duration) -> Result<Self, Failure> {
         let url = format!("{}/.well-known/t3/environment", trim(http_base));
         let read = || -> Result<Self, Error> {
-            Ok(agent(REQUEST_LIMIT).get(url).call()?.into_body().read_json()?)
+            Ok(agent(limit).get(url).call()?.into_body().read_json()?)
         };
         read().map_err(|error| failure(&*error))
+    }
+
+    /// Refuses an address that leads to another machine than the one it was given for.
+    pub fn must_be(&self, environment: &str) -> Result<(), Failure> {
+        if self.environment_id == environment {
+            return Ok(());
+        }
+        let text = "That address reaches {host}, a different machine. Add it as its own environment instead.";
+        let text = Message::new(text).with("host", &self.label);
+        Err(Failure::blocked(Blocked::Configuration, text))
     }
 
     /// Whether this app speaks the server's protocol. Servers from before versions speak 1.

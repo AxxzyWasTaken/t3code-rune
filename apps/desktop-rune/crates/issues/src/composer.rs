@@ -1,11 +1,12 @@
 //! Writing a comment, or a reply to one.
 
-use rune::{El, Key, KeyEvent, Tx, col, el, row, text};
+use rune::{El, Key, KeyEvent, col, el, row, text};
 use t3_core::App;
+use t3_pr_code::suggest::Field;
 use t3_prefs::{t, t_in};
 use t3_ui::{Button, ButtonKind, ButtonSize, Icon, MenuItem, font, menu, text_area};
 
-use crate::detail::{PAD, READABLE, blocked};
+use crate::detail::{PAD, READABLE, blocked, people};
 use crate::detail_state::{DetailKey, Issue, held_mut, post_comment};
 use crate::model::Detail;
 use crate::words::actor_name;
@@ -51,12 +52,22 @@ pub fn view(app: &App, key: &DetailKey, issue: &Issue, detail: &Detail, can_comm
     let label = if reply.is_some() { "Write a reply" } else { "Add a comment" };
     let (at, typed) = (key.clone(), key.clone());
     let replying = reply.is_some();
-    let field = text_area(&issue.draft, t(app, label, &[]), 2, 10)
+    let area = text_area(&issue.draft, t(app, label, &[]), 2, 10)
         .placeholder(hint)
         .plain()
-        .disabled(locked)
-        .on_edit(move |app: &mut App| &mut held_mut(app, &at).draft)
-        .on_key_preview(move |app: &mut App, event: &KeyEvent, tx: &mut Tx| {
+        .disabled(locked);
+    let field = Field {
+        key: FIELD.to_owned(),
+        edit: &issue.draft,
+        area,
+        scope: people(key, issue),
+        above: true,
+    }
+    .build(
+        app,
+        move |app| Some(&mut held_mut(app, &at).draft),
+        |_| {},
+        move |app, event: &KeyEvent, tx| {
             let mods = event.mods;
             match event.key {
                 Key::Escape if replying && held_mut(app, &typed).draft.text.is_empty() => {
@@ -69,9 +80,8 @@ pub fn view(app: &App, key: &DetailKey, issue: &Issue, detail: &Detail, can_comm
                 _ => return false,
             }
             true
-        })
-        .build(&app.kit)
-        .key(FIELD);
+        },
+    );
 
     let audience = detail.comment_audiences.then(|| {
         let name = |public| t(app, if public { "Reply to customer" } else { "Internal note" }, &[]);

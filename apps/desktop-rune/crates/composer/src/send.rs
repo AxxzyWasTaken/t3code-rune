@@ -1,5 +1,8 @@
 //! Sending: to a thread, to a new one, or to several at once.
 
+mod apart;
+mod tag;
+
 use std::time::Duration;
 
 use rune::Tx;
@@ -15,8 +18,10 @@ use t3_store::{
 };
 use t3_ui::{Toast, after, toast};
 
+pub use apart::send_apart;
+
 use crate::draft::Draft;
-use crate::{Composer, balance, dictation, home, input, limits, queued, stop};
+use crate::{Composer, balance, dictation, home, input, limits, queued, reply, stop};
 
 pub(crate) const ATTACHMENTS_ONLY: &str = "[User attached one or more files without additional text. Respond using the conversation context and the attached files.]";
 const LIMIT: usize = 120_000;
@@ -185,7 +190,8 @@ pub(crate) fn send(app: &mut App, tx: &mut Tx, thread: &ThreadRef, how: How) {
         }
         return;
     }
-    if !editing && files == 0 && run_command(app, tx, thread, &prompt) {
+    let is_words = editing || files > 0 || reply::is_set(app, thread);
+    if !is_words && run_command(app, tx, thread, &prompt) {
         return;
     }
     if is_offline(app, thread) {
@@ -236,6 +242,7 @@ pub(crate) fn send_from_here(app: &mut App, tx: &mut Tx, thread: &ThreadRef, how
     let sent = Sent::take(app, tx, thread, attachments);
     match place {
         Some(place) => launch(app, tx, thread, sent, place, how),
+        None if tag::tag(app, tx, thread, &sent) => {}
         None => dispatch(app, tx, thread, sent, how),
     }
 }
@@ -286,6 +293,7 @@ struct Sent {
     prompt: String,
     keys: t3_requests::pasted::Keys,
     context: Option<Value>,
+    reply: Option<Value>,
     attachments: Vec<Attachment>,
     fresh: bool,
 }
@@ -302,14 +310,19 @@ impl Sent {
         t3_composer_menus::reset(app, thread);
         tx.animated();
         let (prompt, context) = (draft.prompt().trim().to_owned(), draft.context());
-        Self { prompt, context, attachments, fresh: draft.fresh, keys: draft.keys }
+        let (reply, fresh, keys) = (draft.reply, draft.fresh, draft.keys);
+        Self { prompt, context, reply, attachments, fresh, keys }
     }
 
     fn message(&self) -> NewMessage {
         let text = if self.prompt.is_empty() { ATTACHMENTS_ONLY } else { &self.prompt };
+        let (text, context) = match &self.reply {
+            Some(to) => (reply::lead(to, text), Some(reply::with_record(self.context.clone(), to))),
+            None => (text.to_owned(), self.context.clone()),
+        };
         NewMessage {
             attachments: self.attachments.clone(),
-            context: self.context.clone(),
+            context,
             title_seed: Some(self.title()),
             ..NewMessage::text(text)
         }
@@ -341,7 +354,9 @@ impl Sent {
         if !self.attachments.is_empty() {
             t3_attachments::put_back(app, tx, thread, self.attachments);
         }
-        app.get_mut::<Composer>().draft_mut(thread).fresh |= self.fresh;
+        let draft = app.get_mut::<Composer>().draft_mut(thread);
+        draft.fresh |= self.fresh;
+        draft.reply = draft.reply.take().or(self.reply);
         fail(app, tx, thread, reason);
     }
 }

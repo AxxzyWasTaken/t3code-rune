@@ -33,6 +33,12 @@ pub fn line_prefix(line: &str) -> (usize, bool, bool) {
     }
 }
 
+/// How far a line is indented, with a tab as four columns.
+pub fn margin(line: &str) -> usize {
+    let spaces = line.chars().take_while(|c| matches!(c, ' ' | '\t'));
+    spaces.map(|c| if c == '\t' { 4 } else { 1 }).sum()
+}
+
 /// `* * *` and `- - -` are rules, not lists in lists.
 fn is_rule(line: &str) -> bool {
     let mark = line.as_bytes()[0];

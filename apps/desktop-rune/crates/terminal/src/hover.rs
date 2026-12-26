@@ -12,7 +12,7 @@ use rune::Tx;
 use serde_json::{Value, json};
 use t3_core::App;
 use t3_core::intent::{OpenPanel, Panel};
-use t3_ui::open_link;
+use t3_port_forward::open_link;
 
 use crate::emulator::Outbox;
 use crate::links;
@@ -167,7 +167,7 @@ fn check(app: &mut App, key: &Key, paths: Vec<String>) {
 
 pub fn open(app: &mut App, tx: &mut Tx, key: &Key, target: Target) {
     let panel = match target {
-        Target::Url(url) => return open_link(app, tx, &url),
+        Target::Url(url) => return open_link(app, tx, &key.thread.environment, &url),
         Target::Folder => Panel::Files,
         Target::File { path, line } => {
             // The file panel names files from the thread's folder.

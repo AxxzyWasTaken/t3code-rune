@@ -59,6 +59,8 @@ impl Connector for OwnServer {
 pub struct Paired {
     pub http_base: String,
     pub environment: String,
+    /// The name of its token.
+    pub token: String,
     pub secrets: Secrets,
 }
 
@@ -66,7 +68,7 @@ impl Connector for Paired {
     fn open(&mut self, on_close: OnClose, events: &mut ConnectionEvents) -> Result<Link, Failure> {
         let token = self
             .secrets
-            .read(&self.environment)
+            .read(&self.token)
             .map_err(|error| {
                 // A locked keyring opens later.
                 Failure::transient("The saved bearer credential is unavailable.").with_detail(error)

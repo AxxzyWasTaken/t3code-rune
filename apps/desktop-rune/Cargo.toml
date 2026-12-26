@@ -49,6 +49,7 @@ t3-terminal = { path = "crates/terminal" }
 t3-right-panel = { path = "crates/right-panel" }
 t3-palette = { path = "crates/palette" }
 t3-popout = { path = "crates/popout" }
+t3-port-forward = { path = "crates/port-forward" }
 t3-pr-list = { path = "crates/pr-list" }
 t3-pr-code = { path = "crates/pr-code" }
 t3-pr-detail = { path = "crates/pr-detail" }
@@ -56,6 +57,7 @@ t3-issues = { path = "crates/issues" }
 t3-bots = { path = "crates/bots" }
 t3-pets = { path = "crates/pets" }
 t3-workflows = { path = "crates/workflows" }
+t3-update-everything = { path = "crates/update-everything" }
 t3-usage = { path = "crates/usage" }
 t3-wrapped = { path = "crates/wrapped" }
 t3-machines = { path = "crates/machines" }

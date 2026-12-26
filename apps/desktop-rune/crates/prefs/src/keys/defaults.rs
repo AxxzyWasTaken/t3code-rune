@@ -132,7 +132,7 @@ pub const RUNE: &[(&str, &str, &str)] = &[("mod+shift+i", "thread.nextWaiting", 
 /// on, and then come after every other rule.
 pub const TABS: &[(&str, &str, &str)] = &[
     ("mod+t", "tabs.new", "threadTabs && (isMac || !terminalFocus) && !rightPanelFocus"),
-    ("mod+shift+t", "tabs.newIn", "threadTabs"),
+    ("mod+shift+t", "tabs.newIn", "threadTabs && !rightPanelFocus"),
     ("mod+w", "tabs.close", "threadTabs && !terminalFocus && !rightPanelFocus"),
     ("mod+shift+w", "tabs.reopen", "threadTabs"),
     ("ctrl+tab", "tabs.next", "threadTabs"),

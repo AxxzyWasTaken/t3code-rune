@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 
-use rune::{Cx, El, GrowthSpec, ScrollSpec, TextStyle, Transition, Tx, col, el, row, text};
+use rune::{Cx, El, GrowthSpec, ScrollSpec, Transition, Tx, col, el, row, text};
 use t3_core::App;
 use t3_prefs::{Arg, t, tr};
 use t3_store::Store;
@@ -14,8 +14,6 @@ use crate::rows::{self, Row};
 use crate::{bubbles, composer, events, ok_card, pets, rules};
 
 pub const LIST: &str = "bot-chat";
-/// What people and bots say.
-pub const WORDS: TextStyle = TextStyle::new(13.5, 400.0).lh(21.6);
 const WIDTH: f32 = 768.0;
 
 /// Scrolls to a message.
@@ -55,19 +53,11 @@ fn scroll_to(app: &mut App, tx: &mut Tx, key: Option<String>) {
 }
 
 pub fn view(app: &App, cx: &mut Cx<App>, chat: &Chat) -> El {
-    let asks = t3_requests::waiting(app, &chat.thread);
-    let bottom =
-        if asks { t3_requests::card(app, cx, &chat.thread) } else { composer::view(app, cx, chat) };
-    let bottom = col()
-        .key("bottom")
-        .w_full()
-        .max_w(WIDTH)
-        .self_center()
-        .px(16.0)
-        .pb(16.0)
-        .pt(4.0)
-        .child(bottom);
-    col().w_full().grow(1.0).min_h(0.0).child(list(app, cx, chat)).child(bottom)
+    let list = list(app, cx, chat);
+    let composer = t3_composer::embedded(app, cx, &chat.thread);
+    let bottom = col().key("bottom").w_full().max_w(WIDTH).self_center().pt(4.0).child(composer);
+    let chat_and_composer = col().w_full().grow(1.0).min_h(0.0).child(list).child(bottom);
+    t3_composer::drop_target(app, &chat.thread, chat_and_composer)
 }
 
 fn list(app: &App, cx: &mut Cx<App>, chat: &Chat) -> El {

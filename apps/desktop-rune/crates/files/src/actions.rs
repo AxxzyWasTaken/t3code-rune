@@ -7,7 +7,7 @@ use rune::{DragItem, TextEdit, Tx};
 use serde_json::{Value, json};
 use t3_core::intent::{InsertText, OpenPanel, Panel};
 use t3_core::{App, ThreadRef};
-use t3_prefs::{server, t};
+use t3_prefs::t;
 use t3_ui::{Confirm, Toast, confirm, copy, dismiss_toast, toast};
 
 use crate::load::{background, reread};
@@ -20,9 +20,10 @@ pub fn open_file(app: &mut App, tx: &mut Tx, thread: &ThreadRef, file: &str) {
     app.emit(tx, OpenPanel { thread: thread.clone(), panel });
 }
 
-/// Opens an entry in one of the server's editors. `file-manager` is one of them.
-pub fn open_in(app: &App, root: &Root, target: &str, editor: &'static str, failed: String) {
-    launch(app, root, target, json!({ "editor": editor, "position": {} }), failed);
+/// Opens an entry in the app its kind belongs to.
+pub fn open_outside(app: &App, root: &Root, target: &str) {
+    let failed = t!(app, "Could not open file");
+    launch(app, root, target, json!({ "editor": "file-manager", "position": {} }), failed);
 }
 
 pub fn reveal_in_file_manager(app: &App, root: &Root, target: &str) {
@@ -38,40 +39,6 @@ fn launch(app: &App, root: &Root, target: &str, mut how: Value, failed: String) 
         Err(error) => toast(app, tx, Toast::error(failed).description(error.to_string())),
     });
 }
-
-/// The editors the server can open files in, by id and name.
-pub fn editors(app: &App, root: &Root) -> Vec<(&'static str, &'static str)> {
-    let available = server::config(app, &root.environment)
-        .and_then(|config| config.get("availableEditors")?.as_array());
-    let ids = available.into_iter().flatten().filter_map(Value::as_str);
-    ids.filter_map(|id| EDITORS.iter().find(|(known, _)| *known == id).copied()).collect()
-}
-
-/// Ids and names from `packages/contracts/src/editor.ts`.
-const EDITORS: [(&str, &str); 22] = [
-    ("cursor", "Cursor"),
-    ("trae", "Trae"),
-    ("kiro", "Kiro"),
-    ("vscode", "VS Code"),
-    ("vscode-insiders", "VS Code Insiders"),
-    ("vscodium", "VSCodium"),
-    ("zed", "Zed"),
-    ("antigravity", "Antigravity"),
-    ("idea", "IntelliJ IDEA"),
-    ("aqua", "Aqua"),
-    ("clion", "CLion"),
-    ("datagrip", "DataGrip"),
-    ("dataspell", "DataSpell"),
-    ("goland", "GoLand"),
-    ("phpstorm", "PhpStorm"),
-    ("pycharm", "PyCharm"),
-    ("rider", "Rider"),
-    ("rubymine", "RubyMine"),
-    ("rustrover", "RustRover"),
-    ("webstorm", "WebStorm"),
-    ("file-manager", "File Manager"),
-    ("devin", "Devin"),
-];
 
 pub fn copy_paths(tx: &mut Tx, root: &Root, paths: &[Path]) {
     let full: Vec<String> = paths.iter().map(|path| path::absolute(&root.cwd, path)).collect();

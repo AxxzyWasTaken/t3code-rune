@@ -9,10 +9,12 @@ use t3_ui::{
 };
 
 use crate::act;
+use crate::compose;
 use crate::drafts;
 use crate::load::{self, Part};
 use crate::model::Verdict;
 use crate::state::{Key, Review, find, find_mut};
+use crate::suggest;
 
 pub const POPUP: &str = "pr-review";
 
@@ -137,21 +139,31 @@ struct Field<'a> {
 fn field(app: &App, key: &Key, field: Field, disabled: bool) -> El {
     let Field { get, send, .. } = field;
     let (edited, changed, pressed) = (key.clone(), key.clone(), key.clone());
-    text_area(field.edit, field.label, 3, 14)
+    let picked = key.clone();
+    let area = text_area(field.edit, field.label, 3, 14)
         .placeholder(field.placeholder)
         .disabled(disabled)
         .autofocus()
-        .on_edit_opt(move |app: &mut App| find_mut(app, &edited).map(get))
-        .on_change(move |app: &mut App, _: &mut Tx| drafts::save(app, &changed))
-        .on_key_preview(move |app: &mut App, event: &KeyEvent, _: &mut Tx| {
+        .on_change(move |app: &mut App, _: &mut Tx| drafts::save(app, &changed));
+    suggest::Field {
+        key: field.name.to_owned(),
+        edit: field.edit,
+        area,
+        scope: find(app, key).and_then(|review| compose::scope(key, review)),
+        above: true,
+    }
+    .build(
+        app,
+        move |app| find_mut(app, &edited).map(get),
+        move |app| drafts::save(app, &picked),
+        move |app, event: &KeyEvent, _| {
             let sends = event.key == Press::Enter && (event.mods.cmd || event.mods.ctrl);
             if sends {
                 send(app, &pressed, POPUP.to_owned());
             }
             sends
-        })
-        .build(&app.kit)
-        .key(field.name)
+        },
+    )
 }
 
 fn comment(app: &App, key: &Key, review: &Review) -> El {

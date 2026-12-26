@@ -308,6 +308,7 @@ pub fn edit_body(app: &mut App, tx: &mut Tx, key: &Key) {
     let Some(pr) = pr_mut(app, key) else { return };
     pr.body = pr.detail.get().map(|detail| TextEdit::new(detail.body.clone()));
     tx.animated();
+    tx.focus("pr-body-field", false);
 }
 
 pub fn save_body(app: &mut App, tx: &mut Tx, key: &Key) {
@@ -335,6 +336,7 @@ pub fn edit_comment_text(app: &mut App, tx: &mut Tx, key: &Key, comment: &Commen
     if let Some(pr) = pr_mut(app, key) {
         pr.comment = Some((comment.id.clone(), TextEdit::new(comment.body.clone())));
         tx.animated();
+        tx.focus(format!("comment-{}-field", comment.id), false);
     }
 }
 

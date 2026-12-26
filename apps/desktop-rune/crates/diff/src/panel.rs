@@ -3,13 +3,14 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
-use rune::{Cx, El, KeyEvent, Tx, col, el, row, text};
-use rune_kit::diff::DiffRowKind;
+use rune::{Cx, El, Tx, col, el, row, text};
+use rune_kit::diff::{DiffRowKind, DiffState};
 use t3_core::{App, ThreadRef, motion};
 use t3_prefs::client::{self, DiffLayout};
 use t3_prefs::{t, ui_state};
 use t3_ui::{Button, ButtonKind, ButtonSize, Empty, Icon, SplitAxis, SplitHandle, font};
 
+use crate::find::{self, Find};
 use crate::gap::{Opener, gap};
 use crate::model::{DRAFT, Diffs, HIDE_TESTS, Panel, Phase, layout};
 use crate::scope::{self, Blocked, Scope, Target};
@@ -44,14 +45,16 @@ pub fn panel(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> El {
             tx.live_only();
         })
         .on_unmount(move |app: &mut App, tx: &mut Tx| {
-            app.get_mut::<Diffs>().panel_mut(&left).on_screen = false;
+            let panel = app.get_mut::<Diffs>().panel_mut(&left);
+            panel.on_screen = false;
+            panel.find.close();
             tx.live_only();
         });
     let fallback = Panel::default();
     let state = app.get::<Diffs>().panel(thread).unwrap_or(&fallback);
     let owner = thread.clone();
     let area = t3_ui::context_menu(app, file::MENU, el(), |menu| file::menu(app, &owner, menu));
-    col()
+    let panel = col()
         .key("diff-panel")
         .w_full()
         .h_full()
@@ -62,7 +65,31 @@ pub fn panel(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> El {
         .child(body(app, thread, state, &target, width))
         .child(loader)
         .child(presence)
-        .child(area)
+        .child(area);
+    find::keys(thread, panel)
+}
+
+impl find::Host for ThreadRef {
+    const BAR: &'static str = "diff-find";
+    const VIEW: &'static str = "diff-code";
+
+    fn get<'a>(&self, app: &'a App) -> Option<(&'a Find, &'a DiffState)> {
+        app.get::<Diffs>().panel(self).map(|panel| (&panel.find, &panel.diff))
+    }
+
+    fn get_mut<'a>(&self, app: &'a mut App) -> Option<(&'a mut Find, &'a mut DiffState)> {
+        let panel = app.get_mut::<Diffs>().panel_mut(self);
+        Some((&mut panel.find, &mut panel.diff))
+    }
+
+    fn unfold(&self, app: &mut App, file: usize) {
+        app.get_mut::<Diffs>().panel_mut(self).set_folded(file, false);
+        load::fill(app, self);
+    }
+
+    fn load(&self, app: &mut App) {
+        load::fill(app, self);
+    }
 }
 
 fn header(app: &App, thread: &ThreadRef, panel: &Panel, target: &Target, width: f32) -> El {
@@ -310,7 +337,7 @@ fn diff(app: &App, thread: &ThreadRef, panel: &Panel, width: f32) -> El {
         head: Rc::new(|_, file| file::head_key(file)),
     };
     let (get, get_mut) = (opener.get.clone(), opener.get_mut.clone());
-    let (head, note, mark, ask, rows, keys) = (own(), own(), own(), own(), own(), own());
+    let (head, note, mark, ask, rows, found) = (own(), own(), own(), own(), own(), own());
     let drafting = panel.draft.is_some();
     let view = look::view(app, panel.id, move |app| get(app), move |app| get_mut(app))
         .key("diff-code")
@@ -330,10 +357,7 @@ fn diff(app: &App, thread: &ThreadRef, panel: &Panel, width: f32) -> El {
         .on_comment(move |app, range, tx| comment::start(app, tx, &ask, range))
         .comment_filter(move |_, _| !drafting)
         .on_visible_rows(move |app, _| load::fill(app, &rows))
+        .text_highlights(move |app, file, at| find::marks(app, &found, file, at))
         .build(app, &app.kit);
-    col().w_full().h_full().min_h(0.0).child(view).on_key(
-        move |app: &mut App, event: &KeyEvent, tx: &mut Tx| {
-            app.get_mut::<Diffs>().panel_mut(&keys).diff.key(event, tx)
-        },
-    )
+    find::area(app, thread, view)
 }

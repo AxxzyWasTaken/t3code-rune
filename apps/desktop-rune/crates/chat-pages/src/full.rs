@@ -137,6 +137,7 @@ fn page(app: &App, cx: &Cx<App>, shown: &Shown) -> El {
         Some(view) => {
             view.set_zoom(shown.zoom);
             let host = el().key(format!("{key}:page")).w_full().h_full();
+            view.set_background(app.colors.canvas);
             let host = view.place(host, app.colors.is_dark(), app_shortcuts(app));
             frame.child(host.opacity(if running.loaded { 1.0 } else { 0.0 }))
         }

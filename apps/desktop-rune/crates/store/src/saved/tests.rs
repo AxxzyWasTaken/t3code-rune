@@ -1,0 +1,265 @@
+use std::fs;
+use std::time::{Duration, SystemTime};
+
+use serde_json::{Value, json};
+use t3_core::intent::Disconnected;
+
+use super::*;
+use crate::shell::ShellEvent;
+use crate::*;
+
+/// A folder of its own, gone when the test ends.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new() -> Self {
+        Self(std::env::temp_dir().join(format!("t3-saved-{}", new_id())))
+    }
+
+    fn disk(&self) -> Disk {
+        Disk::new(self.0.clone())
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn started(folder: &Folder) -> (App, Tx) {
+    let mut app = App::default();
+    register(&mut app);
+    keep_on_disk(&mut app, folder.0.clone());
+    (app, Tx::default())
+}
+
+/// An app with the fixtures in it, and those on disk.
+fn filled(folder: &Folder) -> (App, Tx, fixtures::Fixtures) {
+    let (mut app, tx) = started(folder);
+    let shown = fixtures::fill(&mut app);
+    save_later(&mut app, Key::List(shown.long.environment.clone()));
+    save_later(&mut app, Key::Thread(shown.long.clone()));
+    save_later(&mut app, Key::Thread(shown.asking.clone()));
+    flush(&mut app);
+    (app, tx, shown)
+}
+
+/// What the next start does, without a UI thread to hand the results to.
+fn restarted(folder: &Folder, open: &ThreadRef) -> (App, Tx) {
+    let (mut app, mut tx) = started(folder);
+    for list in folder.disk().lists() {
+        show_list(&mut app, &mut tx, list);
+    }
+    open_thread(&mut app, open);
+    if let Some(event) = folder.disk().thread(open) {
+        show_thread(&mut app, &mut tx, open.clone(), event);
+    }
+    (app, tx)
+}
+
+fn sorted(detail: &ThreadDetail) -> Value {
+    let mut copy = serde_json::to_value(detail.to_saved(disk::THREAD_LIMIT).unwrap()).unwrap();
+    for list in ["messages", "turnItems"] {
+        let list = copy["projection"][list].as_array_mut().unwrap();
+        list.sort_by_key(|record| record["id"].to_string());
+    }
+    copy
+}
+
+#[test]
+fn a_restart_shows_what_was_there_and_says_it_is_stale() {
+    let folder = Folder::new();
+    let (before, _, shown) = filled(&folder);
+    let (after, _) = restarted(&folder, &shown.long);
+    let (before, after) = (before.get::<Store>(), after.get::<Store>());
+
+    let shells = [before, after].map(|store| store.shell(fixtures::ENVIRONMENT).unwrap());
+    let rows = shells.map(|shell| {
+        let threads: Vec<_> = shell.threads().map(|it| serde_json::to_value(&**it)).collect();
+        let projects: Vec<_> = shell.projects().map(|it| serde_json::to_value(&**it)).collect();
+        (threads.into_iter().flatten().collect::<Vec<_>>(), projects.into_iter().flatten().count())
+    });
+    assert_eq!(rows[0], rows[1]);
+    assert!(!shells[0].is_stale() && shells[1].is_loaded() && shells[1].is_stale());
+    assert_eq!(after.status(&shown.long), ThreadStatus::Offline);
+
+    let details = [before, after].map(|store| store.detail(&shown.long).unwrap());
+    assert_eq!(sorted(details[0]), sorted(details[1]));
+    assert_eq!(details[0].rows(), details[1].rows());
+    for (old, new) in details[0].items().zip(details[1].items()) {
+        assert_eq!((&old.body, old.utf16), (&new.body, new.utf16));
+    }
+    assert_eq!(details[1].state, DetailState::Stale);
+}
+
+#[test]
+fn commands_on_a_saved_thread_stay_refused() {
+    let folder = Folder::new();
+    let (_, _, shown) = filled(&folder);
+    let (mut app, mut tx) = restarted(&folder, &shown.long);
+    app.insert(0);
+    let refused = |app: &mut App, _: &mut Tx, result: Result<(), RpcError>| {
+        assert!(matches!(result, Err(RpcError::Disconnected(_))));
+        *app.get_mut::<i32>() += 1;
+    };
+    rename(&mut app, &mut tx, &shown.long, "Other", refused);
+    send_message(&mut app, &mut tx, &shown.long, NewMessage::text("Hi"), move |app, tx, sent| {
+        refused(app, tx, sent.map(drop));
+    });
+    assert_eq!(*app.get::<i32>(), 2);
+}
+
+#[test]
+fn the_servers_answer_replaces_what_was_saved() {
+    let folder = Folder::new();
+    let (_, _, shown) = filled(&folder);
+    let (mut app, mut tx) = restarted(&folder, &shown.long);
+    let store = app.get_mut::<Store>();
+    let shell = store.environments.get_mut(fixtures::ENVIRONMENT).unwrap();
+    let thread = json!({ "id": "long", "projectId": "atlas", "title": "New" });
+    // Even one from a server that started over, whose events count from the beginning.
+    let list = json!({ "kind": "snapshot", "snapshot": { "snapshotSequence": 0,
+        "projects": [{ "id": "atlas" }], "threads": [thread] } });
+    shell.apply(ShellEvent::read(list));
+    assert!(!shell.is_stale());
+    assert_eq!((shell.threads().len(), shell.projects().len()), (1, 1));
+    let detail = &mut store.details.get_mut(&shown.long).unwrap().detail;
+    let answer = json!({ "kind": "snapshot", "snapshotSequence": 0,
+        "projection": { "thread": thread } });
+    detail.apply(DetailEvent::read(answer).unwrap());
+    assert_eq!((detail.state.clone(), detail.rows().len()), (DetailState::Live, 0));
+
+    // A copy that comes off the disk after that is too late.
+    for list in folder.disk().lists() {
+        show_list(&mut app, &mut tx, list);
+    }
+    let event = folder.disk().thread(&shown.long).unwrap();
+    show_thread(&mut app, &mut tx, shown.long.clone(), event);
+    let store = app.get::<Store>();
+    assert_eq!(store.threads().count(), 1);
+    assert_eq!(store.detail(&shown.long).unwrap().rows().len(), 0);
+}
+
+#[test]
+fn damaged_and_older_files_are_dropped() {
+    let folder = Folder::new();
+    let (_, _, shown) = filled(&folder);
+    let disk = folder.disk();
+    let (list, thread) = (disk.list_path(fixtures::ENVIRONMENT), disk.thread_path(&shown.long));
+    let whole = fs::read_to_string(&thread).unwrap();
+    let older = whole.replacen("\"version\":1", "\"version\":0", 1);
+    let other = whole.replacen("\"name\":\"long\"", "\"name\":\"LONG\"", 1);
+    for text in [&whole[..whole.len() / 2], "", "\0\0\0\0", "[]", &older, &other] {
+        fs::write(&thread, text).unwrap();
+        assert!(disk.thread(&shown.long).is_none());
+        assert!(!thread.exists());
+    }
+    fs::write(&list, "{\"version\":1").unwrap();
+    let (app, _) = restarted(&folder, &shown.asking);
+    assert!(app.get::<Store>().shells().next().is_none());
+    assert!(!list.exists());
+    assert!(app.get::<Store>().detail(&shown.asking).unwrap().is_loaded(), "the rest still reads");
+}
+
+#[test]
+fn a_thread_that_grew_too_large_loses_its_file() {
+    let folder = Folder::new();
+    let (mut app, _, shown) = filled(&folder);
+    let path = folder.disk().thread_path(&shown.long);
+    assert!(path.exists());
+    let open = app.get_mut::<Store>().details.get_mut(&shown.long).unwrap();
+    let item = json!({ "kind": "event", "sequence": 9_000_000, "event": { "threadId": "long",
+        "type": "turn-item.updated", "occurredAt": Timestamp::now(), "payload": {
+            "id": "huge", "threadId": "long", "type": "command_execution", "ordinal": 9_000_000,
+            "output": "x".repeat(disk::THREAD_LIMIT) } } });
+    open.detail.apply(DetailEvent::read(item).unwrap());
+    save_later(&mut app, Key::Thread(shown.long));
+    flush(&mut app);
+    assert!(!path.exists());
+}
+
+#[test]
+fn the_threads_saved_longest_ago_make_room() {
+    let folder = Folder::new();
+    let (app, _, shown) = filled(&folder);
+    let disk = folder.disk();
+    let (long, asking) = (disk.thread_path(&shown.long), disk.thread_path(&shown.asking));
+    let old = SystemTime::now() - Duration::from_secs(60);
+    fs::File::options().write(true).open(&long).unwrap().set_modified(old).unwrap();
+    let room = fs::metadata(&asking).unwrap().len() + 1;
+    let copy = app.get::<Store>().detail(&shown.asking).unwrap().to_saved(disk::THREAD_LIMIT);
+    disk.with_threads_limit(room).save_thread(&shown.asking, copy.as_ref());
+    assert!(!long.exists() && asking.exists());
+}
+
+#[test]
+fn older_pages_are_left_out() {
+    let folder = Folder::new();
+    let (mut app, _) = started(&folder);
+    let thread = ThreadRef { environment: "local".into(), thread: "t".into() };
+    let row = |at: i64| {
+        json!({ "visibility": "local", "sourceThreadId": "t", "item": { "id": format!("i{at}"),
+            "threadId": "t", "type": "system_notice", "message": "", "ordinal": at } })
+    };
+    let snapshot = |from: i64, cursor: &str| {
+        let rows: Vec<Value> = (from..6).map(row).collect();
+        let answer = json!({ "kind": "snapshot", "snapshotSequence": 1, "hasMoreHistory": true,
+            "historyCursor": cursor,
+            "projection": { "thread": { "id": "t" }, "visibleTurnItems": rows } });
+        DetailEvent::read(answer).unwrap()
+    };
+    open_thread(&mut app, &thread);
+    let detail = &mut app.get_mut::<Store>().details.get_mut(&thread).unwrap().detail;
+    // The second window begins later, so the rows before it stay on screen.
+    detail.apply(snapshot(0, "before 0"));
+    detail.apply(snapshot(3, "before 3"));
+    assert_eq!((detail.rows().len(), detail.cursor().unwrap().as_ref()), (6, "before 0"));
+    let copy = sorted(detail);
+    assert_eq!(copy["historyCursor"], "before 3");
+    assert_eq!(copy["projection"]["visibleTurnItems"].as_array().unwrap().len(), 3);
+    assert_eq!(copy["projection"]["turnItems"], json!([]));
+}
+
+#[test]
+fn a_removed_machine_and_a_deleted_thread_lose_their_files() {
+    let folder = Folder::new();
+    let (mut app, mut tx, shown) = filled(&folder);
+    let disk = folder.disk();
+    let environment = shown.long.environment.clone();
+    let late = disk.lists().next().unwrap();
+
+    let gone = json!({ "kind": "thread.removed", "sequence": 9_000_000, "threadId": "long" });
+    let shell = app.get_mut::<Store>().environments.get_mut(&environment).unwrap();
+    shell.apply(ShellEvent::read(gone));
+    save_later(&mut app, Key::List(environment.clone()));
+    save_later(&mut app, Key::Thread(shown.long.clone()));
+    flush(&mut app);
+    assert!(!disk.thread_path(&shown.long).exists() && disk.thread_path(&shown.asking).exists());
+
+    // Losing the connection keeps everything; removing the machine does not.
+    app.emit(&mut tx, Disconnected(environment.clone()));
+    flush(&mut app);
+    assert!(disk.list_path(&environment).exists());
+    forget_environment(&mut app, &mut tx, &environment);
+    flush(&mut app);
+    assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 0);
+    show_list(&mut app, &mut tx, late);
+    assert!(app.get::<Store>().shells().next().is_none(), "it was read before the removal");
+}
+
+#[cfg(unix)]
+#[test]
+fn only_the_user_can_read_the_files_and_ids_cannot_leave_the_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = Folder::new();
+    let (_, _, shown) = filled(&folder);
+    let disk = folder.disk();
+    let thread = disk.thread_path(&shown.long);
+    let mode = |path: &std::path::Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!((mode(&thread), mode(&disk.list_path(fixtures::ENVIRONMENT))), (0o600, 0o600));
+    assert_eq!((mode(thread.parent().unwrap()), mode(&folder.0)), (0o700, 0o700));
+    let odd = ThreadRef { environment: "..".into(), thread: "../A/b".into() };
+    let path = disk.thread_path(&odd);
+    assert_eq!(path, folder.0.join("%2e%2e/threads/%2e%2e%2f%41%2fb.json"));
+}

@@ -4,28 +4,34 @@
 mod crash;
 mod links;
 mod menu;
+mod presence;
 mod quit;
 mod shortcut;
 mod snapshot;
 mod sound;
 mod updates;
 mod window;
+#[cfg(windows)]
+mod windows;
 #[cfg(target_os = "linux")]
 mod xauth;
 
 use rune::{Key, KeyEvent, Mods, SharedWindowSpec, Tx};
-use t3_core::App;
+use t3_core::{App, activity};
 
 pub use links::{AppLink, app_id, link_prompt, show_thread, shows_as_written, take_pairing_link};
 pub use menu::keep_from_menu;
 pub use shortcut::{GlobalShortcut, listen as listen_everywhere};
 pub use snapshot::{capture_window, set_snapshot_target, snapshot_available, snapshot_problem};
 pub use sound::{Sound, play as play_sound};
+#[doc(hidden)]
+pub use updates::pretend as pretend_update;
 pub use updates::{
     UpdateChanged, UpdateStatus, Updates, check as check_for_updates, download as download_update,
-    install as install_update, set_automatic as set_automatic_updates, updates,
+    install as install_update, prepare as prepare_update, set_automatic as set_automatic_updates,
+    updates,
 };
-pub use window::{NAME, is_focused, reset_zoom, set_taskbar, zoom_in, zoom_out};
+pub use window::{NAME, initial_size, is_focused, reset_zoom, set_taskbar, zoom_in, zoom_out};
 
 /// One of the app's windows came to the front.
 pub struct WindowFocused;
@@ -48,6 +54,7 @@ pub fn register(app: &mut App) {
     snapshot::register(app);
     updates::register(app);
     menu::register(app);
+    presence::register(app);
     quit::register(app);
     let previous = app.on_key.replace(on_key);
     app.insert(Keys(previous));
@@ -61,11 +68,15 @@ pub fn configure(app: rune::App<App>) -> rune::App<App> {
     xauth::prepare();
     #[cfg(target_os = "macos")]
     updates::before_launch();
+    #[cfg(windows)]
+    windows::check_install();
     let app = links::configure(app);
     #[cfg(target_os = "macos")]
     updates::mark_started();
     let app = crash::configure(app);
     let app = window::configure(app);
+    let input = app.handle();
+    let app = app.on_window_pointer(move |_| activity::touched(&input));
     // On a Mac closing the window is not quitting: agents go on, and the Dock brings it back.
     let app = if cfg!(target_os = "macos") { app.keep_running() } else { app };
     app.standard_menus()
@@ -89,6 +100,7 @@ pub fn configure(app: rune::App<App>) -> rune::App<App> {
 /// Hiding to the tray skips the normal close callback.
 pub fn closed(app: &mut App, tx: &mut Tx) {
     app.get_mut::<window::Window>().focused = false;
+    presence::changed(app);
     app.emit(tx, WindowClosed);
     window::flush(app);
     t3_prefs::flush(app);
@@ -102,6 +114,9 @@ pub fn raise(app: &App) {
 }
 
 fn on_key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if let Some(window) = &app.handle {
+        activity::touched(window);
+    }
     if !matches!(event.key, Key::Modifier { .. }) {
         menu::disarm(app);
     }
@@ -116,7 +131,11 @@ fn on_modifiers(app: &mut App, mods: Mods, tx: &mut Tx) {
 }
 
 /// The frame, keys and focus of the main window, for another window of the app.
-pub fn configure_window(spec: SharedWindowSpec<App>) -> SharedWindowSpec<App> {
+pub fn configure_window(app: &App, spec: SharedWindowSpec<App>) -> SharedWindowSpec<App> {
+    let spec = match app.handle.clone() {
+        Some(input) => spec.on_window_pointer(move |_| activity::touched(&input)),
+        None => spec,
+    };
     spec.titlebar(window::titlebar(1.0))
         .on_key_capture(on_key)
         .on_key_up_capture(quit::on_key_up)
@@ -135,6 +154,7 @@ fn on_focus(app: &mut App, focused: bool, tx: &mut Tx) {
         app.emit(tx, WindowFocused);
         t3_backend::wake(app);
     } else {
+        presence::changed(app);
         menu::disarm(app);
         quit::cancel(app, tx);
     }

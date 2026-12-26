@@ -229,6 +229,73 @@ mod tests {
     }
 
     #[test]
+    fn a_page_an_agent_opens_floats_unless_the_panel_has_it() {
+        let (mut rt, main, side) = two_chats();
+        let floats = |rt: &Runtime<App>, thread: &ThreadRef| {
+            t3_preview::scene::floats_page_of(&rt.state, thread)
+        };
+        let reveal = |rt: &mut Runtime<App>, thread: &ThreadRef, force: bool| {
+            let page = t3_preview::Revealed { thread: thread.clone(), tab: "page".into(), force };
+            rt.update(|app, tx| app.emit(tx, page));
+            rt.frame(0.016);
+        };
+        // The panel shows the side chat, whose page has nowhere to go but over the main one.
+        reveal(&mut rt, &side, false);
+        assert!(floats(&rt, &side));
+        let browser = || OpenPanel { thread: main.clone(), panel: Panel::Browser { url: None } };
+        rt.update(|app, tx| app.emit(tx, browser()));
+        rt.frame(0.016);
+        reveal(&mut rt, &main, true);
+        assert!(!floats(&rt, &main), "the panel has it");
+        rt.update(|app, tx| {
+            app.emit(tx, OpenPanel { thread: main.clone(), panel: Panel::Files });
+        });
+        rt.frame(0.016);
+        reveal(&mut rt, &main, true);
+        rt.frame(0.016);
+        assert!(!floats(&rt, &main), "its tab comes forward");
+        rt.update(|app, tx| t3_right_panel::toggle(app, tx, &main));
+        rt.frame(0.016);
+        reveal(&mut rt, &main, false);
+        assert!(floats(&rt, &main));
+    }
+
+    #[cfg(not(any(target_os = "macos", windows)))]
+    #[test]
+    fn a_page_stays_over_the_chat_when_its_panel_closes_and_goes_back() {
+        let (mut rt, main, _side) = two_chats();
+        t3_web_view::pretend();
+        t3_preview::scene::own(&mut rt.state, main.environment.clone());
+        let step = |rt: &mut Runtime<App>, act: &dyn Fn(&mut App, &mut Tx)| {
+            rt.update(|app, tx| act(app, tx));
+            for _ in 0..4 {
+                rt.frame(0.016);
+            }
+            let floats = t3_preview::scene::floats_page_of(&rt.state, &main);
+            (t3_right_panel::is_open(&rt.state, &main), floats)
+        };
+        let toggle = |app: &mut App, tx: &mut Tx| t3_right_panel::toggle(app, tx, &main);
+        let shown = step(&mut rt, &|app, tx| {
+            let url = Some("http://shop.test/".into());
+            app.emit(tx, OpenPanel { thread: main.clone(), panel: Panel::Browser { url } });
+        });
+        assert_eq!(shown, (true, false));
+        assert_eq!(step(&mut rt, &toggle), (false, true));
+        assert_eq!(step(&mut rt, &toggle), (true, false), "the panel takes it back");
+        t3_prefs::client::update(&mut rt.state, &mut Tx::default(), |settings| {
+            settings.browser_auto_show_floating_preview = false;
+        });
+        assert_eq!(step(&mut rt, &toggle), (false, false));
+        assert_eq!(step(&mut rt, &toggle), (true, false));
+        let float = |app: &mut App, tx: &mut Tx| {
+            app.emit(tx, t3_preview::FloatRequested(main.clone()));
+        };
+        assert_eq!(step(&mut rt, &float), (false, true));
+        let dock = |app: &mut App, tx: &mut Tx| t3_preview::scene::dock(app, tx, &main);
+        assert_eq!(step(&mut rt, &dock), (true, false));
+    }
+
+    #[test]
     fn the_stash_opens_only_in_the_focused_chat() {
         let (mut rt, _main, side) = two_chats();
         rt.update(|app, tx| t3_composer::focus(app, tx, &side));
@@ -299,6 +366,91 @@ mod tests {
             rt.find(&format!("files:{}:{}:/home/dev/atlas", side.environment, side.thread))
                 .is_some()
         );
+    }
+
+    #[test]
+    fn closed_tabs_come_back_in_order_and_in_their_own_thread() {
+        let size = (1280.0, 780.0);
+        let scene = rune::App::new(AppSpec::new("Closed tabs", size, App::default, view));
+        let handle = scene.handle();
+        let mut rt = scene.headless_runtime(size, Env::default());
+        rt.state.handle = Some(handle);
+        setup(&mut rt.state);
+        let Route::Thread(long) = rt.state.route.clone() else { unreachable!() };
+        let asking = ThreadRef { thread: "asking".into(), ..long.clone() };
+        let settle = |rt: &mut Runtime<App>| {
+            for _ in 0..16 {
+                rt.frame(0.016);
+            }
+        };
+        let reopen = |rt: &mut Runtime<App>| {
+            let mods = rune::Mods { cmd: true, ctrl: true, shift: true, ..rune::Mods::NONE };
+            let press = KeyEvent { key: rune::Key::Command('t'), mods };
+            let mut taken = false;
+            rt.update(|app, tx| taken = t3_prefs::keys::on_key(app, &press, tx));
+            settle(rt);
+            taken
+        };
+        let run = |rt: &mut Runtime<App>, command: &'static str| {
+            rt.update(|app, tx| assert!(app.run_command(command, tx)));
+            settle(rt);
+        };
+        let has = |rt: &Runtime<App>, id: &str| rt.find(&format!("panel-tab-{id}")).is_some();
+        let (reader, tokens) = ("file:src/lib.rs", "file:src/index/tokenizer.rs");
+        let show = |rt: &mut Runtime<App>, thread: &ThreadRef, panel: Panel| {
+            let open = OpenPanel { thread: thread.clone(), panel };
+            rt.update(|app, tx| app.emit(tx, open));
+            settle(rt);
+        };
+        let file = |path: &str| Panel::File { path: path.into(), line: None };
+        show(&mut rt, &long, Panel::Files);
+        show(&mut rt, &long, file("src/lib.rs"));
+        show(&mut rt, &long, Panel::Terminal { terminal: None });
+        // The terminal is not remembered. The file is the last tab that can come back.
+        run(&mut rt, "rightPanel.close");
+        run(&mut rt, "rightPanel.close");
+        assert!(!has(&rt, reader) && has(&rt, "files"));
+
+        rt.update(|app, tx| app.emit(tx, intent::Navigate(Route::Thread(asking.clone()))));
+        settle(&mut rt);
+        show(&mut rt, &asking, file("src/index/tokenizer.rs"));
+        run(&mut rt, "rightPanel.close");
+        assert!(!t3_right_panel::is_open(&rt.state, &asking));
+
+        assert!(reopen(&mut rt));
+        assert!(rt.state.route == Route::Thread(asking) && has(&rt, tokens));
+        assert!(reopen(&mut rt));
+        assert!(rt.state.route == Route::Thread(long) && has(&rt, reader));
+        assert!(!has(&rt, "terminal"));
+        // With nothing left the key goes on to whatever has focus.
+        assert!(!reopen(&mut rt));
+    }
+
+    #[test]
+    fn an_attachment_from_a_side_chat_keeps_its_own_machine() {
+        let (mut rt, main, _) = two_chats();
+        let side = ThreadRef { environment: "remote".into(), thread: "other".into() };
+        rt.update(|app, tx| {
+            app.emit(tx, OpenPanel { thread: main.clone(), panel: Panel::Subagent(side.clone()) });
+        });
+        for _ in 0..16 {
+            rt.frame(0.016);
+        }
+        assert_eq!(ChatPane::Side.thread(&rt.state), Some(&side));
+        let file = intent::AttachedFile {
+            id: "report-1".into(),
+            name: "report.zip".into(),
+            mime_type: "application/zip".into(),
+            size: 2048,
+        };
+        let panel = Panel::Attachment(file);
+        rt.update(|app, tx| app.emit(tx, OpenPanel { thread: side.clone(), panel }));
+        for _ in 0..16 {
+            rt.frame(0.016);
+        }
+        assert!(t3_right_panel::is_open(&rt.state, &main));
+        assert!(rt.find("attachment:remote:report-1").is_some());
+        assert!(rt.a11y_json().contains("report.zip"));
     }
 
     #[test]

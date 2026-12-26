@@ -34,6 +34,10 @@ use crate::{SaveFailed, server};
 /// The server keeps at most this many, dropping the oldest.
 pub const MAX_BINDINGS: usize = 256;
 
+/// A diff handles Mod+F locally. Other shortcuts for chat.find still follow the user's rules.
+pub const OWN_FIND: &str = "own-find";
+pub const FIND: Chord = Chord::new(ChordKey::Char('f')).with(ChordMod::Primary);
+
 /// One rule. Where several match a key, the last one whose condition holds wins.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Binding {
@@ -125,6 +129,9 @@ pub fn run(app: &mut App, tx: &mut Tx, command: &str) -> bool {
 /// The command a key would run now.
 pub fn command_for(app: &App, event: &KeyEvent, tx: &Tx) -> Option<Arc<str>> {
     let keys = app.try_get::<Keys>()?;
+    if FIND.matches_tx(event, tx) && tx.focus_within(OWN_FIND) {
+        return None;
+    }
     if keys.suspended.iter().any(|probe| probe(app, tx)) {
         return None;
     }

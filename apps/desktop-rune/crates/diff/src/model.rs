@@ -13,6 +13,7 @@ use rune_kit::diff::{
 use t3_core::{App, ThreadRef};
 use t3_prefs::{client, client::DiffLayout, ui_state};
 
+use crate::find::Find;
 use crate::look::DiffId;
 use crate::menus::Lists;
 use crate::outline::{Outline, outline};
@@ -266,6 +267,7 @@ pub struct Panel {
     /// The entry behind each file of `diff`.
     pub shown: Vec<usize>,
     pub diff: DiffState,
+    pub find: Find,
     layout: Option<Layout>,
     folds: HashMap<Scope, Folds>,
     pub folds_of: Scope,
@@ -348,6 +350,7 @@ impl Panel {
 
     pub fn attach(&mut self, file: usize, text: Arc<str>) {
         self.diff.attach_file_text(file, text.clone());
+        self.find.files_changed();
         if let Some(&entry) = self.shown.get(file) {
             self.entries[entry].text = Some(text);
         }
@@ -357,6 +360,7 @@ impl Panel {
         self.entries.clear();
         self.shown.clear();
         self.diff.set_files(Vec::new());
+        self.find.close();
         self.lay_out_tree();
         self.draft = None;
         self.cut = false;
@@ -430,6 +434,7 @@ impl Panel {
             self.layout = Some(layout);
         }
         self.diff.set_files(files);
+        self.find.files_changed();
         self.lay_out_tree();
 
         for file in (0..self.shown.len()).rev() {

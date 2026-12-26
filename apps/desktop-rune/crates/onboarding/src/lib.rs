@@ -22,6 +22,7 @@ use t3_prefs::client::ClientSettingsChanged;
 use t3_prefs::server::{ProvidersChanged, ServerConfigChanged, ServerSettingsChanged};
 use t3_store::ShellChanged;
 
+pub use agents::guides;
 pub use home::{page as home, shows as shows_home};
 pub use pair::open as open_pair_link;
 pub use welcome::{open_setup, review_projects};

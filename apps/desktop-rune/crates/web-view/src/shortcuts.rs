@@ -33,7 +33,8 @@ pub fn app_shortcuts(app: &App) -> WantsKey {
         if !event.mods.cmd && !event.mods.ctrl {
             return false;
         }
-        let mut hit = bindings.iter().filter(|it| it.chord.matches_on(event, KeyPlatform::Mac));
+        let mut hit =
+            bindings.iter().filter(|it| it.chord.matches_on(event, KeyPlatform::current()));
         let allowed = |command: &str| {
             SHORTCUTS.contains(&command)
                 || command.starts_with("preview.")

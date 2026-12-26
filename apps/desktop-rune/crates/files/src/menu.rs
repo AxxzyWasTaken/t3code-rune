@@ -3,11 +3,12 @@
 use rune::{El, Tx, el};
 use t3_core::App;
 use t3_prefs::{server, t};
-use t3_ui::{Icon, Menu, MenuItem, context_menu, editor_icon, open_menu_at};
+use t3_ui::{Icon, Menu, MenuItem, context_menu, open_menu_at};
 
-use crate::actions;
+use crate::open_in::{self, Target};
 use crate::state::{Browser, Root, browser_mut};
 use crate::tree::{Path, Row};
+use crate::{actions, path};
 
 const KEY: &str = "files-menu";
 
@@ -82,23 +83,24 @@ fn for_rows(app: &App, browser: &Browser, menu: Menu, rows: &[&Row]) -> Menu {
     if browser.local { change_items(app, root, menu, one, paths) } else { menu }
 }
 
-/// Ways to open something outside the app, on the server's machine.
+/// Ways to open something outside the app. Only editors reach files on another machine.
 fn elsewhere(app: &App, browser: &Browser, menu: Menu, row: &Row) -> Menu {
     let root = &browser.root;
     let config = server::config(app, &root.environment);
     let text = |key: &str| config.and_then(|config| config.get(key)?.as_str());
     let is_on = |key: &str| config.and_then(|config| config.get(key)?.as_bool()) == Some(true);
-    let (managers, editors): (Vec<_>, Vec<_>) =
-        actions::editors(app, root).into_iter().partition(|(id, _)| *id == "file-manager");
+    let (managers, editors): (Vec<_>, Vec<_>) = open_in::editors(app, &root.environment)
+        .into_iter()
+        .partition(|editor| editor.is_file_manager());
+    let has_manager = !managers.is_empty();
 
-    let open = (browser.local && !managers.is_empty()).then(|| {
+    let open = (browser.local && has_manager).then(|| {
         let (root, path) = (root.clone(), row.path.clone());
-        MenuItem::new(t!(app, "Open")).icon(Icon::ExternalLink).on_select(move |app, _| {
-            let failed = t!(app, "Could not open file");
-            actions::open_in(app, &root, &path, "file-manager", failed);
-        })
+        MenuItem::new(t!(app, "Open"))
+            .icon(Icon::ExternalLink)
+            .on_select(move |app, _| actions::open_outside(app, &root, &path))
     });
-    let reveal = is_on("shellRevealInFileManager").then(|| {
+    let reveal = (has_manager && is_on("shellRevealInFileManager")).then(|| {
         let (root, path) = (root.clone(), row.path.clone());
         let label = match text("shellRevealInFileManagerKind") {
             Some("finder") => t!(app, "Reveal in Finder"),
@@ -110,12 +112,16 @@ fn elsewhere(app: &App, browser: &Browser, menu: Menu, row: &Row) -> Menu {
             .on_select(move |app, _| actions::reveal_in_file_manager(app, &root, &path))
     });
     let open_with = (!editors.is_empty()).then(|| {
-        let items = editors.into_iter().map(|(id, name)| {
-            let (root, path) = (root.clone(), row.path.clone());
-            MenuItem::new(name).lead(editor_icon(app, id, 16.0)).on_select(move |app, _| {
-                let failed = t!(app, "Could not open in {editor}", editor = name);
-                actions::open_in(app, &root, &path, id, failed);
-            })
+        let path = path::absolute(&root.cwd, &row.path);
+        let target = match row.is_folder() {
+            true => Target::folder(&root.environment, path),
+            false => Target::file(&root.environment, path, None),
+        };
+        let items = editors.into_iter().map(|editor| {
+            let target = target.clone();
+            MenuItem::new(editor.name(app))
+                .lead(editor.mark(app, 16.0))
+                .on_select(move |app, tx| open_in::open(app, tx, &target, editor))
         });
         MenuItem::new(t!(app, "Open with"))
             .icon(Icon::SquareArrowOutUpRight)

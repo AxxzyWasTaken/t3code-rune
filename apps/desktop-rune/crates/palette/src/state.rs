@@ -39,6 +39,8 @@ pub enum Page {
     Themes,
     Appearance,
     Snooze(ThreadRef),
+    Ports,
+    Port(t3_port_forward::Forward),
     Environments,
     Sources(EnvironmentId),
     Repository(EnvironmentId, Source),
@@ -78,6 +80,7 @@ pub struct Palette {
     pub content: Content,
     pub hosts: HashMap<EnvironmentId, Hosts>,
     pub bots: HashMap<EnvironmentId, crate::bots::Bots>,
+    pub servers: crate::ports::Servers,
     /// Something was sent and its answer decides what comes next.
     pub working: bool,
 }
@@ -184,6 +187,7 @@ pub fn close(app: &mut App, tx: &mut Tx) {
     state.searching = 0;
     state.working = false;
     state.content.stop();
+    state.servers = Default::default();
     tx.animated();
 }
 
@@ -212,6 +216,7 @@ pub fn back(app: &mut App, tx: &mut Tx) {
 
 fn arrive(app: &mut App, tx: &mut Tx) {
     let state = palette_mut(app);
+    state.servers = Default::default();
     state.visit += 1;
     state.working = false;
     state.at = None;

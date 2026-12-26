@@ -19,6 +19,7 @@ mod actions;
 mod attachments;
 mod chips;
 mod folds;
+mod inline;
 mod media;
 mod media_menu;
 mod note;
@@ -42,7 +43,8 @@ pub use actions::fork_from_run;
 use folds::Folds;
 pub use media::{Picture, Source, fetch, image, retry};
 pub use preview::fetch_html;
-pub use row::{revision, sending_row};
+pub use row::{revision, sending_row, words};
+pub use text::own_words;
 pub use viewer::{Media, open_media, thumbnail};
 
 pub fn register(app: &mut App) {
@@ -50,14 +52,15 @@ pub fn register(app: &mut App) {
     app.insert(media::Loads::default());
     app.insert(playback::Sounds::default());
     app.insert(viewer::Viewer::default());
-    app.insert(preview::Preview::default());
     app.insert(actions::Edits::default());
     app.insert(Folds::default());
+    app.insert(t3_markdown::VideoPlayer(inline::video));
+    app.insert(inline::Playing::default());
     app.fill(Slot::Overlay("media-viewer"), viewer::overlay);
-    app.fill(Slot::Overlay("message-file"), preview::overlay);
     app.fill(Slot::Overlay("edit-from-here"), actions::overlay);
     app.on::<Connected>(|app, _, Connected(environment)| media::reconnected(app, environment));
     app.on::<OpenPicture>(viewer::open_picture);
+    app.on::<t3_markdown::OpenUpload>(viewer::open_upload);
     app.on::<DetailChanged>(|app, tx, DetailChanged(thread)| {
         actions::settle(app, tx, Some(thread));
     });

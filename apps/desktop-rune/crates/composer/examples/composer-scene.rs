@@ -1,5 +1,6 @@
 //! The composer under an empty page, over the store's fixtures and a stand-in server. `SCENE` picks
 //! what it shows: `home`, `asking`, `done`, or by default the long thread. `T3_MODE=light` turns it light,
+//! `AWAY=trying`, `refused`, `approval`, `off` or `signed-out` has its machine out of reach (see `away.rs`),
 //! and `--script` opens what is on it. `examples/live.rs` sends for real.
 
 use rune::{Cx, El, Tx, col, el};
@@ -7,10 +8,15 @@ use t3_core::{App, Environment, Route, Slot, ThreadRef, intent};
 use t3_settings_appearance::library;
 use t3_store::fixtures;
 
+#[path = "scene/away.rs"]
+mod away;
 #[path = "../../model-picker/examples/standin/mod.rs"]
 mod standin;
 
 fn main() {
+    if std::env::var_os("AWAY").is_some() {
+        away::prepare();
+    }
     t3_core::demo::run("Composer", (900.0, 560.0), setup, view);
 }
 
@@ -33,6 +39,7 @@ fn setup(app: &mut App) {
         library::set_mode(app, &mut Tx::default(), library::Mode::Light);
     }
     let fixtures = fixtures::fill(app);
+    let is_away = away::register(app);
     let environment = fixtures.long.environment.clone();
     app.route = match std::env::var("SCENE").as_deref() {
         Ok("home") => Route::Home,
@@ -42,6 +49,9 @@ fn setup(app: &mut App) {
         }
         _ => Route::Thread(fixtures.long),
     };
+    if is_away {
+        return;
+    }
     let client = t3_rpc::Client::connect(&standin::serve(), |_| {}).expect("the server is up");
     let connected = Environment {
         label: "This computer".into(),

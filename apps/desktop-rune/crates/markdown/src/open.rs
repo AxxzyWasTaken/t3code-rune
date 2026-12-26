@@ -11,10 +11,10 @@ use t3_prefs::t;
 use t3_ui::{Icon, Menu, MenuItem, Toast};
 
 use crate::links::{self, Change, Target};
-use crate::media;
 use crate::paths::{self, FileLink};
 use crate::state::{LinkMenu, State, Viewer};
 use crate::style;
+use crate::view::Look;
 
 const LINK_MENU: &str = "markdown-link";
 /// How wide an enlarged diagram may spread before it is laid out in more rows.
@@ -34,7 +34,8 @@ pub fn root(app: &App, thread: Option<&ThreadRef>) -> Option<String> {
     })
 }
 
-pub fn follow(app: &mut App, tx: &mut Tx, key: &str, thread: Option<&ThreadRef>, href: &str) {
+pub fn follow(app: &mut App, tx: &mut Tx, look: &Look, href: &str) {
+    let thread = look.thread.as_ref();
     match links::target(href) {
         Target::File(file) | Target::NamedFile(file) => {
             let Some(thread) = thread else { return };
@@ -43,8 +44,8 @@ pub fn follow(app: &mut App, tx: &mut Tx, key: &str, thread: Option<&ThreadRef>,
             show(app, tx, thread, Panel::File { path, line: file.line });
         }
         Target::Thread(thread) => app.emit(tx, Navigate(Route::Thread(thread))),
-        Target::Image(source) => enlarge(app, tx, thread, &source, ""),
-        Target::Fragment(name) => tx.scroll_into_view(place(key, &name)),
+        Target::Image(source) => enlarge(app, tx, look, &source, ""),
+        Target::Fragment(name) => tx.scroll_into_view(place(&look.key, &name)),
         Target::Web(url) => web(app, tx, thread, &url),
     }
 }
@@ -66,8 +67,27 @@ pub fn web(app: &mut App, tx: &mut Tx, thread: Option<&ThreadRef>, url: &str) {
         None if in_app(url) && settings(app).browser_link_target == BrowserLinkTarget::App => {
             show(app, tx, thread, Panel::Browser { url: Some(url.to_owned()) });
         }
-        None => t3_ui::open_link(app, tx, url),
+        None => t3_port_forward::open_link(app, tx, &environment, url),
     }
+}
+
+/// Opens what `#12` names. GitHub writes pull requests as issues too, so its server says which.
+pub fn reference(app: &mut App, tx: &mut Tx, thread: Option<&ThreadRef>, url: &str) {
+    let asked = thread.filter(|_| settings(app).pull_request_links_open_in_app).and_then(|it| {
+        let project = app.try_get::<t3_store::Store>()?.thread(it)?.project_id.clone();
+        let (host, repository, number) = links::bare_issue(url)?;
+        let which = json!({
+            "projectId": project, "host": host, "repository": repository, "number": number,
+        });
+        Some((it.clone(), which))
+    });
+    let Some((thread, which)) = asked else { return web(app, tx, thread, url) };
+    let url = url.to_owned();
+    let environment = thread.environment.clone();
+    app.call(&environment, "pullRequests.preview", which, move |app, tx, reply| {
+        let found = reply.ok().and_then(|found| Some(found.get("url")?.as_str()?.to_owned()));
+        web(app, tx, Some(&thread), &found.unwrap_or(url));
+    });
 }
 
 fn in_app(url: &str) -> bool {
@@ -83,14 +103,21 @@ pub fn place(key: &str, name: &str) -> String {
     format!("{key}#{}", name.to_lowercase())
 }
 
-pub fn enlarge(app: &mut App, tx: &mut Tx, thread: Option<&ThreadRef>, source: &str, alt: &str) {
-    let Some(image) = app.get::<State>().media.get(&media::picture_key(source, thread)) else {
+pub fn enlarge(app: &mut App, tx: &mut Tx, look: &Look, source: &str, alt: &str) {
+    let thread = look.thread.as_ref();
+    let key = look.picture_key(source);
+    let Some(image) = look.media.get(&key) else {
         return;
     };
     let Some(from) = links::image_source(source, root(app, thread).as_deref()) else { return };
     let file = from.file_name();
     let name = if file.is_empty() { alt.to_owned() } else { file };
-    app.emit(tx, OpenPicture { thread: thread.cloned(), name, from, image });
+    let picture = OpenPicture { thread: thread.cloned(), name, from, image };
+    if let Some((environment, resource)) = look.media.upload(&key) {
+        app.emit(tx, crate::OpenUpload { picture, environment, resource });
+    } else {
+        app.emit(tx, picture);
+    }
 }
 
 pub fn enlarge_diagram(app: &mut App, diagram: String) {
@@ -157,6 +184,7 @@ fn reveal_file(app: &App, thread: &ThreadRef, path: &str) {
 }
 
 fn web_items(app: &App, thread: Option<ThreadRef>, url: String, menu: Menu) -> Menu {
+    let environment = thread.as_ref().map(|thread| thread.environment.clone());
     let menu = match thread.filter(|_| in_app(&url)) {
         Some(thread) => {
             let url = url.clone();
@@ -171,11 +199,12 @@ fn web_items(app: &App, thread: Option<ThreadRef>, url: String, menu: Menu) -> M
         None => menu,
     };
     let outside = url.clone();
-    menu.item(
-        MenuItem::new(t!(app, "Open in system browser"))
-            .icon(Icon::ExternalLink)
-            .on_select(move |app, tx| t3_ui::open_link(app, tx, &outside)),
-    )
+    menu.item(MenuItem::new(t!(app, "Open in system browser")).icon(Icon::ExternalLink).on_select(
+        move |app, tx| match &environment {
+            Some(environment) => t3_port_forward::open_link(app, tx, environment, &outside),
+            None => t3_ui::open_link(app, tx, &outside),
+        },
+    ))
     .item(
         MenuItem::new(t!(app, "Copy Link"))
             .icon(Icon::Copy)

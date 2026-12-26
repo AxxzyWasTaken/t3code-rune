@@ -23,6 +23,8 @@ pub(crate) struct Draft {
     pub unsaved: bool,
     /// Pasted keys that wait to be stored.
     pub keys: Keys,
+    /// The record of the message this answers.
+    pub reply: Option<Value>,
 }
 
 impl Draft {
@@ -36,6 +38,7 @@ impl Draft {
             recalled: None,
             unsaved: false,
             keys: Keys::default(),
+            reply: None,
         }
     }
 

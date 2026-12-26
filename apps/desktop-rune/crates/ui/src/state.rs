@@ -105,3 +105,11 @@ pub fn is_open(app: &App, key: &str) -> bool {
         || ui.selects.get(key).is_some_and(SelectState::is_open)
         || ui.comboboxes.get(key).is_some_and(ComboboxState::is_open)
 }
+
+/// Whether any menu, popover, dialog, sheet or select is open.
+pub fn any_open(app: &App) -> bool {
+    let ui = app.get::<Ui>();
+    ui.popups.values().any(MenuState::is_open)
+        || ui.selects.values().any(SelectState::is_open)
+        || ui.comboboxes.values().any(ComboboxState::is_open)
+}

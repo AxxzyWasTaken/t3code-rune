@@ -40,6 +40,7 @@ use t3_prefs::server::{ProvidersChanged, ServerConfigChanged, ServerSettingsChan
 use t3_settings_general::ScopeChanged;
 
 pub use page::show;
+pub use updates::{MachineUpdated, check_all, is_checking, outdated, update_machine};
 
 pub fn register(app: &mut App) {
     app.insert(accounts::Accounts::default());

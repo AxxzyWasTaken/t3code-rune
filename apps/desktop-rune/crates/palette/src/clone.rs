@@ -67,17 +67,17 @@ pub fn discover(app: &mut App, environment: &EnvironmentId) {
         let Ok(value) = answer else { return };
         let found = value["sourceControlProviders"].as_array().into_iter().flatten();
         let hosts =
-            found.filter_map(|it| Some((it["kind"].as_str()?.to_owned(), problem(app, it))));
+            found.filter_map(|it| Some((it["kind"].as_str()?.to_owned(), problem(app, &home, it))));
         let hosts = Hosts(hosts.collect());
         palette_mut(app).hosts.insert(home, hosts);
         refresh(app, false);
     });
 }
 
-fn problem(app: &App, host: &Value) -> Option<String> {
+fn problem(app: &App, environment: &str, host: &Value) -> Option<String> {
     let word = |value: &Value| value.as_str().filter(|text| !text.is_empty()).map(str::to_owned);
     if host["status"] != "available" {
-        return word(&host["installHint"]).or(Some(String::new()));
+        return Some(server::install_hint(app, environment, host).unwrap_or_default().to_owned());
     }
     if host["auth"]["status"] != "unauthenticated" {
         return None;

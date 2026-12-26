@@ -7,9 +7,17 @@ use t3_ui::{Button, ButtonKind, ButtonSize, Icon, text_area};
 
 use crate::act::{self, Place};
 use crate::handoff;
-use crate::state::{Key, find, find_mut};
+use crate::state::{Key, Review, find, find_mut};
+use crate::suggest::{Field, Scope};
 
 pub const FIELD: &str = "line-composer";
+
+/// Who and what a field about this pull request can suggest.
+pub fn scope(key: &Key, review: &Review) -> Option<Scope> {
+    let can = &review.detail.as_ref()?.capabilities;
+    let project = &review.reference.as_ref()?.project;
+    Scope::project(&key.environment, project, can.mentions, &can.reference_sigils)
+}
 
 pub fn composer(app: &App, key: &Key) -> El {
     let Some(review) = find(app, key) else { return el() };
@@ -37,12 +45,18 @@ pub fn composer(app: &App, key: &Key) -> El {
         &[("range", format!("{}:{}", draft.path, draft.at.line).into())],
     );
     let (edited, pressed) = (key.clone(), key.clone());
-    let field = text_area(&draft.text, label, 3, 14)
-        .placeholder(t(app, placeholder, &[]))
-        .on_edit_opt(move |app: &mut App| {
-            Some(&mut find_mut(app, &edited)?.notes.draft.as_mut()?.text)
-        })
-        .on_key_preview(move |app: &mut App, event: &KeyEvent, tx: &mut Tx| match event.key {
+    let field = Field {
+        key: FIELD.to_owned(),
+        edit: &draft.text,
+        area: text_area(&draft.text, label, 3, 14).placeholder(t(app, placeholder, &[])),
+        scope: scope(key, review),
+        above: false,
+    }
+    .build(
+        app,
+        move |app| Some(&mut find_mut(app, &edited)?.notes.draft.as_mut()?.text),
+        |_| {},
+        move |app, event: &KeyEvent, tx| match event.key {
             Press::Escape => {
                 act::cancel_comment(app, &pressed);
                 tx.motion(motion::LAYOUT);
@@ -54,9 +68,8 @@ pub fn composer(app: &App, key: &Key) -> El {
                 true
             }
             _ => false,
-        })
-        .build(&app.kit)
-        .key(FIELD);
+        },
+    );
     let suggest = act::can_suggest(review).then(|| {
         Button::icon(Icon::FileDiff, t(app, "Suggest a change", &[]))
             .key("line-composer-suggest")

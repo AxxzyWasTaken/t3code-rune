@@ -17,7 +17,9 @@
 //! ```
 
 mod annotate;
+mod answers;
 mod drop;
+mod folder;
 mod image;
 mod intake;
 mod kind;
@@ -34,9 +36,10 @@ use rune::{Cx, El, Tx};
 use t3_core::{App, Slot, ThreadRef, intent};
 use t3_prefs::{t, ui_state};
 use t3_store::Attachment;
-use t3_ui::{Button, ButtonSize, Icon};
 
+pub use answers::{answer_files, answer_place, answer_sent, asked_in, set_aside};
 pub use drop::{drop_target, is_dropping};
+pub use folder::{FolderAdded, attach_button};
 pub use kind::MAX_FILES;
 pub use paste::{Paste, paste};
 
@@ -59,18 +62,6 @@ pub fn strip(app: &App, _cx: &mut Cx<App>, thread: &ThreadRef) -> El {
     strip::view(app, thread)
 }
 
-/// The paperclip button that opens the file picker.
-pub fn attach_button(app: &App, thread: &ThreadRef) -> El {
-    let thread = thread.clone();
-    let label = t(app, "Attach files", &[]);
-    Button::icon(Icon::Paperclip, label.clone())
-        .key("attach-files")
-        .size(ButtonSize::Sm)
-        .tooltip(label)
-        .on_press(move |app, tx| choose(app, tx, &thread))
-        .build(app)
-}
-
 /// Opens the file picker and attaches what is chosen.
 pub fn choose(app: &App, tx: &mut Tx, thread: &ThreadRef) {
     let thread = thread.clone();
@@ -80,10 +71,9 @@ pub fn choose(app: &App, tx: &mut Tx, thread: &ThreadRef) {
     });
 }
 
-/// Attaches local files and starts uploading them.
+/// Attaches local files and starts uploading them. Folders are named in the message instead.
 pub fn attach_files(app: &mut App, tx: &mut Tx, thread: &ThreadRef, paths: Vec<PathBuf>) {
-    let files = paths.into_iter().map(intake::Incoming::path).collect();
-    intake::add(app, tx, thread, files);
+    folder::sort(app, tx, thread, paths);
 }
 
 /// Attaches a voice recording, a WAV file.

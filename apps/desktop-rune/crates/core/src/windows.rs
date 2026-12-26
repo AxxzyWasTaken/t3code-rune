@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use rune::Tx;
+use rune::{Tx, WindowHandle};
 
 use crate::intent::{ModalChanged, Navigate};
 use crate::{App, Listener, Route};
@@ -85,6 +85,16 @@ impl App {
         self.window.as_ref()
     }
 
+    /// Keeps the system's window for `key`, or for the main one.
+    pub fn set_native_window(&mut self, key: Option<WindowKey>, handle: WindowHandle) {
+        self.native.insert(key, handle);
+    }
+
+    /// The system's window for the one whose turn it is.
+    pub fn native_window(&self) -> Option<&WindowHandle> {
+        self.native.get(&self.window)
+    }
+
     /// The window beside the main one that shows `route`.
     pub fn window_of(&self, route: &Route) -> Option<&WindowKey> {
         let shows = |key: &WindowKey, window: &Window| {
@@ -130,6 +140,7 @@ impl App {
             self.switch(None);
         }
         self.windows.remove(&key);
+        self.native.remove(&Some(key.clone()));
         if self.front.as_ref() == Some(&key) {
             self.front = None;
         }

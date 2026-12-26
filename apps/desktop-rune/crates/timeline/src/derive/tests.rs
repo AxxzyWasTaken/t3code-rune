@@ -6,7 +6,7 @@ use t3_prefs::client::ToolCallVisibility;
 use t3_store::{Attempt, Item, Node, Run, Status, Timestamp, Visibility};
 use t3_timeline_cards::SetupSnapshot;
 
-use super::{Input, Key, Row, RowKind, derive};
+use super::{Input, Key, Row, RowKind, derive, with_notes};
 
 /// A thread built one item at a time, a second apart.
 #[derive(Default)]
@@ -136,6 +136,7 @@ fn short(row: &Row) -> String {
             None => format!("agents({})", items.len()),
         },
         RowKind::Card { item } => format!("card:{item}"),
+        RowKind::BotNote(note) => format!("note:{}", note.id),
     }
 }
 
@@ -449,4 +450,29 @@ fn a_worktree_setup_follows_the_message_and_makes_way_for_the_agent() {
     it.runs[0].status = Status::Completed;
     it.say("answer", "Done.").command("wait", "completed").run("b", Status::Running).ask("again");
     assert!(!it.shown().contains(&"setup-note".to_owned()));
+}
+
+#[test]
+fn bot_notes_stand_where_they_were_posted_and_before_what_goes_on_now() {
+    let row = |key: &str, at: i64, kind: RowKind| Row {
+        key: key.into(),
+        run: None,
+        at: Timestamp(at * 1000),
+        kind,
+    };
+    let answer = RowKind::Footer { item: "a".into() };
+    let rows = vec![
+        row("first", 1, answer.clone()),
+        row("second", 5, answer),
+        row("working", 0, RowKind::working(None, false, false, None)),
+    ];
+    let note = |id: &str, at: i64| -> t3_bots::Note {
+        let at = Timestamp(at * 1000).to_iso();
+        let bot = json!({ "name": "Pixel", "pet": "cat" });
+        let note = json!({ "id": id, "bot": bot, "author": "user", "text": "hi", "createdAt": at });
+        serde_json::from_value(note).unwrap()
+    };
+    let placed = with_notes(rows, &[note("tag", 3), note("late", 9)]);
+    let keys: Vec<_> = placed.iter().map(|row| &*row.key).collect();
+    assert_eq!(keys, ["first", "bot-note:tag", "second", "bot-note:late", "working"]);
 }

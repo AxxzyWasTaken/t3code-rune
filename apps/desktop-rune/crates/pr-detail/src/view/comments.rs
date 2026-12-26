@@ -2,6 +2,7 @@
 
 use rune::{Cx, El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
 use t3_core::App;
+use t3_pr_code::suggest::{Field, Scope};
 use t3_prefs::t;
 use t3_ui::{
     Button, ButtonKind, ButtonSize, Icon, Placement, Popover, Tone, disclosure_chevron, font, icon,
@@ -85,7 +86,7 @@ pub fn card(scene: &Scene, cx: &mut Cx<App>, item: &Item) -> El {
         (!empty).then(|| col().w_full().px(12.0).pb(12.0).gap(10.0).children(said).children(below))
     });
     let preview = visible_body(&root.body).filter(|_| !open).map(|words| {
-        faint(scene.app, preview(&words))
+        faint(scene.app, t3_markdown::comment_preview(&words, &scene.detail.provider))
             .key(format!("{slot}-preview"))
             .w_full()
             .px(12.0)
@@ -128,15 +129,6 @@ pub fn flip(scene: &Scene, part: &str) -> impl Fn(&mut App, &mut Tx) + 'static {
 pub fn reply_count(scene: &Scene, count: usize) -> El {
     let words = "{count, plural, one {{count} reply} other {{count} replies}}";
     faint(scene.app, scene.count(words, count)).nowrap()
-}
-
-/// The first line worth reading, without the marks that shape it.
-fn preview(body: &str) -> String {
-    let line = body.lines().map(str::trim).find(|line| {
-        !line.is_empty() && !line.starts_with("```") && line.chars().any(char::is_alphanumeric)
-    });
-    let line = line.unwrap_or_default().trim_start_matches(['#', '>', '-', '*', ' ']);
-    line.replace(['`', '*'], "")
 }
 
 fn identity(scene: &Scene, comment: &Comment) -> El {
@@ -439,12 +431,26 @@ impl<Save: Fn(&mut App, &mut Tx, &state::Key) + Clone + 'static> Editor<Save> {
         let area = text_area(edit, scene.t(self.label), 4, 24)
             .placeholder(scene.t(self.placeholder))
             .autofocus()
-            .disabled(saving)
-            .on_edit(move |app: &mut App| {
-                let pr = state::pr_mut(app, &typed).expect("the field is on screen");
-                field(pr).expect("the field is on screen")
-            })
-            .on_key_preview(move |app: &mut App, event: &KeyEvent, tx: &mut Tx| match event.key {
+            .disabled(saving);
+        let (detail, can) = (scene.detail, &scene.detail.capabilities);
+        let environment = &scene.key.environment;
+        let area = Field {
+            key: format!("{id}-field"),
+            edit,
+            area,
+            scope: Scope::project(
+                environment,
+                &detail.project_id,
+                can.mentions,
+                &can.reference_sigils,
+            ),
+            above: false,
+        }
+        .build(
+            app,
+            move |app| field(state::pr_mut(app, &typed)?),
+            |_| {},
+            move |app, event: &KeyEvent, tx| match event.key {
                 Key::Escape => {
                     stop(app, tx, &keyed);
                     true
@@ -454,8 +460,8 @@ impl<Save: Fn(&mut App, &mut Tx, &state::Key) + Clone + 'static> Editor<Save> {
                     true
                 }
                 _ => false,
-            })
-            .build(&app.kit);
+            },
+        );
         let cancel = Button::new(scene.t("Cancel"))
             .key(format!("{id}-cancel"))
             .kind(ButtonKind::Ghost)

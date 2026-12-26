@@ -51,7 +51,7 @@ pub fn build(app: &App, target: &ThreadRef, look: RowLook) -> El {
     }
     let layout = state::layout(app);
     let mut machine = machine(app, &target.environment);
-    if layout.standard && app.environments.len() < 2 {
+    if layout.standard && app.get::<t3_store::Store>().shells().count() < 2 {
         // Every row would say the same.
         machine.label = "";
     }

@@ -1,6 +1,7 @@
 //! Messages as bubbles: the bot's on the left, the user's on the right.
 
 use rune::{Cx, El, Transition, Tx, Vec2, col, el, row, text};
+use serde_json::Value;
 use t3_core::{App, ThreadRef};
 use t3_prefs::{Arg, t, tr};
 use t3_store::{Attachment, Id, Item, ItemBody, SendingMessage, Store};
@@ -118,8 +119,11 @@ fn mine(app: &App, chat: &Chat, item: &Item, bubble: &Bubble) -> El {
     let ItemBody::UserMessage(message) = &item.body else { return el() };
     let said_at = rows::said_at(item);
     let (quote, said) = reply::split(&message.text, message.context.as_ref());
-    let said = reply::plain(said);
+    let said = t3_timeline_user::own_words(said);
     let key = anchor(&item.id);
+    let formatted =
+        words(app, &chat.thread, &key, said, message.context.as_ref(), &message.attachments);
+    let said = reply::plain(said);
     let tapback = reactions::tapback(app, chat, &message.message_id, true, &key);
     let gap =
         if bubble.joins_below { 4.0 } else { 12.0 } + if tapback.is_some() { 12.0 } else { 0.0 };
@@ -132,7 +136,7 @@ fn mine(app: &App, chat: &Chat, item: &Item, bubble: &Bubble) -> El {
         let at = ThreadRef { environment: chat.thread.environment.clone(), thread: sender.clone() };
         Some(app.get::<Store>().thread(&at)?.title.clone())
     });
-    let side = Side { bubble, quote, said, pictures, sender };
+    let side = Side { bubble, quote, words: formatted, pictures, sender };
     let body = side.build(app).key(key).children(tapback);
     let line = row()
         .key("line")
@@ -164,10 +168,18 @@ fn mine(app: &App, chat: &Chat, item: &Item, bubble: &Bubble) -> El {
 pub fn sending(app: &App, chat: &Chat, sending: &SendingMessage, above: bool) -> El {
     let (quote, said) = reply::split(&sending.text, sending.context.as_ref());
     let bubble = Bubble { mine: true, joins_above: above, ..Bubble::default() };
+    let said = t3_timeline_user::own_words(said);
     let side = Side {
         bubble: &bubble,
         quote,
-        said: reply::plain(said),
+        words: words(
+            app,
+            &chat.thread,
+            &sending.id,
+            said,
+            sending.context.as_ref(),
+            &sending.attachments,
+        ),
         pictures: attachments(app, &chat.thread, &sending.attachments),
         sender: None,
     };
@@ -176,11 +188,24 @@ pub fn sending(app: &App, chat: &Chat, sending: &SendingMessage, above: bool) ->
     col().w_full().items_end().pb(12.0).child(entrance(line, sending.sent_at.0, true))
 }
 
+/// What the user wrote, as their messages show in any thread.
+fn words(
+    app: &App,
+    thread: &ThreadRef,
+    key: &str,
+    said: &str,
+    context: Option<&Value>,
+    files: &[Attachment],
+) -> Option<El> {
+    let written = !said.trim().is_empty();
+    written.then(|| t3_timeline_user::words(app, thread, key, said, context, files))
+}
+
 /// The user's side of the chat: what they answer, then their own words.
 struct Side<'a> {
     bubble: &'a Bubble,
     quote: Option<Quote>,
-    said: String,
+    words: Option<El>,
     pictures: Vec<El>,
     sender: Option<String>,
 }
@@ -188,7 +213,7 @@ struct Side<'a> {
 impl Side<'_> {
     fn build(self, app: &App) -> El {
         let c = &app.colors;
-        let words = (!self.said.trim().is_empty() || !self.pictures.is_empty()).then(|| {
+        let words = (self.words.is_some() || !self.pictures.is_empty()).then(|| {
             col()
                 .key("words")
                 .min_w(0.0)
@@ -198,14 +223,7 @@ impl Side<'_> {
                 .py(10.0)
                 .gap(8.0)
                 .children(self.pictures)
-                .children((!self.said.trim().is_empty()).then(|| {
-                    text(self.said.trim().to_owned())
-                        .key("text")
-                        .font(chat::WORDS)
-                        .color(c.text)
-                        .selectable(true)
-                        .wrap_anywhere()
-                }))
+                .children(self.words)
         });
         col()
             .min_w(0.0)
@@ -265,7 +283,7 @@ fn reply_button(app: &App, chat: &Chat, bubble: &Bubble, words: &str) -> Button 
             });
             let reply = Reply::new(&bubble, &words, passage);
             tx.clear_text_selection();
-            composer::answer(app, tx, reply);
+            composer::answer(app, tx, &reply);
         },
     )
 }

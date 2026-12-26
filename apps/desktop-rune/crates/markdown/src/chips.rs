@@ -5,7 +5,7 @@ use rune_kit::{InlineBoxItem, InlineDecorations, InlineTextCtx};
 use t3_ui::Icon;
 
 use crate::links::{self, Target};
-use crate::media::{icon_key, picture_key};
+use crate::media::icon_key;
 use crate::open::place;
 use crate::view::Look;
 
@@ -26,6 +26,7 @@ pub fn decorate(look: &Look, ctx: &InlineTextCtx<'_>, text: &str) -> InlineDecor
         let lead = match links::target(href) {
             Target::File(file) | Target::NamedFile(file) => t3_ui::file_icon(&file.path, SIZE),
             Target::Thread(_) => mark(Icon::MessageSquare, look.colors.text_muted),
+            Target::Web(url) if look.references.contains(&url) => continue,
             Target::Web(url) => match site(look, &url) {
                 Some(lead) => lead,
                 None => continue,
@@ -70,7 +71,7 @@ fn site(look: &Look, url: &str) -> Option<El> {
 }
 
 fn thumbnail(look: &Look, source: &str) -> Option<(InlineBox, El)> {
-    let image = look.media.get(&picture_key(source, look.thread.as_ref()))?;
+    let image = look.media.get(&look.picture_key(source))?;
     let [w, h] = image.size()?.map(|side| side.max(1) as f32);
     let scale = (THUMB[0] / w).min(THUMB[1] / h).min(1.0);
     let (w, h) = (w * scale, h * scale);

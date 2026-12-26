@@ -56,7 +56,10 @@ pub fn close(app: &mut App, tx: &mut Tx, key: &Key, part: Part) {
     let Some(review) = find_mut(app, key) else { return };
     review.mounts = review.mounts.saturating_sub(1);
     match part {
-        Part::Code => review.code_open = false,
+        Part::Code => {
+            review.code_open = false;
+            review.code.find.close();
+        }
         Part::Guide => review.guide_open = false,
         Part::Button => {}
     }
@@ -267,6 +270,7 @@ pub fn select_commit(app: &mut App, tx: &mut Tx, key: &Key, commit: Option<Strin
     let Some(review) = find_mut(app, key) else { return };
     if review.commit != commit {
         review.commit = commit;
+        review.code.find.close();
         review.notes.draft = None;
         review.code.last_viewed = None;
         review.code.extras.clear();
@@ -500,6 +504,7 @@ fn text_arrived(
             let text: std::sync::Arc<str> = text.into();
             review.code.texts.insert(path.clone(), (object, text.clone()));
             review.code.state.attach_file_text(index, text);
+            review.code.find.files_changed();
             t3_diff::spring_under(tx, crate::tab::head_key(&path));
         }
         Err(error) => {

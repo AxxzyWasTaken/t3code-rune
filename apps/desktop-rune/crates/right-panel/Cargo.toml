@@ -20,6 +20,7 @@ t3-diff = { path = "../diff" }
 t3-files = { path = "../files" }
 t3-file-preview = { path = "../file-preview" }
 t3-preview = { path = "../preview" }
+t3-settings-system = { path = "../settings-system" }
 t3-device = { path = "../device" }
 t3-terminal = { path = "../terminal" }
 t3-pr-detail = { path = "../pr-detail" }
@@ -31,6 +32,7 @@ t3-timeline-cards = { path = "../timeline-cards" }
 t3-workflows = { path = "../workflows" }
 
 [dev-dependencies]
+t3-web-view = { path = "../web-view" }
 tungstenite = "0.30"
 t3-machines = { path = "../machines" }
 t3-composer-menus = { path = "../composer-menus" }

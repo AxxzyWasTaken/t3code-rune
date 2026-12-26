@@ -52,6 +52,14 @@ fn track(version: &str) -> Track {
     named.unwrap_or(Track::Stable)
 }
 
+pub(crate) fn track_name(version: &str) -> &'static str {
+    match track(version) {
+        Track::Stable => "stable",
+        Track::Nightly => "nightly",
+        Track::Preview => "preview",
+    }
+}
+
 /// Servers refuse to go from Stable to Nightly or back in an ordinary update.
 pub(crate) fn crosses_track(from: &str, to: &str) -> bool {
     let (from, to) = (track(from), track(to));

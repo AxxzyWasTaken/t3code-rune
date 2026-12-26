@@ -43,6 +43,7 @@ pub fn view(app: &App) -> El {
         footer = footer.child(col().w_full().gap(8.0).children(notices));
     }
     let account = t3_cloud::sidebar_account(app);
+    let line = update::line(app);
     let buttons = row()
         .w_full()
         .h(28.0)
@@ -51,9 +52,9 @@ pub fn view(app: &App) -> El {
         .children(links(app))
         .child(undo::view(app).unwrap_or_else(|| el().grow(1.0)))
         .children(pressure_view::button(app))
-        .children(update::button(app))
+        .children(line.is_none().then(|| update::button(app)).flatten())
         .children(account);
-    footer.child(col().w_full().children(update::notice(app)).child(buttons))
+    footer.child(col().w_full().child(update::notice(line)).child(buttons))
 }
 
 fn links(app: &App) -> Vec<El> {

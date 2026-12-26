@@ -4,7 +4,8 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use rune::{Cx, El, Tx, col, el, row, text};
+use rune::{Cx, El, TextEdit, Tx, col, el, row, text};
+use t3_attachments::asked_in;
 use t3_core::{App, Route, Slot, ThreadRef, intent, motion};
 use t3_model_picker::choice;
 use t3_prefs::{keys, server, t, t_in};
@@ -28,11 +29,13 @@ pub(crate) struct Dictation {
 
 pub(crate) fn register(app: &mut App) {
     app.fill(Slot::Overlay("dictation"), elsewhere);
+    t3_requests::lend_voice(app, t3_requests::Voice { button, cancel, is_busy });
     app.command(SHORTCUT, |app, tx| {
         if tx.key_repeat() {
             return;
         }
         let Some(thread) = crate::focused(app, tx) else { return };
+        let thread = t3_requests::answering(app, &thread).unwrap_or(thread);
         let of = owner(&thread);
         if voice::busy(app, &of) {
             return voice::stop(app);
@@ -84,13 +87,24 @@ fn start(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     if is_off(app, thread) || !voice::available(app, &owner(thread)) {
         return;
     }
-    app.get_mut::<Composer>().draft_mut(thread);
+    if !is_answer(thread) {
+        app.get_mut::<Composer>().draft_mut(thread);
+    }
     app.get_mut::<Composer>().dictation.thread = Some(thread.clone());
     let target = target(app, thread);
     voice::start(app, tx, target);
     // Escape and Enter go to the field, which ends the recording or sends it.
-    crate::focus(app, tx, thread);
+    if is_answer(thread) {
+        t3_requests::focus_answer(app, tx, thread);
+    } else {
+        crate::focus(app, tx, thread);
+    }
     tx.animated();
+}
+
+/// An answer to an agent's question is named like a thread of its own.
+fn is_answer(thread: &ThreadRef) -> bool {
+    asked_in(thread).is_some()
 }
 
 fn is_off(app: &App, thread: &ThreadRef) -> bool {
@@ -100,7 +114,7 @@ fn is_off(app: &App, thread: &ThreadRef) -> bool {
 }
 
 fn takes_audio(app: &App, thread: &ThreadRef) -> bool {
-    let model = choice(app, thread).model;
+    let model = choice(app, asked_in(thread).as_ref().unwrap_or(thread)).model;
     let provider = server::provider(app, &thread.environment, &model.instance_id);
     let mut models = provider.into_iter().flat_map(|it| &it.models);
     models.any(|it| {
@@ -110,7 +124,8 @@ fn takes_audio(app: &App, thread: &ThreadRef) -> bool {
 
 fn target(app: &App, thread: &ThreadRef) -> Target {
     let store = app.get::<Store>();
-    let project = match store.thread(thread) {
+    let asked = asked_in(thread);
+    let project = match store.thread(asked.as_ref().unwrap_or(thread)) {
         Some(row) => Some(row.project_id.clone()),
         None => t3_branch::draft(app, thread).map(|draft| draft.project.clone()),
     };
@@ -122,14 +137,19 @@ fn target(app: &App, thread: &ThreadRef) -> Target {
         project: project.as_ref().map(|id| id.to_string()),
         project_name: name.map(|project| project.title.clone()),
         read_draft: Rc::new(move |app: &App| {
-            let edit = &app.get::<Composer>().drafts.get(&read)?.edit;
+            let edit = written(app, &read)?;
             let (start, end) = edit.range();
             Some(Draft { text: edit.text.to_string(), selection: start..end })
         }),
         commit_draft: Rc::new(move |app: &mut App, tx: &mut Tx, text, selection| {
-            let before = app.get_mut::<Composer>().draft_mut(&write).edit.text.to_string();
+            let Some(before) = written(app, &write).map(|edit| edit.text.to_string()) else {
+                return;
+            };
             // Only what was said is put in, so links and formatting around it stay.
             let (range, said) = difference(&before, &text);
+            if is_answer(&write) {
+                return t3_requests::write_answer(app, tx, &write, range, &text[said]);
+            }
             input::replace(app, tx, &write, range, &text[said]);
             let edit = &mut app.get_mut::<Composer>().draft_mut(&write).edit;
             if selection.end <= edit.text.len() {
@@ -140,6 +160,13 @@ fn target(app: &App, thread: &ThreadRef) -> Target {
             t3_attachments::attach_recording(app, tx, &attach, wav);
         })),
         cleanup: true,
+    }
+}
+
+fn written<'a>(app: &'a App, thread: &ThreadRef) -> Option<&'a TextEdit> {
+    match is_answer(thread) {
+        true => t3_requests::answer_text(app, thread),
+        false => app.get::<Composer>().drafts.get(thread).map(|draft| &draft.edit),
     }
 }
 
@@ -314,8 +341,10 @@ fn failure(app: &App, thread: &ThreadRef, of: &str) -> El {
 /// While the draft being recorded is off screen, its recording can still be ended or found.
 fn elsewhere(app: &App, _: &mut Cx<App>) -> El {
     let place = col().pin(Some(0.0), Some(12.0), Some(0.0), None).items_center();
-    let Some(thread) = &app.get::<Composer>().dictation.thread else { return place };
-    let of = owner(thread);
+    let Some(draft) = &app.get::<Composer>().dictation.thread else { return place };
+    let of = owner(draft);
+    let asked = asked_in(draft);
+    let thread = asked.as_ref().unwrap_or(draft);
     let phase = voice::phase(app, &of);
     if phase == Phase::Idle
         || current(app).as_ref() == Some(thread)

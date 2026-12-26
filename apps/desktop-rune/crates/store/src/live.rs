@@ -11,6 +11,7 @@ use crate::detail::{
     DetailEvent, DetailState, HistoryPage, ThreadDetail, read_messages, read_rows,
 };
 use crate::model::Item;
+use crate::saved::{self, Key};
 use crate::shell::{Applied, ShellEvent, read_archived};
 use crate::wire::{Id, take_list};
 use crate::{DetailChanged, ShellChanged, Store, detail, next_revision, shell};
@@ -106,7 +107,10 @@ pub(crate) fn later(
 }
 
 pub(crate) fn connected(app: &mut App, environment: &EnvironmentId) {
-    app.get_mut::<Store>().environments.entry(environment.clone()).or_default();
+    let label = app.environments.get(environment).map(|it| it.label.clone());
+    let shell = app.get_mut::<Store>().environments.entry(environment.clone()).or_default();
+    shell.label = label.unwrap_or_default();
+    saved::connected(app, environment);
     follow_shell(app, environment);
     let open = app.get::<Store>().details.iter();
     let viewed =
@@ -129,8 +133,8 @@ pub(crate) fn disconnected(app: &mut App, environment: &EnvironmentId) {
     }
 }
 
-/// Drops everything known about an environment the user removed, unless another connection to it
-/// is still open.
+/// Drops everything known about an environment the user removed, on disk too, unless another
+/// connection to it is still open.
 pub fn forget_environment(app: &mut App, tx: &mut Tx, environment: &EnvironmentId) {
     if app.environments.contains_key(environment) {
         return;
@@ -140,6 +144,7 @@ pub fn forget_environment(app: &mut App, tx: &mut Tx, environment: &EnvironmentI
     store.environments.remove(environment);
     store.details.retain(|thread, _| thread.environment != *environment);
     store.sending.retain(|thread, _| thread.environment != *environment);
+    saved::forget(app, environment);
     app.emit(tx, ShellChanged(environment.clone()));
 }
 
@@ -194,6 +199,7 @@ fn on_shell(
             if !changed {
                 return;
             }
+            saved::save_later(app, Key::List(environment.clone()));
         }
         // `Disconnected` follows and says so itself.
         Err(Err(RpcError::Disconnected(_))) => return,
@@ -221,6 +227,9 @@ pub fn open_thread(app: &mut App, thread: &ThreadRef) {
     // One that failed for another view, such as a preload, is asked for again.
     if open.views == 1 || matches!(open.detail.state, DetailState::Failed(_)) {
         follow_detail(app, thread);
+        if !app.get::<Store>().is_in_memory(thread) {
+            saved::read_thread(app, thread);
+        }
     }
 }
 
@@ -241,6 +250,7 @@ pub fn close_thread(app: &mut App, thread: &ThreadRef) {
     for (_, id) in closed.iter().skip(KEEP_CLOSED) {
         store.details.remove(id);
     }
+    saved::save_now(app, &Key::Thread(thread.clone()));
 }
 
 fn follow_detail(app: &mut App, thread: &ThreadRef) {
@@ -279,6 +289,7 @@ fn on_detail(
             if events.into_iter().any(|event| open.detail.apply(event) == Applied::Resync) {
                 follow_detail(app, thread);
             }
+            saved::save_later(app, Key::Thread(thread.clone()));
         }
         Err(Err(RpcError::Disconnected(_))) => return,
         // The server may have created the thread between refusing it and now.
@@ -415,6 +426,7 @@ pub fn load_item(app: &mut App, thread: &ThreadRef, item: &str) {
                 open.detail.fill_item(item);
             }
             open.detail.revision = next_revision();
+            saved::save_later(app, Key::Thread(target.clone()));
             app.emit(tx, DetailChanged(target));
         },
     );

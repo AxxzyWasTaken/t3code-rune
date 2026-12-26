@@ -2,6 +2,7 @@
 
 mod apply;
 mod event;
+mod saved;
 mod select;
 #[cfg(test)]
 mod tests;
@@ -12,6 +13,7 @@ use std::sync::Arc;
 
 pub(crate) use apply::HistoryPage;
 pub(crate) use event::{DetailEvent, read_messages, read_rows, subscribe_payload};
+pub(crate) use saved::SavedThread;
 pub use select::{PendingQuestion, PendingRequestItem, Related, RelatedKind};
 
 use crate::model::*;
@@ -89,6 +91,7 @@ pub struct ThreadDetail {
     has_more: bool,
     cursor: Option<Id>,
     latest_ordinal: Option<i64>,
+    window: Option<saved::Window>,
     pub(crate) loading_older: bool,
     pub(crate) older_error: Option<String>,
     pub(crate) loading_items: HashSet<Id>,

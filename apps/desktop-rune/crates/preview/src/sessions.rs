@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use t3_prefs::client::BrowserViewport;
 
@@ -13,7 +13,7 @@ pub type TabId = Arc<str>;
 /// What `runtime` says for a tab this app opened by itself. The server never sends it.
 const WEB_VIEW: &str = "web-view";
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
     pub tab_id: TabId,
@@ -35,14 +35,14 @@ pub struct Session {
     pub updated_at: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Reveal {
     pub id: String,
     #[serde(default)]
     pub force: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "_tag")]
 pub enum Nav {
     #[default]
@@ -69,7 +69,7 @@ pub enum Nav {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Download {
     pub id: Option<String>,
@@ -107,10 +107,23 @@ impl Session {
         self.runtime.as_deref() == Some(WEB_VIEW)
     }
 
+    /// An agent or another client asked for this tab to be seen, and how firmly.
+    fn asks_to_show(&self) -> Option<bool> {
+        let asks = self.on_server() && self.reveal == Some(true);
+        asks.then(|| self.reveal_request.as_ref().is_some_and(|request| request.force))
+    }
+
     /// An agent works in this tab without asking for it to be shown.
     fn is_background(&self) -> bool {
         self.on_server() && self.reveal == Some(false)
     }
+}
+
+/// The tab an event is about, and whether it insists, when the event has it ask to be seen.
+pub fn revealed_by(event: &Value) -> Option<(TabId, bool)> {
+    let session = Session::deserialize(&event["snapshot"]).ok()?;
+    let force = session.asks_to_show()?;
+    Some((session.tab_id, force))
 }
 
 /// What the view has to do after an event.
@@ -153,6 +166,27 @@ impl Tabs {
 
     pub fn get(&self, tab: &str) -> Option<&Session> {
         self.sessions.iter().find(|session| &*session.tab_id == tab)
+    }
+
+    pub fn sessions(&self) -> &[Session] {
+        &self.sessions
+    }
+
+    /// The tabs that asked to be seen since `before`, and whether each insists.
+    pub fn revealed_since(&self, before: &[Session]) -> Vec<(TabId, bool)> {
+        let is_new = |session: &Session| {
+            let known = before.iter().find(|known| known.tab_id == session.tab_id);
+            match &session.reveal_request {
+                Some(now) => known
+                    .and_then(|known| known.reveal_request.as_ref())
+                    .is_none_or(|old| old.id != now.id),
+                None => known.is_none(),
+            }
+        };
+        self.visible()
+            .filter(|session| is_new(session))
+            .filter_map(|session| Some((session.tab_id.clone(), session.asks_to_show()?)))
+            .collect()
     }
 
     pub fn select(&mut self, tab: &TabId) {
@@ -402,6 +436,27 @@ mod tests {
         let asked = json!({ "reveal": true, "revealRequest": { "id": "r", "force": true } });
         tabs.event(&event("navigated", 7, &snapshot("quiet", 3, asked)));
         assert_eq!(active(&tabs), Some("quiet"));
+    }
+
+    #[test]
+    fn a_tab_asks_to_be_seen_once_for_each_request() {
+        let mut tabs = listed(&[snapshot("one", 1, json!({ "reveal": true }))]);
+        let known = tabs.sessions().to_vec();
+        assert_eq!(tabs.revealed_since(&known), []);
+        tabs.event(&event("opened", 6, &snapshot("mine", 2, json!({}))));
+        tabs.event(&event("opened", 7, &snapshot("quiet", 3, json!({ "reveal": false }))));
+        assert_eq!(tabs.revealed_since(&known), []);
+        let known = tabs.sessions().to_vec();
+        let asked = |id: &str, force: bool| json!({ "reveal": true, "revealRequest": { "id": id, "force": force } });
+        tabs.event(&event("navigated", 8, &snapshot("quiet", 4, asked("a", false))));
+        assert_eq!(tabs.revealed_since(&known), [("quiet".into(), false)]);
+        let known = tabs.sessions().to_vec();
+        tabs.event(&event("navigated", 9, &snapshot("quiet", 5, asked("a", false))));
+        assert_eq!(tabs.revealed_since(&known), []);
+        tabs.event(&event("navigated", 10, &snapshot("quiet", 6, asked("b", true))));
+        assert_eq!(tabs.revealed_since(&known), [("quiet".into(), true)]);
+        tabs.close(&"quiet".into());
+        assert_eq!(tabs.revealed_since(&known), []);
     }
 
     #[test]

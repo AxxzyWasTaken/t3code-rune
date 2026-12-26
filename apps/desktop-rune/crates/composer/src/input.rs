@@ -17,7 +17,7 @@ use crate::draft::splice;
 use crate::markdown::Doc;
 use crate::send::{self, How};
 use crate::typing::{self, Return};
-use crate::{dictation, history, limits, saved, suggestion, tokens, view};
+use crate::{dictation, history, limits, reply, saved, suggestion, tokens, view};
 
 pub(crate) fn register(app: &mut App) {
     app.on::<Accepted>(accepted);
@@ -181,6 +181,9 @@ pub(crate) fn caret_moved(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
 }
 
 fn accepted(app: &mut App, tx: &mut Tx, Accepted { thread, edit }: &Accepted) {
+    if t3_attachments::asked_in(thread).is_some() {
+        return;
+    }
     let draft = app.get_mut::<Composer>().draft_mut(thread);
     if draft.edit.text.get(edit.range.clone()) != Some(&*edit.replaces) {
         return;
@@ -238,6 +241,9 @@ pub(crate) fn key(app: &mut App, tx: &mut Tx, thread: &ThreadRef, event: &KeyEve
         return true;
     }
     if suggestion::key(app, tx, thread, event) {
+        return true;
+    }
+    if event.key == Key::Escape && reply::escape(app, tx, thread) {
         return true;
     }
     let mods = event.mods;

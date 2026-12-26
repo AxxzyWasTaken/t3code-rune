@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
-use crate::model::{Relationship, RequestKind, Status, TaskKind, Thread};
+use crate::model::{BackgroundTask, Relationship, RequestKind, Status, TaskKind, Thread};
 use crate::shell::Shell;
 use crate::wire::{Id, Timestamp};
 
@@ -55,6 +55,15 @@ pub enum ChildRequest {
 /// A message this recent with no run yet is still on its way to one.
 const QUEUED_START_GRACE: i64 = 2 * 60 * 1000;
 
+impl BackgroundTask {
+    /// Whether the agent's work goes on once this ends, so that the thread waits for it. A command
+    /// or monitor is as often a dev server, so it counts only when the agent says that it waits.
+    pub fn is_waited_for(&self) -> bool {
+        self.awaited == Some(true)
+            || matches!(self.kind, TaskKind::Subagent | TaskKind::BackgroundTask)
+    }
+}
+
 impl Thread {
     /// Whether it belongs in a list, rather than under the thread it came from.
     pub fn is_listed(&self) -> bool {
@@ -88,10 +97,8 @@ impl Thread {
     /// What it is doing now, background work included. `Idle` means its turn is over but work it
     /// waits for is not. None when it has never run.
     pub fn activity(&self) -> Option<Status> {
-        let holds = |kind| matches!(kind, TaskKind::Subagent | TaskKind::BackgroundTask);
-        let tasks = &self.pending_background_tasks;
         let parked = self.status != Status::Failed
-            && tasks.iter().any(|task| task.awaited == Some(true) || holds(task.kind));
+            && self.pending_background_tasks.iter().any(BackgroundTask::is_waited_for);
         if parked {
             return Some(Status::Idle);
         }
@@ -135,6 +142,25 @@ impl Thread {
 
     pub fn wants_input(&self) -> bool {
         self.has_question() || self.needs_user_action()
+    }
+
+    /// What it asks of the person who follows the thread it came from, as a subagent, a side chat
+    /// or a task handed over from another environment.
+    pub fn request_to_parent(&self) -> Option<ChildRequest> {
+        let action = || self.needs_user_action().then_some(ChildRequest::UserOnlyInput);
+        if self.lineage.side_chat {
+            return own_request(self).or_else(action);
+        }
+        // A provider's own subagents ask through their parent.
+        if !self.is_subagent() && self.delegated_from.is_none() || self.is_provider_subagent() {
+            return None;
+        }
+        let outlives_run = self.pending_runtime_request.as_ref().is_some_and(|request| {
+            request.user_only == Some(true)
+                || request.kind != RequestKind::UserInput
+                    && self.running_subagent_count.unwrap_or(0) > 0
+        });
+        own_request(self).filter(|_| has_live_run(self) || outlives_run).or_else(action)
     }
 
     /// When the open question, or the newest thing only the user can do, came up.
@@ -347,27 +373,14 @@ pub(crate) fn child_requests<'a>(
     };
     for child in threads {
         let Some(parent_id) = &child.lineage.parent_thread_id else { continue };
-        if child.pending_runtime_request.is_none() && !child.needs_user_action() {
-            continue;
-        }
-        let action = child.needs_user_action().then_some(ChildRequest::UserOnlyInput);
+        let Some(request) = child.request_to_parent() else { continue };
         if child.lineage.side_chat {
-            if let Some(request) = own_request(child).or(action) {
-                raise(parent_id, request);
-            }
+            raise(parent_id, request);
             continue;
         }
-        // A provider's own subagents ask through their parent.
-        if !child.is_subagent() || child.is_provider_subagent() {
+        if !child.is_subagent() {
             continue;
         }
-        let outlives_run = child.pending_runtime_request.as_ref().is_some_and(|request| {
-            request.user_only == Some(true)
-                || request.kind != RequestKind::UserInput
-                    && child.running_subagent_count.unwrap_or(0) > 0
-        });
-        let live = own_request(child).filter(|_| has_live_run(child) || outlives_run);
-        let Some(request) = live.or(action) else { continue };
         let asked_at = child.pending_runtime_request.as_ref().map(|request| request.created_at);
         if request == ChildRequest::Input
             && let (Some(parent), Some(asked_at)) = (find(parent_id), asked_at)

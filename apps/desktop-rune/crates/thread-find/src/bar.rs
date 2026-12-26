@@ -7,6 +7,7 @@ use t3_ui::{Button, ButtonKind, ButtonSize, FieldSize, Icon, font, input, text_b
 
 type Handler = Rc<dyn Fn(&mut App, &mut Tx)>;
 type Step = Rc<dyn Fn(&mut App, &mut Tx, isize)>;
+type Lens = Rc<dyn Fn(&mut App) -> &mut TextEdit>;
 
 /// The longest query a server takes.
 pub const MAX_QUERY: usize = 200;
@@ -63,7 +64,7 @@ pub struct FindBar<'a> {
     key: String,
     label: String,
     edit: &'a TextEdit,
-    lens: Option<fn(&mut App) -> &mut TextEdit>,
+    lens: Option<Lens>,
     change: Option<Handler>,
     step: Option<Step>,
     close: Option<Handler>,
@@ -73,8 +74,8 @@ pub struct FindBar<'a> {
 
 impl FindBar<'_> {
     /// Where the query lives in the app's state.
-    pub fn on_edit(mut self, lens: fn(&mut App) -> &mut TextEdit) -> Self {
-        self.lens = Some(lens);
+    pub fn on_edit(mut self, lens: impl Fn(&mut App) -> &mut TextEdit + 'static) -> Self {
+        self.lens = Some(Rc::new(lens));
         self
     }
 
@@ -112,8 +113,8 @@ impl FindBar<'_> {
             .max_len(MAX_QUERY)
             .select_all_on_focus(true)
             .plain();
-        if let Some(lens) = self.lens {
-            field = field.on_edit(lens);
+        if let Some(lens) = self.lens.clone() {
+            field = field.on_edit(move |app: &mut App| lens(app));
         }
         if let Some(change) = self.change.clone() {
             field = field.on_change(move |app: &mut App, tx: &mut Tx| change(app, tx));

@@ -1,8 +1,9 @@
 //! The buttons at the end of the header.
 
-use rune::{Cx, El, Tx};
+use rune::{El, Tx};
 use t3_core::intent::{OpenPanel, Panel};
-use t3_core::{App, RpcError};
+use t3_core::{App, RpcError, ThreadRef};
+use t3_files::open_in;
 use t3_prefs::{t, ui_state};
 use t3_ui::{ButtonSize, Icon, Toast, choose_save_path, copy_button, toast};
 
@@ -10,7 +11,7 @@ use crate::asset::{self, Purpose};
 use crate::header::tool;
 use crate::kind::Kind;
 use crate::state::{Content, FileKey, Files, OpenFile};
-use crate::{editor, text};
+use crate::{attachment, editor, text};
 
 /// Where the choice between a rendered view and its source is kept, and what it starts as.
 fn setting(kind: Kind) -> Option<(&'static str, bool)> {
@@ -22,23 +23,34 @@ fn setting(kind: Kind) -> Option<(&'static str, bool)> {
     }
 }
 
-/// Whether the file shows as a page, table or drawing rather than as its text.
-pub fn is_rendered(app: &App, file: &OpenFile) -> bool {
+/// Whether the file has a view besides its text.
+fn can_render(file: &OpenFile) -> bool {
     let Content::Text(text) = &file.content else { return false };
-    let Some((key, start)) = setting(file.kind) else { return false };
     // The start of a table would read as all of it.
     let whole = !(text.truncated && file.kind == Kind::Table);
-    whole && !file.source && ui_state::get::<bool>(app, key).unwrap_or(start)
+    text.page.is_some() || (whole && setting(file.kind).is_some())
+}
+
+/// Whether the file shows as a page, table or drawing rather than as its text. Attachments start
+/// as that whatever is chosen for a project's files.
+pub fn is_rendered(app: &App, key: &FileKey, file: &OpenFile) -> bool {
+    let chosen = || {
+        let (setting, start) = setting(file.kind)?;
+        Some(ui_state::get::<bool>(app, setting).unwrap_or(start))
+    };
+    can_render(file) && !file.source && (key.attachment.is_some() || chosen().unwrap_or(false))
 }
 
 fn toggle_rendered(app: &mut App, key: &FileKey) {
     let Some(file) = app.get::<Files>().file(key) else { return };
-    let (Some((setting, _)), rendered) = (setting(file.kind), is_rendered(app, file)) else {
-        return;
-    };
-    ui_state::set(app, setting, &!rendered);
+    let (setting, rendered) = (setting(file.kind), is_rendered(app, key, file));
+    if key.attachment.is_none()
+        && let Some((setting, _)) = setting
+    {
+        ui_state::set(app, setting, &!rendered);
+    }
     let Some(file) = app.get_mut::<Files>().file_mut(key) else { return };
-    file.source = false;
+    file.source = key.attachment.is_some() && rendered;
     if let Content::Text(text) = &mut file.content
         && file.kind == Kind::Table
         && !rendered
@@ -47,10 +59,10 @@ fn toggle_rendered(app: &mut App, key: &FileKey) {
     }
 }
 
-pub fn buttons(app: &App, _cx: &mut Cx<App>, key: &FileKey, file: Option<&OpenFile>) -> Vec<El> {
+pub fn buttons(app: &App, thread: &ThreadRef, key: &FileKey, file: Option<&OpenFile>) -> Vec<El> {
     let Some(file) = file else { return Vec::new() };
     let mut buttons = Vec::new();
-    let rendered = is_rendered(app, file);
+    let rendered = is_rendered(app, key, file);
     let content = match &file.content {
         Content::Text(text) => Some(text),
         _ => None,
@@ -66,11 +78,10 @@ pub fn buttons(app: &App, _cx: &mut Cx<App>, key: &FileKey, file: Option<&OpenFi
             }
         }));
     }
-    if let Some(content) = content
-        && setting(file.kind).is_some()
-        && !(file.kind == Kind::Table && content.truncated)
-    {
+    if can_render(file) {
         let label = match (file.kind, rendered) {
+            (Kind::Html, true) => "Show HTML source",
+            (Kind::Html, false) => "Show rendered page",
             (Kind::Mermaid, true) => "Show Mermaid source",
             (Kind::Mermaid, false) => "Show rendered diagram",
             (Kind::Table, true) => "Show source",
@@ -87,7 +98,10 @@ pub fn buttons(app: &App, _cx: &mut Cx<App>, key: &FileKey, file: Option<&OpenFi
         let toggle = tool("rendered", mark, t(app, label, &[])).pressed(rendered);
         buttons.push(toggle.on_press(move |app, _| toggle_rendered(app, &of)));
     }
-    let mut buttons: Vec<El> = buttons.into_iter().map(|button| button.build(app)).collect();
+    let open_in = || open_in::control(app, "file-open-in", &key.target(Some(file)));
+    let open_in = key.attachment.is_none().then(open_in);
+    let buttons = buttons.into_iter().map(|button| button.build(app));
+    let mut buttons: Vec<El> = open_in.into_iter().chain(buttons).collect();
     let copies = match &file.content {
         Content::Text(text) => !text.truncated && !text.edit.text.is_empty(),
         Content::Large(_) => true,
@@ -107,7 +121,7 @@ pub fn buttons(app: &App, _cx: &mut Cx<App>, key: &FileKey, file: Option<&OpenFi
         buttons.push(copy.help(label));
     }
     let is_pdf = key.path.to_ascii_lowercase().ends_with(".pdf");
-    if file.kind == Kind::Html || is_pdf {
+    if key.attachment.is_none() && (file.kind == Kind::Html || is_pdf) {
         let of = key.clone();
         let label = t(app, "Open file in preview browser", &[]);
         let open = tool("browser", Icon::Globe, label);
@@ -117,18 +131,13 @@ pub fn buttons(app: &App, _cx: &mut Cx<App>, key: &FileKey, file: Option<&OpenFi
     let of = key.clone();
     let save = tool("save", Icon::Download, t(app, label, &[])).busy(file.saving_copy);
     buttons.push(save.on_press(move |_, tx| save_copy(tx, &of)).build(app));
-    if !key.is_host() {
-        let thread = file.thread.clone();
-        let files = tool("files", Icon::FolderTree, t(app, "Show file explorer", &[]));
-        let files = files.on_press(move |app, tx| {
-            app.emit(tx, OpenPanel { thread: thread.clone(), panel: Panel::Files });
-        });
-        buttons.push(files.build(app));
+    if key.attachment.is_some() {
+        buttons.push(attachment::add_button(app, thread, key, file));
     }
     buttons
 }
 
-fn reason(app: &App, error: &RpcError) -> String {
+pub fn reason(app: &App, error: &RpcError) -> String {
     let said = match error {
         RpcError::Failed(error) => error["message"].as_str(),
         _ => None,

@@ -41,15 +41,20 @@ pub fn presentation(message: &UserMessage) -> Presentation {
     {
         return shown(rest, Sender::Automation);
     }
-    let words = message.text.trim();
-    let words = words.strip_prefix("Ultrathink:").map_or(words, str::trim_start);
-    let text = if words == ATTACHMENTS_ONLY { "" } else { &message.text };
+    let text = own_words(&message.text);
     let sender = match (by_agent, &*message.creation_source) {
         (false, _) => Sender::Person,
         (true, "server") => Sender::App,
         (true, _) => Sender::Agent,
     };
     shown(text, sender)
+}
+
+/// What the person wrote, which is nothing when files came alone.
+pub fn own_words(text: &str) -> &str {
+    let words = text.trim();
+    let words = words.strip_prefix("Ultrathink:").map_or(words, str::trim_start);
+    if words == ATTACHMENTS_ONLY { "" } else { text }
 }
 
 /// Older servers named the automation in the message itself.

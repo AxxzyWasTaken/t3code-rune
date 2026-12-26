@@ -1,6 +1,7 @@
 //! Draws a message.
 
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::hash::Hash;
 use std::ops::Range;
 use std::rc::Rc;
@@ -19,16 +20,20 @@ use t3_prefs::t;
 use t3_thread_find::Marks;
 use t3_ui::{Icon, font};
 
+use crate::attached::{self, Attached, Video, VideoPlayer};
 use crate::document::{self, Alert, AlertKind, Details, Doc, Part, Piece};
-use crate::inline::Rules;
+use crate::inline::{Rules, escape};
 use crate::links::{self, Target, ThreadLink};
-use crate::media::{Media, picture_key, want};
+use crate::media::{Media, want};
+use crate::page::Page;
 use crate::state::{Choices, Message, State, TableMenu, choose};
 use crate::style::{BODY, GAP, HEADING_ROOM, NOTE, style};
 use crate::{chips, code, open, table};
 
 /// Footnotes are numbered from here, past any run of Markdown.
 pub const NOTES: usize = 1 << 19;
+/// A picture on its own has no code or tables to number.
+const PICTURE: usize = NOTES - 1;
 /// Past this many parts, the ones off screen are left out of layout.
 const LONG: usize = 8;
 
@@ -41,6 +46,9 @@ pub struct Look {
     pub thread: Option<ThreadRef>,
     pub choices: Rc<Choices>,
     pub media: Rc<Media>,
+    picture_prefix: String,
+    /// Links that show without an icon.
+    pub references: HashSet<String>,
     pub words: Words,
     /// Changes with anything here that shows.
     version: u64,
@@ -76,6 +84,12 @@ impl Words {
             enlarge: t!(app, "Mermaid diagram"),
             table: t!(app, "Copy table"),
         }
+    }
+}
+
+impl Look {
+    pub fn picture_key(&self, source: &str) -> String {
+        format!("{}{source}", self.picture_prefix)
     }
 }
 
@@ -116,7 +130,8 @@ fn find_thread(
 pub enum Source<'a> {
     Message,
     File(&'a str),
-    Preview,
+    Page(&'a Page<'a>),
+    Preview(&'a Page<'a>),
 }
 
 pub fn draw(
@@ -132,6 +147,10 @@ pub fn draw(
         Source::File(folder) => Some(folder),
         _ => None,
     };
+    let page = match origin {
+        Source::Page(page) | Source::Preview(page) => Some(*page),
+        _ => None,
+    };
     let state = app.get::<State>();
     let message = state.message(key);
     let prefs = settings(app);
@@ -139,19 +158,31 @@ pub fn draw(
     let math = prefs.math_rendering_enabled;
     {
         let threads = |link: &ThreadLink| find_thread(app, thread, link);
-        let files = thread.is_some();
-        let rules = Rules { math, files, root: root.as_deref(), folder, threads: &threads };
+        // A path in a pull request is about its code, not about a file in this thread's folder.
+        let files = thread.is_some() && page.is_none();
+        let rules = Rules {
+            math,
+            files,
+            root: root.as_deref(),
+            folder,
+            threads: &threads,
+            page,
+            ahead: "",
+        };
         message.doc.borrow_mut().update(
             source,
             streaming,
             &rules,
-            hash((math, files, &root, folder)),
+            hash((math, files, &root, folder, page)),
         );
     }
     let doc = message.doc.borrow();
-    for source in &doc.found.images {
-        want(app, source, root.as_deref(), thread);
-    }
+    // A signed picture is private to its page, even if a chat uses the same URL.
+    let picture_prefix = match (page, thread) {
+        (Some(page), _) => format!("page {} ", hash(page)),
+        (_, Some(thread)) => format!("{} {} ", thread.environment, thread.thread),
+        _ => String::new(),
+    };
     for host in &doc.found.hosts {
         if links::code_host(host).is_none() {
             state.media.want_icon(host);
@@ -160,16 +191,21 @@ pub fn draw(
     let choices = message.choices.borrow().clone();
     let arrived = state.media.arrived.get();
     let words = Words::new(app);
-    let version = hash((message.id, choices.revision, prefs.word_wrap, arrived, &words));
+    let version = hash((message.id, choices.revision, prefs.word_wrap, arrived, &words, page));
     let look = Look {
         key: key.into(),
         colors: app.colors,
         thread: thread.cloned(),
         choices,
         media: state.media.clone(),
+        picture_prefix,
+        references: doc.found.references.clone(),
         words,
         version,
     };
+    for source in &doc.found.images {
+        want(app, look.picture_key(source), source, root.as_deref(), thread, page.as_ref());
+    }
     let mut prose = style(app, BODY, app.colors.text_prose);
     // Only the width, or every scrolled pixel would build the view again.
     let width = if source.contains("mermaid") {
@@ -187,8 +223,10 @@ pub fn draw(
         look: Rc::new(look),
         prose,
         marks,
+        page,
         streaming,
-        preview: matches!(origin, Source::Preview),
+        preview: matches!(origin, Source::Preview(_)),
+        dialect: Dialect::new().hard_breaks(page.is_some_and(|page| page.breaks)),
         wrap: prefs.word_wrap,
         around: hash((version, state.formulas, width.map(f32::to_bits))),
         next: Cell::new(0),
@@ -216,8 +254,10 @@ struct Painter<'a> {
     look: Rc<Look>,
     prose: MarkdownStyle,
     marks: Option<&'a Marks>,
+    page: Option<Page<'a>>,
     streaming: bool,
     preview: bool,
+    dialect: Dialect,
     wrap: bool,
     /// Changes with anything but its own text that a run of Markdown shows.
     around: u64,
@@ -269,6 +309,7 @@ impl Painter<'_> {
                 }
                 Part::Details(details) => self.details(details, growing),
                 Part::Alert(alert) => self.alert(alert, growing),
+                Part::Attached(attached) => self.attached(attached),
             };
             let shown = shown.key(format!("part-{index}"));
             column = column.child(if self.streaming {
@@ -282,7 +323,7 @@ impl Painter<'_> {
 
     /// What find marks in the next run of Markdown. Called in reading order, as it counts.
     fn found(&self, words: &str) -> Found {
-        self.marks.map(|marks| marks.markdown(words, Dialect::new())).unwrap_or_default()
+        self.marks.map(|marks| marks.markdown(words, self.dialect)).unwrap_or_default()
     }
 
     fn piece(&self, piece: &Piece, number: usize, growing: bool, found: Found) -> El {
@@ -314,7 +355,7 @@ impl Painter<'_> {
         let (follow, menu) = (look.clone(), look.clone());
         let (pictures, frames) = (look.clone(), look.clone());
         let image_links = Rc::new(self.doc.found.image_links.clone());
-        dress(markdown, look)
+        dress(markdown.dialect(self.dialect), look)
             .on_inline_text_key(version)
             .stable_block_paths(true)
             .selectable(true)
@@ -357,16 +398,18 @@ impl Painter<'_> {
                 _ => None,
             })
             .on_link_tx(move |app: &mut App, href, tx: &mut Tx| {
-                open::follow(app, tx, &follow.key, follow.thread.as_ref(), href);
+                if follow.references.contains(href) {
+                    open::reference(app, tx, follow.thread.as_ref(), href);
+                } else {
+                    open::follow(app, tx, &follow, href);
+                }
             })
             .on_link_key(version)
             .on_link_secondary(move |app: &mut App, href, at: PointerPress, tx: &mut Tx| {
                 open::link_menu(app, tx, menu.thread.as_ref(), href, [at.x, at.y]);
             })
             .on_link_secondary_key(version)
-            .images(move |source| {
-                pictures.media.get(&picture_key(source, pictures.thread.as_ref()))
-            })
+            .images(move |source| pictures.media.get(&pictures.picture_key(source)))
             .missing_image(MissingImage::AltText)
             .image_frame(move |picture, frame| {
                 let look = frames.clone();
@@ -378,8 +421,8 @@ impl Painter<'_> {
                     picture = picture.max_w(width);
                 }
                 picture.on_press(move |app: &mut App, tx: &mut Tx| match &link {
-                    Some(href) => open::follow(app, tx, &look.key, look.thread.as_ref(), href),
-                    None => open::enlarge(app, tx, look.thread.as_ref(), &source, &alt),
+                    Some(href) => open::follow(app, tx, &look, href),
+                    None => open::enlarge(app, tx, &look, &source, &alt),
                 })
             })
     }
@@ -425,6 +468,54 @@ impl Painter<'_> {
             });
         let body = col().w_full().pl(18.0).py(4.0).child(self.parts(&details.body, growing));
         col().w_full().child(head).child(t3_ui::motion::expand("body", open, body))
+    }
+
+    /// A picture or a video, or a link to it while nobody knows which it is.
+    fn attached(&self, attached: &Attached) -> El {
+        let Attached { url, label, is_video } = attached;
+        let (app, key) = (self.app, self.look.picture_key(url));
+        if let Some(player) = app.try_get::<VideoPlayer>()
+            && (*is_video || self.look.media.is_video(&key))
+        {
+            let signed = self.page.as_ref().and_then(|page| {
+                let (resource, _) = attached::asked(page, url)?;
+                Some((page.environment.into(), resource))
+            });
+            return (player.0)(app, &Video { name: label, url, signed });
+        }
+        if self.look.media.get(&key).is_some() {
+            let picture = format!("![{}](<{url}>)", escape(label));
+            return self
+                .wire(Markdown::new(picture), PICTURE)
+                .style(self.prose.clone())
+                .build(&app.kit);
+        }
+        let c = &app.colors;
+        let host = links::web_host(url).unwrap_or_default();
+        let host = if host == "github.com" { "GitHub" } else { host };
+        let words = match label.as_str() {
+            "" => format!("{} {host}", t!(app, "Open attachment on")),
+            label => label.to_owned(),
+        };
+        let (url, thread) = (url.clone(), self.look.thread.clone());
+        row()
+            .w_full()
+            .gap(8.0)
+            .px(12.0)
+            .py(8.0)
+            .items_center()
+            .radius(8.0)
+            .fill(c.surface)
+            .hover_fill(c.row_highlight)
+            .role("link")
+            .label(words.clone())
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(1.5, 0.0, c.focus)
+            .on_press(move |app: &mut App, tx: &mut Tx| open::web(app, tx, thread.as_ref(), &url))
+            .child(t3_ui::icon(Icon::Paperclip, 14.0).color(c.text_muted))
+            .child(text(words).font(font::BODY).color(c.text).truncate().grow(1.0).w(0.0))
+            .child(t3_ui::icon(Icon::ExternalLink, 12.0).color(c.text_muted))
     }
 
     fn alert(&self, alert: &Alert, growing: bool) -> El {

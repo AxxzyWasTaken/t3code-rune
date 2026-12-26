@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 use t3_core::{App, RpcError, ThreadRef};
 use t3_prefs::{t, tr};
 
+use t3_documents::Html;
+
 use crate::archive::{self, Archive};
 use crate::asset::{self, Failure, MB, Purpose};
 use crate::kind::Kind;
@@ -57,14 +59,19 @@ pub fn load(app: &mut App, tx: &mut Tx, key: &FileKey, thread: &ThreadRef) {
     file.request += 1;
     let (request, kind) = (file.request, file.kind);
     files.make_room();
-    let Some(grants) = files.grants.get(&key.environment).copied() else {
+    let Some(may_read) = files.may_read(key) else {
         return check_access(app, tx, key);
     };
-    if !grants.read {
+    if !may_read {
         let message = t(app, "This connection cannot read host files.", &[]);
         return fail(app, key, request, Failed { message, fixed: true, ..Failed::default() });
     }
-    if kind.is_text() { read(app, key, request) } else { address(app, key, request, kind) }
+    match kind {
+        // Only its bytes tell what a file with an unknown name holds.
+        Kind::Text if key.attachment.is_some() => address(app, key, request, Kind::Binary),
+        kind if kind.is_text() && key.attachment.is_none() => read(app, key, request),
+        kind => address(app, key, request, kind),
+    }
 }
 
 /// Reads every open file of this server once it is known what the connection may do.
@@ -79,8 +86,9 @@ fn check_access(app: &mut App, _tx: &mut Tx, key: &FileKey) {
         let files = app.get_mut::<Files>();
         files.asking_grants.remove(&environment);
         files.grants.insert(environment.clone(), grants);
-        let waiting =
-            files.open.iter().filter(|(key, file)| key.environment == environment && file.loading);
+        let waiting = files.open.iter().filter(|(key, file)| {
+            key.environment == environment && key.attachment.is_none() && file.loading
+        });
         let waiting: Vec<_> =
             waiting.map(|(key, file)| (key.clone(), file.thread.clone())).collect();
         for (key, thread) in waiting {
@@ -221,6 +229,7 @@ impl TextFile {
             commenting: None,
             moves: 0,
             table: None,
+            page: None,
         }
     }
 
@@ -290,6 +299,7 @@ enum Fetched {
     Bytes(Vec<u8>),
     Font(Vec<u8>),
     Text(String, u64),
+    Page(String, u64, Html),
     Large(LargeText),
     Archive(Archive, u64),
     Database(Arc<[u8]>, Vec<sqlite::Table>, Option<sqlite::Rows>),
@@ -312,6 +322,7 @@ fn fetch(app: &mut App, key: &FileKey, request: u64, kind: Kind, url: String, an
     let limit = match kind {
         _ if any_size => u64::MAX - 1,
         Kind::Text => large::LIMIT,
+        _ if key.attachment.is_some() && Kind::of(&key.path).is_text() => large::LIMIT,
         Kind::Image => IMAGE_LIMIT,
         Kind::Font => FONT_LIMIT,
         Kind::Document if key.path.ends_with(".ipynb") || key.path.ends_with(".rtf") => {
@@ -321,13 +332,16 @@ fn fetch(app: &mut App, key: &FileKey, request: u64, kind: Kind, url: String, an
         _ => archive::MAX_BYTES,
     };
     let name = key.name().to_owned();
+    let editor_limit = if key.attachment.is_some() { MB as usize } else { EDITOR_LIMIT };
     let key = key.clone();
-    let work = move |bytes: Vec<u8>| read_bytes(kind, &name, bytes);
+    let work = move |bytes: Vec<u8>| read_bytes(kind, &name, bytes, editor_limit);
     asset::download(app, url, limit, work, move |app, tx, result| match result {
         Ok(fetched) => show_fetched(app, tx, &key, request, kind, fetched),
         Err(Failure::TooLarge(size)) => {
             let message = t(app, "This file is too large to preview.", &[]);
-            let failed = Failed { message, size, too_large: true, ..Failed::default() };
+            // Save still streams the original. Never buffer a multi-gigabyte attachment.
+            let fixed = key.attachment.is_some();
+            let failed = Failed { message, size, too_large: true, fixed, ..Failed::default() };
             // The start of a long text is already on screen and says it is only that.
             match current(app, &key, request) {
                 Some(file) if matches!(file.content, Content::Text(_)) => file.loading = false,
@@ -336,7 +350,7 @@ fn fetch(app: &mut App, key: &FileKey, request: u64, kind: Kind, url: String, an
         }
         Err(Failure::Message(_)) => {
             let message = match kind {
-                Kind::Image => "Unable to load workspace image.",
+                Kind::Image if key.attachment.is_none() => "Unable to load workspace image.",
                 _ => "The file could not be loaded. Close it and try again.",
             };
             let message = t(app, message, &[]);
@@ -345,7 +359,7 @@ fn fetch(app: &mut App, key: &FileKey, request: u64, kind: Kind, url: String, an
     });
 }
 
-fn read_bytes(kind: Kind, name: &str, bytes: Vec<u8>) -> Fetched {
+fn read_bytes(kind: Kind, name: &str, bytes: Vec<u8>, editor_limit: usize) -> Fetched {
     let size = bytes.len() as u64;
     match kind {
         Kind::Image | Kind::Document => return Fetched::Bytes(bytes),
@@ -372,7 +386,14 @@ fn read_bytes(kind: Kind, name: &str, bytes: Vec<u8>) -> Fetched {
         };
     }
     match text::decode(&bytes) {
-        Ok(text) if text.len() <= EDITOR_LIMIT => Fetched::Text(text, size),
+        Ok(text) if text.len() <= editor_limit => {
+            if kind == Kind::Html
+                && let Some(page) = Html::read(&bytes)
+            {
+                return Fetched::Page(text, size, page);
+            }
+            Fetched::Text(text, size)
+        }
         Ok(text) => match LargeText::new(text, size) {
             Ok(text) => Fetched::Large(text),
             Err(message) => Fetched::Failed(message),
@@ -429,8 +450,15 @@ fn show_fetched(
                 }
                 return crate::find::refresh(app, tx, key);
             }
+            let is_table = file.kind == Kind::Table;
             let mut text = TextFile::new(full, bytes);
             text.read_only = true;
+            text.table = is_table.then(|| text.edit.text.as_bytes().into());
+            Content::Text(Box::new(text))
+        }
+        Fetched::Page(full, bytes, page) => {
+            let text = TextFile::new(full, bytes);
+            let text = TextFile { read_only: true, page: Some(page), ..text };
             Content::Text(Box::new(text))
         }
         Fetched::Large(text) => Content::Large(text),

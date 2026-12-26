@@ -15,7 +15,7 @@ use t3_core::{App, ThreadRef};
 use crate::detail::DetailEvent;
 use crate::shell::ShellEvent;
 use crate::wire::{Id, Timestamp, utf16_len};
-use crate::{DetailChanged, Store};
+use crate::{DetailChanged, ShellChanged, Store};
 
 pub const ENVIRONMENT: &str = "fixtures";
 
@@ -60,6 +60,34 @@ pub fn fill(app: &mut App) -> Fixtures {
         }
     }
     shown
+}
+
+/// Changes fields of a thread's row, as the server would.
+pub fn patch(app: &mut App, tx: &mut Tx, thread: &str, patch: Value) {
+    let store = app.get_mut::<Store>();
+    let Some(shell) = store.environments.get_mut(ENVIRONMENT) else { return };
+    let event = json!({
+        "kind": "thread.patched",
+        "location": "active",
+        "sequence": shell.sequence() + 1,
+        "threadId": thread,
+        "patch": patch,
+    });
+    if let Some(event) = ShellEvent::read(event) {
+        shell.apply([event]);
+        app.emit(tx, ShellChanged(ENVIRONMENT.into()));
+    }
+}
+
+/// Ends the turn in the conversation, independently of the sidebar update.
+pub fn finish_turn(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
+    let Some(open) = app.get_mut::<Store>().details.get_mut(thread) else { return };
+    for run in open.detail.runs.iter_mut().filter(|run| run.status.is_active()) {
+        run.status = crate::Status::Completed;
+        run.completed_at = Some(Timestamp::now());
+    }
+    open.detail.revision = crate::next_revision();
+    app.emit(tx, DetailChanged(thread.clone()));
 }
 
 /// Closes a request of the asking thread, as its answer would.

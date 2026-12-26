@@ -13,7 +13,7 @@ pub fn open_link(app: &mut App, tx: &mut Tx, thread: &ThreadRef, message: &Value
     let wanted = &message["params"];
     let url = wanted["url"].as_str().filter(|url| is_web(url))?;
     if wanted["metaKey"] == true || wanted["ctrlKey"] == true {
-        t3_ui::open_link(app, tx, url);
+        t3_port_forward::open_link(app, tx, &thread.environment, url);
     } else {
         t3_markdown::open_address(app, tx, thread, url);
     }

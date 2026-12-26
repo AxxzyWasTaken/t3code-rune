@@ -402,6 +402,13 @@ pub fn reveal(app: &mut App, tx: &mut Tx, root: &Root, target: &str) {
     remember_open(app, root);
 }
 
+/// Brings the row the cursor is on into view.
+pub fn show_cursor(app: &App, tx: &mut Tx, root: &Root) {
+    if let Some(row) = browser(app, root).and_then(Browser::cursor_row) {
+        tx.scroll_center_in(crate::view::SCROLLER, &*row.key);
+    }
+}
+
 /// Goes to the revealed path if its row is there by now.
 pub fn finish_reveal(app: &mut App, tx: &mut Tx, root: &Root) {
     let Some(browser) = browser_mut(app, root) else { return };
