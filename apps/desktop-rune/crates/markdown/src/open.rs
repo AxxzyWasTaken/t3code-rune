@@ -11,10 +11,10 @@ use t3_prefs::t;
 use t3_ui::{Icon, Menu, MenuItem, Toast};
 
 use crate::links::{self, Change, Target};
-use crate::media;
 use crate::paths::{self, FileLink};
 use crate::state::{LinkMenu, State, Viewer};
 use crate::style;
+use crate::view::Look;
 
 const LINK_MENU: &str = "markdown-link";
 /// How wide an enlarged diagram may spread before it is laid out in more rows.
@@ -34,7 +34,8 @@ pub fn root(app: &App, thread: Option<&ThreadRef>) -> Option<String> {
     })
 }
 
-pub fn follow(app: &mut App, tx: &mut Tx, key: &str, thread: Option<&ThreadRef>, href: &str) {
+pub fn follow(app: &mut App, tx: &mut Tx, look: &Look, href: &str) {
+    let thread = look.thread.as_ref();
     match links::target(href) {
         Target::File(file) | Target::NamedFile(file) => {
             let Some(thread) = thread else { return };
@@ -43,8 +44,8 @@ pub fn follow(app: &mut App, tx: &mut Tx, key: &str, thread: Option<&ThreadRef>,
             show(app, tx, thread, Panel::File { path, line: file.line });
         }
         Target::Thread(thread) => app.emit(tx, Navigate(Route::Thread(thread))),
-        Target::Image(source) => enlarge(app, tx, thread, &source, ""),
-        Target::Fragment(name) => tx.scroll_into_view(place(key, &name)),
+        Target::Image(source) => enlarge(app, tx, look, &source, ""),
+        Target::Fragment(name) => tx.scroll_into_view(place(&look.key, &name)),
         Target::Web(url) => web(app, tx, thread, &url),
     }
 }
@@ -102,14 +103,21 @@ pub fn place(key: &str, name: &str) -> String {
     format!("{key}#{}", name.to_lowercase())
 }
 
-pub fn enlarge(app: &mut App, tx: &mut Tx, thread: Option<&ThreadRef>, source: &str, alt: &str) {
-    let Some(image) = app.get::<State>().media.get(&media::picture_key(source, thread)) else {
+pub fn enlarge(app: &mut App, tx: &mut Tx, look: &Look, source: &str, alt: &str) {
+    let thread = look.thread.as_ref();
+    let key = look.picture_key(source);
+    let Some(image) = look.media.get(&key) else {
         return;
     };
     let Some(from) = links::image_source(source, root(app, thread).as_deref()) else { return };
     let file = from.file_name();
     let name = if file.is_empty() { alt.to_owned() } else { file };
-    app.emit(tx, OpenPicture { thread: thread.cloned(), name, from, image });
+    let picture = OpenPicture { thread: thread.cloned(), name, from, image };
+    if let Some((environment, resource)) = look.media.upload(&key) {
+        app.emit(tx, crate::OpenUpload { picture, environment, resource });
+    } else {
+        app.emit(tx, picture);
+    }
 }
 
 pub fn enlarge_diagram(app: &mut App, diagram: String) {

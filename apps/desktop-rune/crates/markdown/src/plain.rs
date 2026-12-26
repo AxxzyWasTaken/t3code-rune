@@ -50,6 +50,7 @@ fn parts(parts_of: &[Part], out: &mut Vec<String>) {
                 parts(&details.body, out);
             }
             Part::Alert(alert) => parts(&alert.body, out),
+            Part::Attached(attached) => out.push(attached.url.clone()),
         }
     }
     out.retain(|text| !text.is_empty());

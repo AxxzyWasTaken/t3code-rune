@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use t3_core::ThreadRef;
 use t3_core::intent::PictureSource;
 
+use crate::attached;
 use crate::emoji;
 use crate::html::{self, Tag, Token};
 use crate::links::{self, ThreadLink, Written};
@@ -152,6 +153,9 @@ impl Writer<'_, '_> {
                                 | "svg",
                                 _,
                             ) => {
+                                break Stop::Block(tag, &rest[end..]);
+                            }
+                            ("video", false) if self.rules.page.is_some() && !self.in_table => {
                                 break Stop::Block(tag, &rest[end..]);
                             }
                             ("a", false) => {
@@ -471,10 +475,11 @@ impl Writer<'_, '_> {
 
     fn link(&mut self, words: &str, href: &str, out: &mut String) {
         if let Some((source, alt)) = only_image(words) {
-            let placed = self.placed(&source);
-            self.found.image_links.insert(placed.into_owned(), href.to_owned());
+            let placed = self.placed(&self.on_page(&source)).into_owned();
+            self.found.image_links.insert(placed, self.on_page(href).into_owned());
             return self.image(&alt, &source, out);
         }
+        let href = &*self.on_page(href);
         match links::read(href) {
             Written::File(_) if !self.rules.files => out.push_str(words),
             Written::File(file)
@@ -493,6 +498,11 @@ impl Writer<'_, '_> {
             }
             Written::Blocked => out.push_str(words),
         }
+    }
+
+    /// An address in a page, made absolute when it was written against its host.
+    fn on_page<'s>(&self, address: &'s str) -> Cow<'s, str> {
+        self.rules.page.map_or(Cow::Borrowed(address), |page| attached::placed(&page, address))
     }
 
     /// An image source, made absolute when it was written against the file's folder.
@@ -563,8 +573,12 @@ impl Writer<'_, '_> {
             let alt = if alt.trim().is_empty() { "Video" } else { alt };
             return self.link(alt, source, out);
         }
-        let source = &*self.placed(source);
-        if links::image_source(source, self.rules.root).is_none() {
+        let source = self.on_page(source);
+        let source = &*self.placed(&source);
+        // A picture in the repository is not one in this thread's folder.
+        let elsewhere =
+            |from| self.rules.page.is_some() && matches!(from, PictureSource::Host { .. });
+        if links::image_source(source, self.rules.root).is_none_or(elsewhere) {
             return out.push_str(alt);
         }
         if !self.found.images.iter().any(|known| known == source) {
@@ -657,6 +671,11 @@ impl Writer<'_, '_> {
                     self.image(&escape(&tag.attribute("alt").unwrap_or_default()), &source, out);
                 }
             }
+            ("video" | "source", false) if self.rules.page.is_some() => {
+                if let Some(source) = tag.attribute("src") {
+                    self.image("", &source, out);
+                }
+            }
             ("input", _) if tag.attribute("type").as_deref() == Some("checkbox") => {
                 self.mark(out);
                 out.push_str(if tag.attribute("checked").is_some() { "[x] " } else { "[ ] " });
@@ -736,14 +755,14 @@ fn closing_run(text: &str, run: usize) -> Option<usize> {
     None
 }
 
-enum Read<'a> {
+pub enum Read<'a> {
     Link { label: &'a str, href: String, end: usize },
     Unfinished,
     Not,
 }
 
 /// Reads `[words](destination "title")` at the start of `text`.
-fn read_link(text: &str) -> Read<'_> {
+pub fn read_link(text: &str) -> Read<'_> {
     let bytes = text.as_bytes();
     let (mut depth, mut at) = (0, 0);
     let close = loop {

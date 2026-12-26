@@ -27,6 +27,7 @@ fn written(parts: &[Part]) -> String {
             format!("<{}:{}>\n{}</>\n", details.summary, details.open, written(&details.body))
         }
         Part::Alert(alert) => format!("<{:?}>\n{}</>\n", alert.kind, written(&alert.body)),
+        Part::Attached(it) => format!("<{} {} {}>\n", it.is_video, it.label, it.url),
     };
     parts.iter().map(each).collect()
 }
@@ -117,6 +118,7 @@ fn a_growing_message_only_grows() {
                 Part::Text(piece) => out.push((piece.epoch, piece.text.clone())),
                 Part::Details(details) => pieces(&details.body, out),
                 Part::Alert(alert) => pieces(&alert.body, out),
+                Part::Attached(_) => {}
             }
         }
     }
@@ -240,4 +242,31 @@ fn hosts_that_link_nothing_keep_their_text() {
 #[test]
 fn a_chat_message_has_no_references() {
     reads("#12 by @ada in abcdef1 :tada:", "#12 by @ada in abcdef1 :tada:");
+}
+
+#[test]
+fn a_page_shows_uploads_between_its_paragraphs() {
+    let github = |text: &str, expected: &str| {
+        page_reads("github", "https://github.com/acme/web/pull/8", text, expected);
+    };
+    let upload = "https://github.com/user-attachments/assets/6f";
+    let text =
+        format!("Before\n{upload}\nafter `x\n{upload}` end\n\n```\n{upload}\n```\n- {upload}");
+    let expected = text.replacen(&format!("\n{upload}"), &format!("\n\n<false  {upload}>"), 1);
+    github(&text, &expected);
+    github("https://a.dev/shot.png", "![](<https://a.dev/shot.png>)");
+    github("<img alt=\"A\" src=\"../raw/main/a.png\">", "![A](<~/web/raw/main/a.png>)");
+    github("![Local](docs/a.png)", "Local");
+    github("<video src=\"file:///private/clip.mp4\"></video>\nrest", "rest");
+    github("<code>open\nhttps://a.dev/a.mp4\n</code>", "`open\nhttps://a.dev/a.mp4\n`");
+    github("    https://a.dev/a.mp4", "    https://a.dev/a.mp4");
+    github(
+        "<video controls\n src=\"https://a.dev/a\">\n</video>\n<video>\n<source src='https://a.dev/b'>\nNo video.\n</video>\nend",
+        "<true  https://a.dev/a>\n<true  https://a.dev/b>\nend",
+    );
+    github("<video src=\"https://a.dev/a\" />\n\nrest", "<true  https://a.dev/a>\nrest");
+    github(
+        "<table><tr><td>Now</td><td><video src=\"https://a.dev/a.mp4\"></video></td></tr></table>",
+        "|  |  |\n| --- | --- |\n| Now | [Video](<https://a.dev/a.mp4>) |",
+    );
 }

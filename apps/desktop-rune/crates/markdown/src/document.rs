@@ -9,6 +9,7 @@ use lines::{
     alert_kind, fence_info, floor, line_prefix, longest_run, margin, may_be_mark, starts_block,
 };
 
+use crate::attached::{self, Attached, Line};
 use crate::html::{self, Tag, Token};
 use crate::inline::{Carried, Found, Rules, Stop, Writer, escape};
 
@@ -18,6 +19,7 @@ pub enum Part {
     Text(Piece),
     Details(Details),
     Alert(Alert),
+    Attached(Attached),
 }
 
 /// How long a run gets before the next paragraph, heading or fence starts another. Finished runs
@@ -102,6 +104,7 @@ enum Kind {
     Summary,
     Table,
     Pre,
+    Video,
     Dropped(&'static str),
 }
 
@@ -113,6 +116,7 @@ impl Kind {
             Kind::Summary => "</summary",
             Kind::Table => "</table",
             Kind::Pre => "</pre",
+            Kind::Video => "</video",
             Kind::Dropped(end) => end,
         }
     }
@@ -386,6 +390,10 @@ impl Doc {
     }
 
     fn emit_blank(&mut self) {
+        // Nothing has begun yet that a blank line could end.
+        if let Some(Part::Attached(_)) = tail(&mut self.parts).last() {
+            return;
+        }
         let piece = self.piece();
         piece.text.push('\n');
         piece.settled = piece.text.len();
@@ -506,6 +514,21 @@ impl Doc {
             }
         }
 
+        if let Some(page) = rules.page.filter(|_| !quoted && !marked) {
+            match attached::line(&page, content) {
+                Some(Line::Other(attached)) => return self.attach(attached),
+                Some(Line::Picture) => {
+                    let words = content.trim().trim_start_matches('<').trim_end_matches('>');
+                    let words = if words.starts_with('[') {
+                        words.to_owned()
+                    } else {
+                        format!("[]({words})")
+                    };
+                    return self.text_line(&format!("!{words}"), false, rules);
+                }
+                None => {}
+            }
+        }
         if content.starts_with('<') && !quoted && !marked {
             prefix = "";
             if starts_block(content) && !partial {
@@ -550,6 +573,15 @@ impl Doc {
                 self.mode = Mode::Html(kind, format!("{rest}\n"));
             }
         }
+    }
+
+    /// Puts a video, or what may be one, between what is before it and after it.
+    fn attach(&mut self, attached: Attached) {
+        self.part_paragraph();
+        if !attached.is_video {
+            self.found.images.push(attached.url.clone());
+        }
+        tail(&mut self.parts).push(Part::Attached(attached));
     }
 
     fn note_text(&mut self, text: &str, rules: &Rules<'_>) {
@@ -622,13 +654,29 @@ impl Doc {
             ("summary", false) => Some(Kind::Summary),
             ("table", false) => Some(Kind::Table),
             ("pre", false) => Some(Kind::Pre),
+            ("video", false) => Some(Kind::Video),
             ("script", false) => Some(Kind::Dropped("</script")),
             ("style", false) => Some(Kind::Dropped("</style")),
             ("svg", false) => Some(Kind::Dropped("</svg")),
             _ => None,
         };
-        if let Some(kind) = kind {
-            self.mode = Mode::Html(kind, String::new());
+        // One that nothing closes would take the rest of the text with it.
+        let is_open = |kind: &Kind| {
+            *kind != Kind::Video || {
+                let end = kind.end();
+                after.to_ascii_lowercase().contains(end)
+                    || rules.paragraph().any(|line| line.to_ascii_lowercase().contains(end))
+            }
+        };
+        let source = tag.attribute("src").filter(|_| kind == Some(Kind::Video));
+        let source = source.map(|source| format!("<source src=\"{source}\">")).unwrap_or_default();
+        if kind.is_some_and(|kind| !is_open(&kind)) {
+            self.block(Kind::Video, &source, rules);
+            if !after.trim().is_empty() {
+                self.text_line(after.trim(), false, rules);
+            }
+        } else if let Some(kind) = kind {
+            self.mode = Mode::Html(kind, source);
             self.line(after, false, rules);
         } else if !after.trim().is_empty() {
             self.text_line(after.trim(), false, rules);
@@ -697,6 +745,27 @@ impl Doc {
                 self.piece().fence_count += 1;
                 self.emit(&format!("{marks}{language}\n{code}\n{marks}\n"), false);
             }
+            Kind::Video => {
+                let mut rest = inner;
+                let source = loop {
+                    let Some(at) = rest.find('<') else { break None };
+                    let (end, source) = match html::token(&rest[at..]) {
+                        Token::Tag(tag) => (tag.end, tag.attribute("src")),
+                        Token::Comment(end) => (end, None),
+                        _ => (1, None),
+                    };
+                    if source.is_some() {
+                        break source;
+                    }
+                    rest = &rest[at + end..];
+                };
+                if let Some((page, source)) = rules.page.zip(source) {
+                    let url = attached::placed(&page, &source).into_owned();
+                    if crate::links::web_host(&url).is_some() {
+                        self.attach(Attached { url, label: String::new(), is_video: true });
+                    }
+                }
+            }
             Kind::Tag | Kind::Comment | Kind::Dropped(_) => {}
         }
     }
@@ -763,7 +832,7 @@ fn address(parts: &mut [Part], line: &str, growing: bool) {
                 piece.text.push_str(&format!("\n{line}\n"));
                 piece.settled = piece.text.len();
             }
-            Part::Text(_) => {}
+            Part::Text(_) | Part::Attached(_) => {}
             Part::Details(details) => address(&mut details.body, line, growing && index == last),
             Part::Alert(alert) => address(&mut alert.body, line, growing && index == last),
         }
@@ -809,6 +878,7 @@ fn check(parts: &mut [Part], epoch: &mut u64) {
             }
             Part::Details(details) => check(&mut details.body, epoch),
             Part::Alert(alert) => check(&mut alert.body, epoch),
+            Part::Attached(_) => {}
         }
     }
 }

@@ -1,5 +1,6 @@
 //! Streaming chat markdown: code blocks, tables, file links, media, math and mermaid.
 
+mod attached;
 mod chips;
 mod code;
 mod document;
@@ -20,13 +21,14 @@ mod style;
 mod table;
 mod view;
 
-pub use media::written_out;
+pub use attached::{Video, VideoPlayer};
+pub use media::{OpenUpload, written_out};
 pub use page::Page;
 pub use plain::{comment_preview, plain_text};
 use rune::{Cx, El, Tx};
 use state::State;
 pub use style::code_fill;
-use t3_core::intent::Navigate;
+use t3_core::intent::{Connected, Navigate};
 use t3_core::{App, Route, Slot, ThreadRef};
 use t3_thread_find::Marks;
 use view::Source;
@@ -34,6 +36,7 @@ use view::Source;
 pub fn register(app: &mut App) {
     let state = State::new(app);
     app.insert(state);
+    app.on::<Connected>(|app, _, _| media::reconnected(app));
     app.fill(Slot::Overlay("markdown"), open::overlay);
 }
 

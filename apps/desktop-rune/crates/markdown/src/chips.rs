@@ -5,7 +5,7 @@ use rune_kit::{InlineBoxItem, InlineDecorations, InlineTextCtx};
 use t3_ui::Icon;
 
 use crate::links::{self, Target};
-use crate::media::{icon_key, picture_key};
+use crate::media::icon_key;
 use crate::open::place;
 use crate::view::Look;
 
@@ -71,7 +71,7 @@ fn site(look: &Look, url: &str) -> Option<El> {
 }
 
 fn thumbnail(look: &Look, source: &str) -> Option<(InlineBox, El)> {
-    let image = look.media.get(&picture_key(source, look.thread.as_ref()))?;
+    let image = look.media.get(&look.picture_key(source))?;
     let [w, h] = image.size()?.map(|side| side.max(1) as f32);
     let scale = (THUMB[0] / w).min(THUMB[1] / h).min(1.0);
     let (w, h) = (w * scale, h * scale);

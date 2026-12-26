@@ -19,6 +19,7 @@ mod actions;
 mod attachments;
 mod chips;
 mod folds;
+mod inline;
 mod media;
 mod media_menu;
 mod note;
@@ -52,10 +53,13 @@ pub fn register(app: &mut App) {
     app.insert(viewer::Viewer::default());
     app.insert(actions::Edits::default());
     app.insert(Folds::default());
+    app.insert(t3_markdown::VideoPlayer(inline::video));
+    app.insert(inline::Playing::default());
     app.fill(Slot::Overlay("media-viewer"), viewer::overlay);
     app.fill(Slot::Overlay("edit-from-here"), actions::overlay);
     app.on::<Connected>(|app, _, Connected(environment)| media::reconnected(app, environment));
     app.on::<OpenPicture>(viewer::open_picture);
+    app.on::<t3_markdown::OpenUpload>(viewer::open_upload);
     app.on::<DetailChanged>(|app, tx, DetailChanged(thread)| {
         actions::settle(app, tx, Some(thread));
     });
