@@ -11,6 +11,7 @@ use rune::{
 use t3_core::{App, Route, ThreadRef, intent};
 use t3_prefs::client::{self, ChatWidth};
 use t3_prefs::{keys, now_ms, t, tr};
+use t3_settings_system::read_aloud;
 use t3_store::Store;
 use t3_ui::{Button, ButtonKind, ButtonSize, Icon, font, icon, motion, separator};
 
@@ -132,6 +133,7 @@ fn surface(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> El {
         ))
         .child(part(app, cx, thread, "limits", limits::banner(app, thread)))
         .child(part(app, cx, thread, "clone", clones::banner(app, thread)))
+        .child(part(app, cx, thread, "read-aloud", read_aloud::bar(app, thread)))
         .child(part(app, cx, thread, "queued", queued))
         .child(part(app, cx, thread, "notice", notice(app, thread)))
         .children(answer_or_editor(app, cx, thread))

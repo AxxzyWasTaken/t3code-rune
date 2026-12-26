@@ -4,6 +4,7 @@ use rune::{El, row, text};
 use t3_core::intent::AddContext;
 use t3_core::{App, ThreadRef};
 use t3_prefs::{now_ms, t, tr};
+use t3_settings_system::read_aloud;
 use t3_store::{Item, Status, Store};
 use t3_timeline_user::select::excerpt;
 use t3_ui::{Button, ButtonKind, ButtonSize, Icon, font, motion};
@@ -74,6 +75,11 @@ pub fn footer(app: &App, thread: &ThreadRef, of: &Row, item: &Item, shown: Shown
             })
             .build(app)
     });
+    let aloud = (has_text && !item.is_streaming()).then(|| {
+        let (of, id) = (thread.clone(), item.id.clone());
+        read_aloud::button(app, thread, &item.id, move |app| text_of(app, &of, &id))
+    });
+    let aloud = aloud.flatten();
     let badge =
         (item.status != Status::Completed && !item.is_streaming()).then(|| ended(app, item.status));
     let words = tr(app);
@@ -82,6 +88,7 @@ pub fn footer(app: &App, thread: &ThreadRef, of: &Row, item: &Item, shown: Shown
         .color(c.text_faint)
         .help(words.full_time(item.updated_at.0));
     let actions = row().ml(-5.0).gap(2.0).children(copy).children(fork).children(reply);
+    let actions = actions.children(aloud);
     let line = row().min_h(24.0).gap(8.0).center_y().children(badge).child(actions).child(time);
     match shown {
         Shown::Always => line,

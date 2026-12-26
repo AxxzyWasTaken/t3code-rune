@@ -1,10 +1,11 @@
 //! Reading replies aloud, through the voice chosen in Voice settings.
 //!
 //! ```ignore
-//! row().children(read_aloud::button(app, &message_id, markdown))  // under a reply
-//! col().children(read_aloud::bar(app))                            // above the composer
+//! row().children(read_aloud::button(app, &thread, &item, markdown))  // under a reply
+//! col().children(read_aloud::bar(app, &thread))                      // above the composer
 //! ```
 
+mod passage;
 mod player;
 mod spoken;
 
@@ -12,23 +13,26 @@ use std::collections::HashMap;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
-use rune::{El, Tx, el, row, text};
+use rune::{El, Live, Tx, el, row, text};
 use serde_json::json;
-use t3_core::App;
+use t3_core::{App, ThreadRef};
 use t3_prefs::client::{self, ReadAloudProvider};
 use t3_prefs::t;
-use t3_ui::{Button, ButtonSize, FieldSize, Icon, Select, Toast, font, toast};
+use t3_ui::{Button, ButtonKind, ButtonSize, FieldSize, Icon, Select, Toast, font, toast};
 
 use crate::http::{self, Body, Endpoint, LONG};
+pub use passage::Passage;
 use player::Control;
 pub use player::Status;
 
 pub const SPEEDS: [f64; 4] = [0.75, 1.0, 1.25, 1.5];
+/// How tall each bar of the waveform stands at full loudness, against the tallest.
+const BARS: [f32; 5] = [0.5, 0.8, 1.0, 0.8, 0.5];
 
 struct Reading {
     message: String,
     status: Status,
-    level: f32,
+    waveform: Waveform,
     /// Dropping it stops the reading.
     controls: Sender<Control>,
 }
@@ -52,14 +56,47 @@ pub fn enabled(app: &App) -> bool {
     on && settings.environment_id.is_some()
 }
 
+fn reading(app: &App) -> Option<&Reading> {
+    app.try_get::<Reader>()?.reading.as_ref()
+}
+
 /// What is happening with this message, or `None` when it is not being read.
 pub fn status(app: &App, message: &str) -> Option<Status> {
-    let reading = app.get::<Reader>().reading.as_ref()?;
-    (reading.message == message).then_some(reading.status)
+    reading(app).filter(|reading| reading.message == message).map(|reading| reading.status)
+}
+
+/// What every message of a thread starts with here.
+fn of_thread(thread: &ThreadRef) -> String {
+    format!("{}/{}:", thread.environment, thread.thread)
+}
+
+fn reads_thread(app: &App, thread: &ThreadRef) -> bool {
+    reading(app).is_some_and(|reading| reading.message.starts_with(&of_thread(thread)))
+}
+
+/// Stops when the thread being read leaves the screen.
+pub fn leave_thread(app: &mut App, thread: &ThreadRef) {
+    if reads_thread(app, thread) {
+        stop(app);
+    }
+}
+
+/// Reads a reply from the paragraph with the selected words, or from its start when they are not
+/// found in it.
+pub fn read_from_here(
+    app: &mut App,
+    tx: &mut Tx,
+    thread: &ThreadRef,
+    item: &str,
+    markdown: &str,
+    passage: &Passage,
+) {
+    let from = passage.find(markdown).unwrap_or(0);
+    read_from(app, tx, &format!("{}{item}", of_thread(thread)), markdown, from);
 }
 
 /// Reads a reply, or stops, cancels or resumes the one being read, as its button says.
-pub fn toggle(app: &mut App, tx: &mut Tx, message: &str, markdown: &str) {
+fn toggle(app: &mut App, tx: &mut Tx, message: &str, markdown: &str) {
     match status(app, message) {
         None => read_from(app, tx, message, markdown, 0),
         Some(Status::Paused) => resume(app),
@@ -77,7 +114,7 @@ pub fn read_from(app: &mut App, tx: &mut Tx, message: &str, markdown: &str, from
         return failed(app, tx, why);
     };
     let blocks = spoken::blocks(markdown, settings.skip_code_blocks);
-    let start = blocks.iter().position(|block| block.source.end > from).unwrap_or(0);
+    let start = blocks.iter().position(|block| block.source.end > from).unwrap_or(blocks.len());
     let pieces = spoken::pieces(&blocks[start..], 400, 1_500);
     if pieces.is_empty() {
         return failed(app, tx, "There is no text to read.");
@@ -85,15 +122,14 @@ pub fn read_from(app: &mut App, tx: &mut Tx, message: &str, markdown: &str, from
     let reader = app.get_mut::<Reader>();
     reader.turn += 1;
     let turn = reader.turn;
-    let controls = player::read(endpoint, settings, pieces, move |event| {
+    let waveform = Waveform::default();
+    let bars = waveform.clone();
+    let show = move |level| bars.show(level);
+    let controls = player::read(endpoint, settings, pieces, show, move |event| {
         handle.update(move |app: &mut App, tx: &mut Tx| heard(app, tx, turn, event));
     });
-    app.get_mut::<Reader>().reading = Some(Reading {
-        message: message.to_owned(),
-        status: Status::Loading,
-        level: 0.0,
-        controls,
-    });
+    app.get_mut::<Reader>().reading =
+        Some(Reading { message: message.to_owned(), status: Status::Loading, waveform, controls });
 }
 
 fn heard(app: &mut App, tx: &mut Tx, turn: u64, event: player::Event) {
@@ -106,7 +142,6 @@ fn heard(app: &mut App, tx: &mut Tx, turn: u64, event: player::Event) {
     };
     match event {
         player::Event::Status(status) => reading.status = status,
-        player::Event::Level(level) => reading.level = level,
         player::Event::Done => reader.reading = None,
         player::Event::Failed(why) => {
             reader.reading = None;
@@ -121,7 +156,7 @@ fn failed(app: &mut App, tx: &mut Tx, why: &str) {
 }
 
 fn control(app: &App, control: Control) {
-    if let Some(reading) = &app.get::<Reader>().reading {
+    if let Some(reading) = reading(app) {
         _ = reading.controls.send(control);
     }
 }
@@ -163,24 +198,31 @@ pub fn warm(app: &mut App) {
     });
 }
 
-/// The button under a reply. `None` while reading aloud is off.
-pub fn button(app: &App, message: &str, markdown: impl Fn(&App) -> String + 'static) -> Option<El> {
+/// The button under a reply. `None` while reading aloud is off. The player above the composer shows
+/// what is being read; this only marks which reply.
+pub fn button(
+    app: &App,
+    thread: &ThreadRef,
+    item: &str,
+    markdown: impl Fn(&App) -> String + 'static,
+) -> Option<El> {
     if !enabled(app) {
         return None;
     }
-    let (label, icon) = match status(app, message) {
-        None => ("Read aloud", Icon::Volume2),
-        Some(Status::Loading) => ("Cancel speech generation", Icon::X),
-        Some(Status::Playing) => ("Stop reading", Icon::Square),
-        Some(Status::Paused) => ("Resume reading", Icon::Play),
+    let message = format!("{}{item}", of_thread(thread));
+    let status = status(app, &message);
+    let label = match status {
+        None => "Read aloud",
+        Some(Status::Loading | Status::Playing) => "Stop reading",
+        Some(Status::Paused) => "Resume reading",
     };
-    let label = t(app, label, &[]);
-    let message = message.to_owned();
-    let button = Button::icon(icon, label.clone())
-        .key(format!("read-aloud-{message}"))
-        .ghost()
+    let tip = if status == Some(Status::Loading) { "Cancel speech generation" } else { label };
+    let button = Button::icon(Icon::Volume2, t(app, label, &[]))
+        .key(format!("read-aloud:{item}"))
+        .kind(if status.is_some() { ButtonKind::Ghost } else { ButtonKind::GhostMuted })
         .size(ButtonSize::Xs)
-        .tooltip(label)
+        .pressed(status.is_some())
+        .tooltip(t(app, tip, &[]))
         .on_press(move |app: &mut App, tx: &mut Tx| {
             let markdown = markdown(app);
             toggle(app, tx, &message, &markdown);
@@ -188,9 +230,9 @@ pub fn button(app: &App, message: &str, markdown: impl Fn(&App) -> String + 'sta
     Some(button.build(app).on_hover(warm))
 }
 
-/// What is being read, how loud and how fast. `None` when nothing is.
-pub fn bar(app: &App) -> Option<El> {
-    let reading = app.get::<Reader>().reading.as_ref()?;
+/// What is being read in this thread, how loud and how fast. `None` when nothing is.
+pub fn bar(app: &App, thread: &ThreadRef) -> Option<El> {
+    let reading = reading(app).filter(|_| reads_thread(app, thread))?;
     let c = &app.colors;
     let paused = reading.status == Status::Paused;
     let small = |icon, label: &str, key: &str| {
@@ -213,7 +255,8 @@ pub fn bar(app: &App) -> Option<El> {
     let times = |speed: f64| format!("{speed}×");
     let mut speeds = Select::new("read-aloud-speed", t(app, "Read-aloud speed", &[]))
         .size(FieldSize::Compact)
-        .width(72.0);
+        .width(72.0)
+        .inline();
     for option in SPEEDS {
         speeds = speeds.option(option.to_string(), times(option));
     }
@@ -224,7 +267,6 @@ pub fn bar(app: &App) -> Option<El> {
                 control(app, Control::Speed(speed as f32));
             }
         });
-    let level = if paused { 0.0 } else { reading.level };
     Some(
         row()
             .key("read-aloud-bar")
@@ -238,7 +280,7 @@ pub fn bar(app: &App) -> Option<El> {
             .child(toggle.build(app))
             .child(text(t(app, state, &[])).font(font::SMALL).color(c.text_muted))
             .child(el().grow(1.0))
-            .child(waveform(app, level))
+            .child(reading.waveform.view(app))
             .child(speeds.build(app))
             .child(
                 small(Icon::Square, "Stop reading", "read-aloud-stop")
@@ -248,12 +290,30 @@ pub fn bar(app: &App) -> Option<El> {
     )
 }
 
-/// Bars that stand taller in the middle, all following one loudness.
-fn waveform(app: &App, level: f32) -> El {
-    let color = app.colors.text;
-    let bars = [0.5_f32, 0.8, 1.0, 0.8, 0.5].map(|shape| {
-        let height = 14.0 * (0.2 + 0.8 * level * shape);
-        el().w(2.0).h(height).radius(1.0).fill(color.alpha(0.3 + level * 0.55))
-    });
-    row().h(16.0).gap(2.0).items_center().children(bars)
+/// Bars that stand taller in the middle, all following one loudness. The player moves them itself,
+/// so the window is not drawn again for every sound.
+#[derive(Clone)]
+struct Waveform([Live<f32>; BARS.len()]);
+
+impl Default for Waveform {
+    fn default() -> Self {
+        Self(BARS.map(|_| Live::new(Self::height(0.0))))
+    }
+}
+
+impl Waveform {
+    fn height(level: f32) -> f32 {
+        14.0 * (0.2 + 0.8 * level)
+    }
+
+    fn show(&self, level: f32) {
+        for (bar, most) in self.0.iter().zip(BARS) {
+            bar.set(Self::height(level * most));
+        }
+    }
+
+    fn view(&self, app: &App) -> El {
+        let bar = |height| el().w(2.0).live_height(height).radius(1.0).fill(app.colors.text_muted);
+        row().h(16.0).gap(2.0).items_center().children(self.0.iter().map(bar))
+    }
 }

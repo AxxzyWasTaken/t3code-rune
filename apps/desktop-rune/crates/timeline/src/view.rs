@@ -4,12 +4,13 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use rune::{Cx, El, GrowthSpec, ScrollSpec, VisibleRows, col, el, row};
+use rune::{Cx, El, GrowthSpec, ScrollSpec, Tx, VisibleRows, col, el, row};
 use rune_kit::ScrollBar;
 use t3_core::{App, ChatPane, Route, ThreadRef};
 use t3_prefs::client::{self, ChatWidth, HtmlPreviewWidth};
 use t3_prefs::t;
 use t3_settings_appearance::library::themed;
+use t3_settings_system::read_aloud;
 use t3_store::{DetailState, Store};
 use t3_ui::{Button, ButtonKind, ButtonSize, Empty, Icon, motion};
 
@@ -205,6 +206,10 @@ fn list(
             near
         })
         .child(page)
+        .on_unmount({
+            let thread = thread.clone();
+            move |app: &mut App, _: &mut Tx| read_aloud::leave_thread(app, &thread)
+        })
         .scroll_bar(&app.kit)
 }
 

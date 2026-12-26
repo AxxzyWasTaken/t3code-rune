@@ -53,6 +53,7 @@ pub(crate) fn toggle(app: &App, player: &Player) {
         return;
     }
     hush(app);
+    t3_settings_system::read_aloud::pause(app);
     player.play();
     follow(app, player.clone());
 }
