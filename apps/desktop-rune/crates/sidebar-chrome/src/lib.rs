@@ -45,7 +45,7 @@ pub use search::{
 use t3_core::App;
 pub use top_bar::{HEIGHT as TOP_BAR_HEIGHT, content_inset, fit_bar, is_open, toggle};
 pub use undo::{UndoAction, show_undo, undo};
-pub use update::{AppUpdate, UpdateStage};
+pub use update::{AppUpdate, UpdateLine, UpdateStage, update_line};
 
 pub fn register(app: &mut App) {
     header::register(app);

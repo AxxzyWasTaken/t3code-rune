@@ -4450,6 +4450,7 @@ name = "t3-server-updates"
 version = "0.1.0"
 dependencies = [
  "rune",
+ "serde",
  "serde_json",
  "t3-backend",
  "t3-cloud",
@@ -4826,6 +4827,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "t3-update-everything"
+version = "0.1.0"
+dependencies = [
+ "rune",
+ "rune-kit",
+ "serde",
+ "serde_json",
+ "t3-backend",
+ "t3-cloud",
+ "t3-core",
+ "t3-desktop",
+ "t3-model-picker",
+ "t3-prefs",
+ "t3-server-updates",
+ "t3-settings-appearance",
+ "t3-settings-connections",
+ "t3-settings-general",
+ "t3-settings-providers",
+ "t3-sidebar-chrome",
+ "t3-store",
+ "t3-ui",
+ "tungstenite",
+]
+
+[[package]]
 name = "t3-usage"
 version = "0.1.0"
 dependencies = [
@@ -4964,6 +4990,7 @@ dependencies = [
  "t3-timeline-user",
  "t3-timeline-work",
  "t3-ui",
+ "t3-update-everything",
  "t3-usage",
  "t3-workflows",
  "t3-wrapped",

@@ -70,6 +70,8 @@ pub struct Updates {
     source: Option<Source>,
     release: Option<Release>,
     download: Option<Download>,
+    /// Whether the download ends in a question. One the person did not ask for waits in the sidebar.
+    asks: bool,
     /// Checks from before the last one are ignored.
     turn: u64,
 }
@@ -133,6 +135,7 @@ pub(crate) fn register(app: &mut App) {
         source: packaged,
         release: None,
         download: None,
+        asks: false,
         turn: 0,
     };
     #[cfg(target_os = "macos")]
@@ -341,8 +344,14 @@ pub fn download(app: &mut App, tx: &mut Tx) {
     fetch(app, tx, true);
 }
 
-/// Only a download the person `asked` for ends in a question. Another waits in the sidebar.
-fn fetch(app: &mut App, tx: &mut Tx, asked: bool) {
+/// Has the version on offer downloaded without a question at the end, for a run that asked before
+/// and calls [`install`] itself.
+pub fn prepare(app: &mut App, tx: &mut Tx) {
+    app.get_mut::<Updates>().asks = false;
+    fetch(app, tx, false);
+}
+
+fn fetch(app: &mut App, tx: &mut Tx, asks: bool) {
     let Some(handle) = app.handle.clone() else { return };
     let updates = app.get_mut::<Updates>();
     if updates.status != UpdateStatus::Available {
@@ -351,6 +360,7 @@ fn fetch(app: &mut App, tx: &mut Tx, asked: bool) {
     let (Some(release), kind) = (updates.release.clone(), updates.kind) else { return };
     updates.percent = 0;
     updates.message = None;
+    updates.asks = asks;
     change(app, tx, UpdateStatus::Downloading);
     let work = move || {
         let mut shown = 0;
@@ -365,14 +375,14 @@ fn fetch(app: &mut App, tx: &mut Tx, asked: bool) {
             }
         };
         let result = install::download(&release, kind, progress);
-        handle.update(move |app: &mut App, tx: &mut Tx| downloaded(app, tx, result, asked));
+        handle.update(move |app: &mut App, tx: &mut Tx| downloaded(app, tx, result));
     };
     if rune::task::spawn("update-download", work).is_err() {
-        downloaded(app, tx, Err("Could not start the download.".into()), asked);
+        downloaded(app, tx, Err("Could not start the download.".into()));
     }
 }
 
-fn downloaded(app: &mut App, tx: &mut Tx, result: Result<Download, String>, asked: bool) {
+fn downloaded(app: &mut App, tx: &mut Tx, result: Result<Download, String>) {
     let updates = app.get_mut::<Updates>();
     let status = match result {
         Ok(download) => {
@@ -385,7 +395,7 @@ fn downloaded(app: &mut App, tx: &mut Tx, result: Result<Download, String>, aske
         }
     };
     change(app, tx, status);
-    if status == UpdateStatus::Ready && asked {
+    if status == UpdateStatus::Ready && app.get::<Updates>().asks {
         prompt::ask_to_restart(app, tx);
     }
 }
@@ -433,6 +443,16 @@ pub fn set_automatic(app: &mut App, tx: &mut Tx, on: bool) {
     if on {
         fetch(app, tx, false);
     }
+}
+
+/// Shows an update as if it had got this far, for examples.
+#[doc(hidden)]
+pub fn pretend(app: &mut App, tx: &mut Tx, status: UpdateStatus, version: &str, percent: u8) {
+    let updates = app.get_mut::<Updates>();
+    (updates.version, updates.percent) = (Some(version.to_owned()), percent);
+    updates.message = None;
+    updates.kind = Kind::AppImage;
+    change(app, tx, status);
 }
 
 fn settings_file() -> PathBuf {

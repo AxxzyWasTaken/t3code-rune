@@ -22,9 +22,12 @@ pub use menu::keep_from_menu;
 pub use shortcut::{GlobalShortcut, listen as listen_everywhere};
 pub use snapshot::{capture_window, set_snapshot_target, snapshot_available, snapshot_problem};
 pub use sound::{Sound, play as play_sound};
+#[doc(hidden)]
+pub use updates::pretend as pretend_update;
 pub use updates::{
     UpdateChanged, UpdateStatus, Updates, check as check_for_updates, download as download_update,
-    install as install_update, set_automatic as set_automatic_updates, updates,
+    install as install_update, prepare as prepare_update, set_automatic as set_automatic_updates,
+    updates,
 };
 pub use window::{NAME, is_focused, reset_zoom, set_taskbar, zoom_in, zoom_out};
 

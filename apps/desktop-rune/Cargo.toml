@@ -55,6 +55,7 @@ t3-issues = { path = "crates/issues" }
 t3-bots = { path = "crates/bots" }
 t3-pets = { path = "crates/pets" }
 t3-workflows = { path = "crates/workflows" }
+t3-update-everything = { path = "crates/update-everything" }
 t3-usage = { path = "crates/usage" }
 t3-wrapped = { path = "crates/wrapped" }
 t3-machines = { path = "crates/machines" }

@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use rune::Tx;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use t3_backend::Phase;
 use t3_core::{App, EnvironmentId, RpcError, StreamEvent, Subscription};
@@ -32,6 +33,32 @@ pub enum Stage {
 pub enum Progress<'a> {
     Running(Stage),
     Failed(&'a str),
+}
+
+/// Emitted for every update as it goes on.
+pub struct UpdateMoved {
+    pub environment: EnvironmentId,
+    pub to: Moved,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Moved {
+    /// The new version is in place. The server gets there without this app.
+    Restarting,
+    Done,
+    Failed(String),
+    /// The person removed the server.
+    Gone,
+}
+
+/// An update that no longer needs this app, for a run that goes on after this app restarts.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HandedOff {
+    pub label: String,
+    pub target: String,
+    pub update_id: Option<String>,
+    /// When it left, in Unix milliseconds.
+    pub since: i64,
 }
 
 /// What the server agreed to.
@@ -64,6 +91,8 @@ pub(crate) struct Run {
     target: String,
     method: String,
     has_progress: bool,
+    /// Another place says how it goes, so there are no notices about it.
+    pub(crate) quiet: bool,
     stage: Stage,
     failure: Option<String>,
     is_asked: bool,
@@ -96,23 +125,36 @@ pub fn is_running(app: &App, environment: &str) -> bool {
 pub fn update(app: &mut App, tx: &mut Tx, environment: &EnvironmentId) {
     let Some(Offer::Update { closes_app }) = offer(app, environment) else { return };
     if !closes_app {
-        return start(app, tx, environment);
+        start(app, tx, environment, false);
+        return;
     }
     let words = "Update the T3 Code Rune desktop app that runs the {serverLabel}? It will close and relaunch on that machine.";
     let words = t(app, words, &[("serverLabel", label(app, environment).into())]);
     let environment = environment.clone();
-    ask(app, tx, words, move |app, tx| start(app, tx, &environment));
+    ask(app, tx, words, move |app, tx| {
+        start(app, tx, &environment, false);
+    });
+}
+
+/// [`update`] for a run that has asked and reports by itself. False when there is nothing to start.
+pub fn update_quietly(app: &mut App, tx: &mut Tx, environment: &EnvironmentId) -> bool {
+    start(app, tx, environment, true)
 }
 
 pub(crate) fn update_many(app: &mut App, tx: &mut Tx, all: Vec<EnvironmentId>) {
     let closes = |id: &&EnvironmentId| offer(app, id) == Some(Offer::Update { closes_app: true });
     let closing: Vec<String> = all.iter().filter(closes).map(|id| label(app, id)).collect();
+    let start_all = move |app: &mut App, tx: &mut Tx| {
+        for id in &all {
+            start(app, tx, id, false);
+        }
+    };
     if closing.is_empty() {
-        return all.iter().for_each(|id| start(app, tx, id));
+        return start_all(app, tx);
     }
     let words = "Update the T3 Code Rune desktop apps on {servers}? They will close and relaunch on those machines.";
     let words = t(app, words, &[("servers", closing.join(", ").into())]);
-    ask(app, tx, words, move |app, tx| all.iter().for_each(|id| start(app, tx, id)));
+    ask(app, tx, words, start_all);
 }
 
 fn ask(app: &mut App, tx: &mut Tx, words: String, then: impl Fn(&mut App, &mut Tx) + 'static) {
@@ -128,13 +170,13 @@ fn run<'a>(app: &'a mut App, environment: &str, id: u64) -> Option<&'a mut Run> 
     (run.id == id && run.failure.is_none()).then_some(run)
 }
 
-fn start(app: &mut App, tx: &mut Tx, environment: &EnvironmentId) {
+fn start(app: &mut App, tx: &mut Tx, environment: &EnvironmentId, quiet: bool) -> bool {
     if is_running(app, environment)
         || !matches!(offer(app, environment), Some(Offer::Update { .. }))
     {
-        return;
+        return false;
     }
-    let Some(from) = version_of(app, environment) else { return };
+    let Some(from) = version_of(app, environment) else { return false };
     let config = server::config(app, environment).and_then(|config| config.get("environment"));
     let method = config.and_then(|it| it["capabilities"]["serverSelfUpdate"].as_str());
     let method = method.unwrap_or_default().to_owned();
@@ -151,6 +193,7 @@ fn start(app: &mut App, tx: &mut Tx, environment: &EnvironmentId) {
         target: known.target.clone(),
         method,
         has_progress,
+        quiet,
         stage: Stage::Downloading,
         failure: None,
         is_asked: false,
@@ -165,7 +208,67 @@ fn start(app: &mut App, tx: &mut Tx, environment: &EnvironmentId) {
     };
     known.runs.insert(environment.clone(), run);
     tx.animated();
-    if is_service { learn_start(app, environment, id) } else { request(app, tx, environment, id) }
+    if is_service {
+        learn_start(app, environment, id)
+    } else {
+        request(app, tx, environment, id)
+    }
+    true
+}
+
+/// The update of a server that is on its way back by itself.
+pub fn handed_off(app: &App, environment: &str) -> Option<HandedOff> {
+    let run = servers(app)?.runs.get(environment)?;
+    let accepted = run.accepted.as_ref().filter(|_| run.failure.is_none())?;
+    Some(HandedOff {
+        label: run.label.clone(),
+        target: run.target.clone(),
+        update_id: accepted.update_id.clone(),
+        since: run.waiting_since?,
+    })
+}
+
+/// Follows an update from before this app restarted until its server is back.
+pub fn resume(app: &mut App, tx: &mut Tx, environment: &EnvironmentId, update: HandedOff) {
+    let from = version_of(app, environment).unwrap_or_default();
+    let known = app.get_mut::<Servers>();
+    known.next_run += 1;
+    let id = known.next_run;
+    let accepted = Accepted {
+        target: update.target.clone(),
+        method: String::new(),
+        update_id: update.update_id,
+        token: None,
+    };
+    let run = Run {
+        id,
+        label: update.label,
+        from,
+        target: update.target,
+        method: String::new(),
+        has_progress: false,
+        quiet: true,
+        stage: Stage::Restarting,
+        failure: None,
+        is_asked: true,
+        is_heard: true,
+        accepted: Some(accepted),
+        started_before: None,
+        commits: 0,
+        is_back: false,
+        waiting_since: Some(update.since),
+        request: None,
+        lifecycle: None,
+    };
+    known.runs.insert(environment.clone(), run);
+    tx.animated();
+    listen(app, environment, id);
+    keep_trying(app, environment.clone(), id);
+}
+
+fn moved(app: &mut App, tx: &mut Tx, environment: &str, to: Moved) {
+    tx.animated();
+    app.emit(tx, UpdateMoved { environment: environment.into(), to });
 }
 
 /// Only a service reports on its updates afterwards. When it started tells the process that takes
@@ -272,7 +375,7 @@ fn answered(
     run.accepted = Some(accepted);
     if is_settled {
         app.get_mut::<Servers>().runs.remove(environment);
-        tx.animated();
+        moved(app, tx, environment, Moved::Done);
     } else if has_token {
         commit(app, tx, environment, id);
     } else {
@@ -312,6 +415,7 @@ fn wait(app: &mut App, tx: &mut Tx, environment: &EnvironmentId, id: u64) {
         keep_trying(app, environment.clone(), id);
     }
     listen(app, environment, id);
+    moved(app, tx, environment, Moved::Restarting);
 }
 
 /// A server that restarts is back within seconds, long before the usual next try.
@@ -324,6 +428,8 @@ fn keep_trying(app: &App, environment: EnvironmentId, id: u64) {
             let words = t(app, words, &version);
             return fail(app, tx, &environment, id, words);
         }
+        // Only a resumed run does not know how the server updates.
+        let is_resumed = run.method.is_empty();
         let info = t3_backend::connections(app)
             .find(|info| info.environment.as_ref() == Some(&environment))
             .map(|info| (info.id.clone(), info.status.clone()));
@@ -336,12 +442,13 @@ fn keep_trying(app: &App, environment: EnvironmentId, id: u64) {
                     t3_backend::retry(app, tx, &connection);
                 }
             }
-            // The person removed the server.
-            None if !app.environments.contains_key(&environment)
+            // The person removed the server. After a restart of this app it may just not be here yet.
+            None if !is_resumed
+                && !app.environments.contains_key(&environment)
                 && t3_cloud::phase(app, &environment).is_none() =>
             {
                 app.get_mut::<Servers>().runs.remove(&environment);
-                return tx.animated();
+                return moved(app, tx, &environment, Moved::Gone);
             }
             None => {}
         }
@@ -458,7 +565,10 @@ fn finish(app: &mut App, tx: &mut Tx, environment: &EnvironmentId) {
     let known = app.get_mut::<Servers>();
     let Some(run) = known.runs.remove(environment) else { return };
     known.updated.insert(environment.clone(), run.target.clone());
-    tx.animated();
+    moved(app, tx, environment, Moved::Done);
+    if run.quiet {
+        return;
+    }
     let words = if run.method == "desktop-managed" {
         "Desktop app relaunched on {version}."
     } else {
@@ -473,8 +583,11 @@ fn fail(app: &mut App, tx: &mut Tx, environment: &str, id: u64, message: String)
     let Some(run) = run(app, environment, id) else { return };
     run.failure = Some(message.clone());
     (run.request, run.lifecycle) = (None, None);
-    let label = run.label.clone();
-    tx.animated();
+    let (label, quiet) = (run.label.clone(), run.quiet);
+    moved(app, tx, environment, Moved::Failed(message.clone()));
+    if quiet {
+        return;
+    }
     let title = t(app, "{serverLabel} update failed", &[("serverLabel", label.into())]);
     let (words, link) = split_link(&message);
     let mut notice = Toast::error(title).description(words);
@@ -527,6 +640,7 @@ fn example() -> Run {
         target: "0.2.0".into(),
         method: "boot-service".into(),
         has_progress: true,
+        quiet: false,
         stage: Stage::Restarting,
         failure: None,
         is_asked: true,

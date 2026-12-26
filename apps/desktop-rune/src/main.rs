@@ -91,6 +91,7 @@ fn register(app: &mut App) {
     t3_settings_tools::register(app);
     t3_settings_system::register(app);
     t3_desktop::register(app);
+    t3_update_everything::register(app);
     t3_notify::register(app);
     t3_native::register(app);
     t3_popout::register(app, view);
