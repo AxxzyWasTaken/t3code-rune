@@ -99,6 +99,11 @@ fn register(app: &mut App) {
 
 /// Wiring between features that do not know each other.
 fn connect(app: &mut App) {
+    t3_store::keep_on_disk(app, t3_prefs::state_dir().join("rune-threads"));
+    app.on::<t3_desktop::Quitting>(|app, _, _| t3_store::flush(app));
+    app.on::<t3_backend::Removed>(|app, tx, removed| {
+        t3_store::forget_environment(app, tx, &removed.0);
+    });
     t3_desktop::set_snapshot_target(app, t3_composer::current);
     app.on::<t3_desktop::WindowClosed>(|app, _, _| {
         t3_composer::save_drafts(app);

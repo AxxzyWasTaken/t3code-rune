@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Map, Value, json};
 
 use crate::model::{Project, Status, Thread};
@@ -33,6 +33,8 @@ struct Overlay {
 /// What one environment's sidebar knows. Kept, marked stale, while the server is out of reach.
 #[derive(Default)]
 pub struct Shell {
+    /// What its machine was last called.
+    pub(crate) label: String,
     loaded: bool,
     stale: bool,
     error: Option<String>,
@@ -72,6 +74,40 @@ pub(crate) struct Snapshot {
     threads: Vec<Thread>,
     /// Set on a late report of the repositories behind these folders. It changes nothing else.
     resolved_roots: Option<Vec<String>>,
+}
+
+/// A shell as it is kept on disk: a snapshot like the server's, which [`ShellEvent`] reads.
+#[derive(Serialize)]
+#[serde(tag = "kind", rename = "snapshot")]
+pub(crate) struct SavedShell {
+    snapshot: SavedRows,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedRows {
+    snapshot_sequence: u64,
+    event_log_id: Option<Id>,
+    projects: Vec<Arc<Project>>,
+    #[serde(serialize_with = "without_nulls")]
+    threads: Vec<Arc<Thread>>,
+}
+
+/// Most of a thread's fields are empty, and one left out reads back as empty.
+fn without_nulls<S: Serializer>(threads: &[Arc<Thread>], to: S) -> Result<S::Ok, S::Error> {
+    to.collect_seq(threads.iter().map(|thread| {
+        let mut row = serde_json::to_value(&**thread).unwrap_or_default();
+        if let Value::Object(row) = &mut row {
+            row.retain(|_, value| !value.is_null());
+        }
+        row
+    }))
+}
+
+impl SavedShell {
+    pub(crate) fn thread_ids(&self) -> impl Iterator<Item = &Id> {
+        self.snapshot.threads.iter().map(|thread| &thread.id)
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -216,7 +252,8 @@ impl Shell {
         }
     }
 
-    /// Whether the server has answered at least once.
+    /// Whether there is something to show: the server's answer, or what was saved of an earlier
+    /// one, which is stale.
     pub fn is_loaded(&self) -> bool {
         self.loaded
     }
@@ -400,6 +437,23 @@ impl Shell {
         {
             next.repository_identity = held.repository_identity.clone();
         }
+    }
+
+    /// Without the changes that are still on their way to the server.
+    pub(crate) fn to_saved(&self) -> SavedShell {
+        SavedShell {
+            snapshot: SavedRows {
+                snapshot_sequence: self.sequence,
+                event_log_id: self.event_log.clone(),
+                projects: self.projects.values().cloned().collect(),
+                threads: self.threads.values().cloned().collect(),
+            },
+        }
+    }
+
+    /// Whether the server lists the thread, which it does not for an archived one.
+    pub(crate) fn lists(&self, thread: &str) -> bool {
+        self.threads.contains_key(thread)
     }
 
     pub(crate) fn set_stale(&mut self) {

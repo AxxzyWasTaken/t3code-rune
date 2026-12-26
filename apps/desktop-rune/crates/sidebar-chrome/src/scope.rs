@@ -164,10 +164,7 @@ pub fn environments(app: &App) -> Vec<EnvironmentName> {
     let primary = server::primary_environment(app);
     let from_store = app.get::<Store>().shells().map(|(id, _)| id);
     let ids: HashSet<&EnvironmentId> = app.environments.keys().chain(from_store).collect();
-    let label = |id: &EnvironmentId| match app.environments.get(id) {
-        Some(environment) if !environment.label.is_empty() => environment.label.clone(),
-        _ => id.to_string(),
-    };
+    let label = |id| t3_store::machine_label(app, id).unwrap_or(id).to_owned();
     let mut all: Vec<EnvironmentName> =
         ids.into_iter().map(|id| EnvironmentName { id: id.clone(), label: label(id) }).collect();
     all.sort_by_cached_key(|e| {

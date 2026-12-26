@@ -27,6 +27,7 @@ mod own_server;
 mod pairing;
 mod paths;
 mod random;
+mod removal;
 mod server;
 mod settings;
 mod ssh;
@@ -43,6 +44,7 @@ pub use connection::{
 };
 pub use message::Message;
 pub use pairing::PairingTarget;
+pub use removal::Removed;
 use rune::{QuitCleanup, Tx};
 pub use server::{FailureKind as StartupFailureKind, ServerPhase, ServerStatus, StartupFailure};
 pub use settings::DesktopSettings;

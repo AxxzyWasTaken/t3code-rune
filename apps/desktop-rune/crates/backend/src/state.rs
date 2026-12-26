@@ -17,6 +17,7 @@ use crate::http::Descriptor;
 use crate::message::Message;
 use crate::own_server::{add_own_server, save_settings, start_server, stop_server};
 use crate::paths::Home;
+use crate::removal::removed;
 use crate::server::launch::persistent_id;
 use crate::server::{Server, ServerPhase, ServerStatus};
 use crate::settings::DesktopSettings;
@@ -442,7 +443,9 @@ pub fn set_enabled(app: &mut App, tx: &mut Tx, id: &str, enabled: bool) {
         if enabled {
             start_server(app, &id);
         } else {
+            let environment = entry.info.environment.clone();
             stop_server(app, tx, &id);
+            removed(app, tx, &id, environment);
         }
         let settings = &mut app.get_mut::<Backend>().settings;
         let field = if &*id == LOCAL {
@@ -487,9 +490,10 @@ pub fn remove(app: &mut App, tx: &mut Tx, id: &str) {
             });
         }
     }
-    if let Some(environment) = environment {
-        disconnected(app, tx, &id, &environment);
+    if let Some(environment) = &environment {
+        disconnected(app, tx, &id, environment);
     }
+    removed(app, tx, &id, environment);
     app.emit(tx, Changed);
 }
 

@@ -29,7 +29,7 @@ pub struct Machine<'a> {
 }
 
 pub fn machine<'a>(app: &'a App, environment: &str) -> Machine<'a> {
-    let label = app.environments.get(environment).map_or("", |it| it.label.as_str());
+    let label = t3_store::machine_label(app, environment).unwrap_or_default();
     let own = server::settings(app, environment).environment_icon.map(|it| it.as_str());
     let reported = || {
         let config = server::config(app, environment)?;
