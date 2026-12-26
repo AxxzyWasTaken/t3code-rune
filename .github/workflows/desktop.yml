@@ -101,13 +101,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang lld llvm nasm nsis
-          archive=cargo-xwin-v0.25.0.x86_64-unknown-linux-musl.tar.gz
-          mkdir -p "$RUNNER_TEMP/xwin"
-          cd "$RUNNER_TEMP/xwin"
-          curl -fsSLO --retry 3 "https://github.com/rust-cross/cargo-xwin/releases/download/v0.25.0/$archive"
-          echo "0f09f9df77889309550cf868f38172b3adc103f6509078c1130c145fc3016a85  $archive" | sha256sum -c -
-          tar xzf "$archive"
-          echo "$PWD" >> "$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/msvc"
+          ln -s "$(command -v clang)" "$RUNNER_TEMP/msvc/clang-cl"
+          echo "$RUNNER_TEMP/msvc" >> "$GITHUB_PATH"
+          echo "WINDOWS_SDK=$HOME/.cache/windows-sdk-x64" >> "$GITHUB_ENV"
       - name: Install Rust
         working-directory: apps/desktop-rune
         run: |
@@ -118,7 +115,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/desktop-rune
-          key: ${{ matrix.target }}
+          key: ${{ matrix.target }}${{ matrix.platform == 'win32' && hashFiles('scripts/windows-sdk.py') || '' }}
           cache-bin: false
           save-if: ${{ github.ref_type == 'branch' }}
       # The SDK is independent of both Cargo.lock and the Rust toolchain.
@@ -127,8 +124,17 @@ jobs:
         id: sdk
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/cargo-xwin
-          key: cargo-xwin-0.25.0-x64
+          path: ~/.cache/windows-sdk-x64
+          key: windows-sdk-x64-${{ hashFiles('scripts/windows-sdk.py') }}
+      - name: Prepare Windows SDK
+        if: matrix.target == 'windows-x64' && steps.sdk.outputs.cache-hit != 'true'
+        run: python3 scripts/windows-sdk.py "$WINDOWS_SDK"
+      - name: Save Windows SDK
+        if: matrix.target == 'windows-x64' && github.ref_type == 'branch' && steps.sdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/windows-sdk-x64
+          key: ${{ steps.sdk.outputs.cache-primary-key }}
       - name: Select version and verify architecture
         run: |
           target="${{ matrix.target }}"
@@ -148,17 +154,18 @@ jobs:
           server_pid=$!
           cd apps/desktop-rune
           if [[ $TARGET_PLATFORM == win32 ]]; then
-            cargo xwin build --release --locked --target x86_64-pc-windows-msvc
+            export CC_x86_64_pc_windows_msvc=clang-cl CXX_x86_64_pc_windows_msvc=clang-cl
+            export AR_x86_64_pc_windows_msvc=llvm-lib LIB="$WINDOWS_SDK/lib"
+            export CFLAGS_x86_64_pc_windows_msvc="--target=x86_64-pc-windows-msvc /imsvc $WINDOWS_SDK/include"
+            export CXXFLAGS_x86_64_pc_windows_msvc="$CFLAGS_x86_64_pc_windows_msvc /EHsc"
+            export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=lld-link
+            # Extend the workspace's static CRT flags without changing native Windows builds.
+            cargo build --release --locked --target x86_64-pc-windows-msvc \
+              --config 'target.x86_64-pc-windows-msvc.rustflags = ["-Clinker-flavor=lld-link", "-Clink-arg=-nodefaultlib:ucrt", "-Clink-arg=-defaultlib:libucrt"]'
           else
             cargo build --release --locked
           fi
           wait "$server_pid"
-      - name: Save Windows SDK
-        if: matrix.target == 'windows-x64' && github.ref_type == 'branch' && steps.sdk.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/cargo-xwin
-          key: ${{ steps.sdk.outputs.cache-primary-key }}
       - name: Check the Windows program
         if: matrix.target == 'windows-x64'
         run: |
