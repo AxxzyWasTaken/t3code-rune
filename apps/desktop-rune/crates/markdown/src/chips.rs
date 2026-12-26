@@ -26,6 +26,7 @@ pub fn decorate(look: &Look, ctx: &InlineTextCtx<'_>, text: &str) -> InlineDecor
         let lead = match links::target(href) {
             Target::File(file) | Target::NamedFile(file) => t3_ui::file_icon(&file.path, SIZE),
             Target::Thread(_) => mark(Icon::MessageSquare, look.colors.text_muted),
+            Target::Web(url) if look.references.contains(&url) => continue,
             Target::Web(url) => match site(look, &url) {
                 Some(lead) => lead,
                 None => continue,

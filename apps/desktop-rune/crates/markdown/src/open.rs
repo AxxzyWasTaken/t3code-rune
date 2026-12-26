@@ -70,6 +70,25 @@ pub fn web(app: &mut App, tx: &mut Tx, thread: Option<&ThreadRef>, url: &str) {
     }
 }
 
+/// Opens what `#12` names. GitHub writes pull requests as issues too, so its server says which.
+pub fn reference(app: &mut App, tx: &mut Tx, thread: Option<&ThreadRef>, url: &str) {
+    let asked = thread.filter(|_| settings(app).pull_request_links_open_in_app).and_then(|it| {
+        let project = app.try_get::<t3_store::Store>()?.thread(it)?.project_id.clone();
+        let (host, repository, number) = links::bare_issue(url)?;
+        let which = json!({
+            "projectId": project, "host": host, "repository": repository, "number": number,
+        });
+        Some((it.clone(), which))
+    });
+    let Some((thread, which)) = asked else { return web(app, tx, thread, url) };
+    let url = url.to_owned();
+    let environment = thread.environment.clone();
+    app.call(&environment, "pullRequests.preview", which, move |app, tx, reply| {
+        let found = reply.ok().and_then(|found| Some(found.get("url")?.as_str()?.to_owned()));
+        web(app, tx, Some(&thread), &found.unwrap_or(url));
+    });
+}
+
 fn in_app(url: &str) -> bool {
     links::web_host(url).is_some()
 }

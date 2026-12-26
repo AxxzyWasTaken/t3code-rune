@@ -232,7 +232,7 @@ fn loose(app: &App, cx: &mut Cx<App>, key: &Key, review: &Review) -> Option<El> 
         .child(t3_ui::disclosure_chevron(app, open, 14.0))
         .child(text(threads.len().to_string()).font(font::SMALL).color(c.text_muted));
     let list = open.then(|| {
-        let bodies = Bodies::draw(app, cx, review, &threads);
+        let bodies = Bodies::draw(app, cx, key, &threads);
         let mut paths: Vec<&str> = Vec::new();
         for thread in &threads {
             if !paths.contains(&thread.path.as_str()) {
@@ -357,7 +357,7 @@ fn near_threads(review: &Review) -> Vec<&Thread> {
 }
 
 fn diff(app: &App, cx: &mut Cx<App>, key: &Key, review: &Review) -> El {
-    let bodies = Bodies::draw(app, cx, review, &near_threads(review));
+    let bodies = Bodies::draw(app, cx, key, &near_threads(review));
     let own = || key.clone();
     let (get, get_mut, head, note, mark, line, select, fetch, rows, seen, found) =
         (own(), own(), own(), own(), own(), own(), own(), own(), own(), own(), own());

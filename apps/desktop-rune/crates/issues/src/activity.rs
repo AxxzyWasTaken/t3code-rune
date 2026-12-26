@@ -4,14 +4,13 @@ use std::collections::HashMap;
 
 use rune::{Cx, El, Tx, col, el, row, text};
 use t3_core::{App, ThreadRef};
-use t3_markdown::markdown;
 use t3_prefs::{parse_time, t, t_in, tr};
 use t3_ui::{
     Button, ButtonKind, ButtonSize, Confirm, Icon, MenuItem, Placement, Popover, Tone, badge,
     close, confirm, font, menu, motion, open_link,
 };
 
-use crate::detail::{editor, section};
+use crate::detail::{editor, page, section};
 use crate::detail_state::{
     DetailKey, Issue, delete_comment, edit_comment, held_mut, load_older, react, save_comment,
 };
@@ -185,7 +184,8 @@ fn content(app: &App, cx: &mut Cx<App>, place: &Place, comment: &Comment) -> El 
         }
         None => {
             let id = format!("comment-body {}", comment.id);
-            markdown(app, cx, &id, &comment.body, false, place.thread)
+            let page = page(app, key, place.detail);
+            t3_markdown::written_in(app, cx, &id, &comment.body, place.thread, &page)
         }
     };
     let below = comment.reactions.as_ref();

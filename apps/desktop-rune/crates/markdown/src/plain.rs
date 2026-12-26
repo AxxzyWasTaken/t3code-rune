@@ -9,8 +9,27 @@ use crate::inline::Rules;
 /// The words of `markdown` without its marks: links keep their text, lists their bullets, code
 /// and diagrams their source, and tables their columns.
 pub fn plain_text(markdown: &str) -> String {
+    plain(markdown, None)
+}
+
+/// Read the first paragraph with the same rules for code and emoji as an expanded comment.
+pub fn comment_preview(markdown: &str, provider: &str) -> String {
+    let first = markdown.trim_start_matches(['\n', '\r']).split("\n\n").next().unwrap_or_default();
+    let page = crate::Page::new(provider, "", "");
+    plain(first, Some(page)).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn plain(markdown: &str, page: Option<crate::Page<'_>>) -> String {
     let mut doc = Doc::default();
-    let rules = Rules { math: false, files: false, root: None, folder: None, threads: &|_| None };
+    let rules = Rules {
+        math: false,
+        files: false,
+        root: None,
+        folder: None,
+        threads: &|_| None,
+        page,
+        ahead: "",
+    };
     doc.update(markdown, false, &rules, 0);
     let mut out = Vec::new();
     parts(&doc.parts, &mut out);

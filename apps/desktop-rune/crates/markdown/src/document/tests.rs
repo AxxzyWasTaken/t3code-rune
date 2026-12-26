@@ -1,5 +1,6 @@
 use super::*;
 use crate::links::ThreadLink;
+use crate::page::Page;
 
 fn read(text: &str, math: bool) -> Doc {
     let mut doc = Doc::default();
@@ -14,6 +15,8 @@ fn rules(math: bool) -> Rules<'static> {
         root: Some("/work/app"),
         folder: None,
         threads: &|_: &ThreadLink| None,
+        page: None,
+        ahead: "",
     }
 }
 
@@ -181,4 +184,60 @@ fn a_file_links_from_its_own_folder() {
     doc.update(text, false, &Rules { folder, ..rules(false) }, 0);
     assert_eq!(doc.found.images, ["/work/app/assets/a b.png"]);
     assert_eq!(doc.found.files["setup.md"], ["docs/guide/setup.md"]);
+}
+
+#[track_caller]
+fn page_reads(provider: &str, url: &str, text: &str, expected: &str) {
+    let page = Some(Page::new(provider, url, "local"));
+    let mut doc = Doc::default();
+    doc.update(text, false, &Rules { page, files: false, ..rules(true) }, 0);
+    let shown = written(&doc.parts).replace(url.split_once("/web/").unwrap().0, "~");
+    assert_eq!(shown.trim(), expected.trim());
+}
+
+#[test]
+fn a_page_links_its_references_outside_code_and_links() {
+    let github = |text, expected| {
+        page_reads("github", "https://github.com/acme/web/pull/8", text, expected);
+    };
+    github(
+        "Fixes #12 in **abcdef1** by @ada :tada:",
+        "Fixes [\\#12](<~/web/issues/12>) in **[`abcdef1`](<~/web/commit/abcdef1>)** by \
+         [@ada](<https://github.com/ada>) \u{1f389}",
+    );
+    github("`#12 :tada:` <code>@ada</code>\n```\n#12\n```", "`#12 :tada:` `@ada`\n```\n#12\n```");
+    github("para\n\n    #12 @ada", "para\n\n    #12 @ada");
+    github("- a\n\n      #12 :tada:\n      @ada", "- a\n\n      #12 :tada:\n      @ada");
+    github("- a\n  - b\n\n    #3", "- a\n  - b\n\n    [\\#3](<~/web/issues/3>)");
+    github("- a\n  - b\n\n  c\n\n      #12", "- a\n  - b\n\n  c\n\n      #12");
+    github("run `npm i\n@acme/ui #12` #3", "run `npm i\n@acme/ui #12` [\\#3](<~/web/issues/3>)");
+    github("a ` b #3", "a ` b [\\#3](<~/web/issues/3>)");
+    github("a <code>@ada\n#12 :tada:</code> #3", "a `@ada\n#12 :tada:` [\\#3](<~/web/issues/3>)");
+    github("a ``@ada\n#12 :tada:`` #3", "a ``@ada\n#12 :tada:`` [\\#3](<~/web/issues/3>)");
+    github(
+        "[#13 :tada:](https://a.dev) https://a.dev/?by=@ada#1,#12",
+        "[#13 \u{1f389}](<https://a.dev>) https://a.dev/?by=@ada#1,#12",
+    );
+    github(
+        "[#12] [see #13][up] [#14]\n\n[#12]: https://a.dev/12\n[UP]: https://a.dev/up",
+        "[#12] [see #13][up] [[\\#14](<~/web/issues/14>)]\n\n[#12]: https://a.dev/12\n[UP]: https://a.dev/up",
+    );
+    github(
+        "| a |\n|---|\n| #1 |\n\n<details><summary>#2</summary>\n\n#3\n\n</details>",
+        "| a |\n|---|\n| [\\#1](<~/web/issues/1>) |\n\n<[\\#2](<~/web/issues/2>):false>\n\n\
+         [\\#3](<~/web/issues/3>)\n\n</>",
+    );
+}
+
+#[test]
+fn hosts_that_link_nothing_keep_their_text() {
+    let url = "https://codeberg.org/acme/web/pulls/8";
+    page_reads("forgejo", url, "#12 by @ada :tada:", "#12 by @ada \u{1f389}");
+    let url = "https://bitbucket.org/acme/web/pull-requests/8";
+    page_reads("bitbucket", url, "#12 by @ada :tada:", "#12 by @ada :tada:");
+}
+
+#[test]
+fn a_chat_message_has_no_references() {
+    reads("#12 by @ada in abcdef1 :tada:", "#12 by @ada in abcdef1 :tada:");
 }

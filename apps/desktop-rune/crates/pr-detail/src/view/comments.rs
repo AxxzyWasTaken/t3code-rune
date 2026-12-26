@@ -85,7 +85,7 @@ pub fn card(scene: &Scene, cx: &mut Cx<App>, item: &Item) -> El {
         (!empty).then(|| col().w_full().px(12.0).pb(12.0).gap(10.0).children(said).children(below))
     });
     let preview = visible_body(&root.body).filter(|_| !open).map(|words| {
-        faint(scene.app, preview(&words))
+        faint(scene.app, t3_markdown::comment_preview(&words, &scene.detail.provider))
             .key(format!("{slot}-preview"))
             .w_full()
             .px(12.0)
@@ -128,15 +128,6 @@ pub fn flip(scene: &Scene, part: &str) -> impl Fn(&mut App, &mut Tx) + 'static {
 pub fn reply_count(scene: &Scene, count: usize) -> El {
     let words = "{count, plural, one {{count} reply} other {{count} replies}}";
     faint(scene.app, scene.count(words, count)).nowrap()
-}
-
-/// The first line worth reading, without the marks that shape it.
-fn preview(body: &str) -> String {
-    let line = body.lines().map(str::trim).find(|line| {
-        !line.is_empty() && !line.starts_with("```") && line.chars().any(char::is_alphanumeric)
-    });
-    let line = line.unwrap_or_default().trim_start_matches(['#', '>', '-', '*', ' ']);
-    line.replace(['`', '*'], "")
 }
 
 fn identity(scene: &Scene, comment: &Comment) -> El {

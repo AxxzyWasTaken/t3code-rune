@@ -5,7 +5,9 @@
 use std::rc::Rc;
 
 pub use lines::drawable;
-use lines::{alert_kind, fence_info, floor, line_prefix, longest_run, may_be_mark, starts_block};
+use lines::{
+    alert_kind, fence_info, floor, line_prefix, longest_run, margin, may_be_mark, starts_block,
+};
 
 use crate::html::{self, Tag, Token};
 use crate::inline::{Carried, Found, Rules, Stop, Writer, escape};
@@ -127,6 +129,8 @@ pub struct Doc {
     mode: Mode,
     html: Carried,
     list: bool,
+    /// The column the text of the last list item starts in.
+    item: usize,
     blank: bool,
     note: bool,
     finished: bool,
@@ -148,6 +152,7 @@ impl Default for Doc {
             mode: Mode::Text,
             html: Carried::default(),
             list: false,
+            item: 0,
             blank: true,
             note: false,
             finished: false,
@@ -208,10 +213,14 @@ impl Doc {
             piece.shown = Some((piece.settled, piece.text.split_off(piece.settled)));
         }
         let raw = std::mem::take(&mut self.raw);
+        if rules.page.is_some() {
+            self.found.addresses = raw.lines().filter_map(addressed).collect();
+        }
         while let Some(length) = raw[self.read..].find('\n') {
             let line = &raw[self.read..self.read + length];
             self.read += length + 1;
-            self.line(line.trim_end_matches('\r'), false, rules);
+            let ahead = if rules.page.is_some() { &raw[self.read..] } else { "" };
+            self.line(line.trim_end_matches('\r'), false, &Rules { ahead, ..*rules });
         }
         let rest = &raw[self.read..];
         if streaming {
@@ -387,11 +396,15 @@ impl Doc {
         if line.trim().is_empty() {
             if !partial {
                 self.blank = true;
+                self.html.code = 0;
                 self.emit_blank();
             }
             return;
         }
         let in_html = self.html.is_open();
+        if self.html.code != 0 || self.html.code_tag.is_some() {
+            return self.write_line("", line, partial, rules);
+        }
         let indented = line.starts_with("    ") || line.starts_with('\t');
         if self.note && (line.starts_with("  ") || line.starts_with('\t')) {
             if !partial {
@@ -400,6 +413,11 @@ impl Doc {
             return;
         }
         if indented && was_blank && !self.list && !in_html {
+            return self.emit(line, partial);
+        }
+        // A page's references are links and its names emoji, but not in code in a list.
+        let margin = margin(line);
+        if rules.page.is_some() && self.list && was_blank && !in_html && margin >= self.item + 4 {
             return self.emit(line, partial);
         }
         let (length, quoted, marked) = line_prefix(line);
@@ -411,6 +429,11 @@ impl Doc {
             self.blank = false;
             self.note = false;
             self.list = marked || (self.list && (!was_blank || line.starts_with(' ')));
+            if marked {
+                self.item = length;
+            } else if was_blank {
+                self.item = self.item.min(margin);
+            }
         }
 
         if let Some(rest) = content.strip_prefix("[^")
@@ -491,6 +514,10 @@ impl Doc {
         } else if in_html {
             prefix = "";
         }
+        self.write_line(prefix, content, partial, rules);
+    }
+
+    fn write_line(&mut self, prefix: &str, content: &str, partial: bool, rules: &Rules<'_>) {
         let indent: String = prefix.chars().map(|c| if c == '>' { '>' } else { ' ' }).collect();
         let mut out = String::new();
         let mut writer = Writer {
@@ -715,6 +742,14 @@ fn tail(parts: &mut Vec<Part>) -> &mut Vec<Part> {
         Some(Part::Alert(alert)) => tail(&mut alert.body),
         _ => unreachable!("only these hold parts"),
     }
+}
+
+/// The name in a `[name]: address` line, in lower case.
+fn addressed(line: &str) -> Option<String> {
+    let (name, address) =
+        line.trim_start_matches([' ', '>']).strip_prefix('[')?.split_once("]:")?;
+    let is_name = !name.starts_with('^') && !name.contains(']') && !address.trim().is_empty();
+    is_name.then(|| name.to_lowercase())
 }
 
 /// Hands a `[name]: address` line to the finished runs that mention the name. `growing` when the

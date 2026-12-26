@@ -2,7 +2,7 @@
 
 use rune::{Cx, El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
 use t3_core::{App, Route, ThreadRef};
-use t3_markdown::markdown;
+use t3_markdown::Page;
 use t3_prefs::t;
 use t3_ui::{
     Button, ButtonKind, ButtonSize, Empty, FieldSize, Icon, MenuItem, Tone, busy, collapsible,
@@ -35,6 +35,16 @@ const SIDE: f32 = 248.0;
 pub fn blocked(app: &App, detail: &Detail) -> Option<String> {
     let words = "This issue is outside every project's own scope, so it is read-only here.";
     (!detail.writable).then(|| t(app, words, &[]))
+}
+
+/// How the issue's tracker reads what is written in it.
+pub fn page<'a>(app: &'a App, key: &'a DetailKey, detail: &'a Detail) -> Page<'a> {
+    let store = app.try_get::<t3_store::Store>();
+    let project = store.and_then(|store| store.project(&key.0, &detail.project_id));
+    Page {
+        folder: project.map(|project| &*project.workspace_root),
+        ..Page::new(&detail.issue.tracker, &detail.issue.url, &key.0)
+    }
 }
 
 /// The issue at `key`, beside `thread` when it is open in a thread's panel.
@@ -361,7 +371,8 @@ fn description(
     } else if empty {
         note(app, t(app, "No description provided.", &[]))
     } else {
-        markdown(app, cx, "issue-body", &detail.body, false, thread)
+        let page = page(app, key, detail);
+        t3_markdown::written_in(app, cx, "issue-body", &detail.body, thread, &page)
     };
     let below = detail.reactions.as_ref().map(|all| reactions(app, key, None, all, access.react));
     let content = col().w_full().gap(8.0).child(content).children(below);

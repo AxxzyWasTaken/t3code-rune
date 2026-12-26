@@ -1,6 +1,7 @@
 //! Draws a message.
 
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::hash::Hash;
 use std::ops::Range;
 use std::rc::Rc;
@@ -23,6 +24,7 @@ use crate::document::{self, Alert, AlertKind, Details, Doc, Part, Piece};
 use crate::inline::Rules;
 use crate::links::{self, Target, ThreadLink};
 use crate::media::{Media, picture_key, want};
+use crate::page::Page;
 use crate::state::{Choices, Message, State, TableMenu, choose};
 use crate::style::{BODY, GAP, HEADING_ROOM, NOTE, style};
 use crate::{chips, code, open, table};
@@ -41,6 +43,8 @@ pub struct Look {
     pub thread: Option<ThreadRef>,
     pub choices: Rc<Choices>,
     pub media: Rc<Media>,
+    /// Links that show without an icon.
+    pub references: HashSet<String>,
     pub words: Words,
     /// Changes with anything here that shows.
     version: u64,
@@ -116,7 +120,8 @@ fn find_thread(
 pub enum Source<'a> {
     Message,
     File(&'a str),
-    Preview,
+    Page(&'a Page<'a>),
+    Preview(&'a Page<'a>),
 }
 
 pub fn draw(
@@ -132,6 +137,10 @@ pub fn draw(
         Source::File(folder) => Some(folder),
         _ => None,
     };
+    let page = match origin {
+        Source::Page(page) | Source::Preview(page) => Some(*page),
+        _ => None,
+    };
     let state = app.get::<State>();
     let message = state.message(key);
     let prefs = settings(app);
@@ -139,13 +148,22 @@ pub fn draw(
     let math = prefs.math_rendering_enabled;
     {
         let threads = |link: &ThreadLink| find_thread(app, thread, link);
-        let files = thread.is_some();
-        let rules = Rules { math, files, root: root.as_deref(), folder, threads: &threads };
+        // A path in a pull request is about its code, not about a file in this thread's folder.
+        let files = thread.is_some() && page.is_none();
+        let rules = Rules {
+            math,
+            files,
+            root: root.as_deref(),
+            folder,
+            threads: &threads,
+            page,
+            ahead: "",
+        };
         message.doc.borrow_mut().update(
             source,
             streaming,
             &rules,
-            hash((math, files, &root, folder)),
+            hash((math, files, &root, folder, page)),
         );
     }
     let doc = message.doc.borrow();
@@ -167,6 +185,7 @@ pub fn draw(
         thread: thread.cloned(),
         choices,
         media: state.media.clone(),
+        references: doc.found.references.clone(),
         words,
         version,
     };
@@ -188,7 +207,8 @@ pub fn draw(
         prose,
         marks,
         streaming,
-        preview: matches!(origin, Source::Preview),
+        preview: matches!(origin, Source::Preview(_)),
+        dialect: Dialect::new().hard_breaks(page.is_some_and(|page| page.breaks)),
         wrap: prefs.word_wrap,
         around: hash((version, state.formulas, width.map(f32::to_bits))),
         next: Cell::new(0),
@@ -218,6 +238,7 @@ struct Painter<'a> {
     marks: Option<&'a Marks>,
     streaming: bool,
     preview: bool,
+    dialect: Dialect,
     wrap: bool,
     /// Changes with anything but its own text that a run of Markdown shows.
     around: u64,
@@ -282,7 +303,7 @@ impl Painter<'_> {
 
     /// What find marks in the next run of Markdown. Called in reading order, as it counts.
     fn found(&self, words: &str) -> Found {
-        self.marks.map(|marks| marks.markdown(words, Dialect::new())).unwrap_or_default()
+        self.marks.map(|marks| marks.markdown(words, self.dialect)).unwrap_or_default()
     }
 
     fn piece(&self, piece: &Piece, number: usize, growing: bool, found: Found) -> El {
@@ -314,7 +335,7 @@ impl Painter<'_> {
         let (follow, menu) = (look.clone(), look.clone());
         let (pictures, frames) = (look.clone(), look.clone());
         let image_links = Rc::new(self.doc.found.image_links.clone());
-        dress(markdown, look)
+        dress(markdown.dialect(self.dialect), look)
             .on_inline_text_key(version)
             .stable_block_paths(true)
             .selectable(true)
@@ -357,7 +378,11 @@ impl Painter<'_> {
                 _ => None,
             })
             .on_link_tx(move |app: &mut App, href, tx: &mut Tx| {
-                open::follow(app, tx, &follow.key, follow.thread.as_ref(), href);
+                if follow.references.contains(href) {
+                    open::reference(app, tx, follow.thread.as_ref(), href);
+                } else {
+                    open::follow(app, tx, &follow.key, follow.thread.as_ref(), href);
+                }
             })
             .on_link_key(version)
             .on_link_secondary(move |app: &mut App, href, at: PointerPress, tx: &mut Tx| {

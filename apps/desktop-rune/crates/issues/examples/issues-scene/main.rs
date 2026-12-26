@@ -1,6 +1,6 @@
 //! The issues page against a stand-in tracker held in memory; nothing here reaches a real one.
 //! `SCENE` picks what it answers: `empty`, `signed-out`, `failing` or `slow` (never).
-//! `PANEL=1` draws the thread's side panel instead of the page.
+//! `PANEL=1` draws the thread's side panel instead of the page, and `BESIDE=1` puts it in a thread.
 
 #[path = "../../../images/examples/support/pictures.rs"]
 mod pictures;
@@ -44,8 +44,9 @@ fn setup(app: &mut App) {
     }
     app.on_key = Some(t3_prefs::keys::on_key);
     app.on::<intent::Navigate>(|_, _, to| eprintln!("goes to {:?}", to.0));
-    app.on::<intent::OpenPanel>(|_, _, _| eprintln!("opens a panel"));
-    let environment = t3_store::fixtures::fill(app).long.environment;
+    app.on::<intent::OpenPanel>(|_, _, open| eprintln!("opens {:?}", open.panel));
+    let thread = t3_store::fixtures::fill(app).long;
+    let environment = thread.environment.clone();
     let client = t3_rpc::Client::connect(&server::serve(), |_| {}).expect("the server is up");
     let connected = Environment {
         label: "This computer".into(),
@@ -54,7 +55,8 @@ fn setup(app: &mut App) {
         client,
     };
     app.environments.insert(environment.clone(), connected);
-    app.route = Route::Page("issues");
+    let beside = std::env::var_os("BESIDE").is_some();
+    app.route = if beside { Route::Thread(thread) } else { Route::Page("issues") };
     let handle = app.handle.clone().expect("the demo gives the app a handle");
     handle.update(move |app: &mut App, tx: &mut Tx| {
         app.emit(tx, intent::Connected(environment.clone()));

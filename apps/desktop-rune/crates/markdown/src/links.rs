@@ -188,6 +188,15 @@ pub fn change(href: &str) -> Option<Change> {
     Some(if parts[at] == "issues" { Change::Issue } else { Change::PullRequest })
 }
 
+/// The host, repository and number of an issue where GitHub keeps them, which may be a pull request.
+pub fn bare_issue(href: &str) -> Option<(&str, &str, u64)> {
+    let host = web_host(href)?;
+    let (_, path) = href.split_once("://")?.1.split_once('/')?;
+    let (repository, number) = path.split_once("/issues/")?;
+    let is_repository = repository.split('/').count() == 2;
+    is_repository.then_some((host, repository, number.parse().ok()?))
+}
+
 /// What the author meant by a destination, before any of it is rewritten.
 pub enum Written {
     File(FileLink),

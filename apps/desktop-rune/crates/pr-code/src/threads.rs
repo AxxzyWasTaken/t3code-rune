@@ -7,6 +7,7 @@ use rune::{Cx, El, Key as Press, KeyEvent, TextEdit, Tx, col, el, row, text};
 use rune_kit::diff::{DiffRowKind, DiffRowMeta, FileDiff, FileStatus, LineRef, Side};
 use t3_core::{App, motion};
 use t3_diff::{InlineDiff, spring_under};
+use t3_markdown::Page;
 use t3_prefs::{now_ms, parse_time, t, t_in, tr};
 use t3_ui::{Button, ButtonKind, ButtonSize, Icon, font, icon, text_area};
 
@@ -23,11 +24,12 @@ use crate::state::{Key, Review, find, find_mut};
 pub struct Bodies(Rc<HashMap<String, El>>);
 
 impl Bodies {
-    pub fn draw(app: &App, cx: &mut Cx<App>, review: &Review, threads: &[&Thread]) -> Self {
+    pub fn draw(app: &App, cx: &mut Cx<App>, key: &Key, threads: &[&Thread]) -> Self {
         let mut drawn = HashMap::new();
+        let Some(review) = find(app, key) else { return Self::default() };
         for thread in threads {
             for comment in review.comments(thread).0 {
-                drawn.insert(comment.id.clone(), body(app, cx, thread, comment));
+                drawn.insert(comment.id.clone(), body(app, cx, key, thread, comment));
             }
         }
         Self(Rc::new(drawn))
@@ -68,12 +70,28 @@ fn parts(body: &str) -> Vec<Part<'_>> {
     parts
 }
 
-fn body(app: &App, cx: &mut Cx<App>, thread: &Thread, comment: &Comment) -> El {
+/// Markdown as the pull request's host shows it. `breaks` when a person wrote it, whose single line
+/// breaks some hosts keep.
+pub fn prose(app: &App, cx: &mut Cx<App>, owner: &Key, key: &str, words: &str, breaks: bool) -> El {
+    let review = find(app, owner);
+    let detail = review.and_then(|review| review.detail.as_ref());
+    let provider = detail.map_or("", |detail| &detail.provider);
+    let page = Page::new(provider, &owner.url, &owner.environment);
+    let page = Page {
+        folder: detail.and_then(|detail| detail.workspace_root.as_deref()),
+        repository: review.and_then(|it| Some(&*it.reference.as_ref()?.repository)),
+        breaks: breaks && page.breaks,
+        ..page
+    };
+    t3_markdown::written_in(app, cx, key, words, None, &page)
+}
+
+fn body(app: &App, cx: &mut Cx<App>, owner: &Key, thread: &Thread, comment: &Comment) -> El {
     let mut drawn = col().w_full().gap(8.0);
     for (index, part) in parts(&comment.body).iter().enumerate() {
         let key = format!("pr-comment-{}-{index}", comment.id);
         drawn = drawn.child(match part {
-            Part::Prose(words) => t3_markdown::markdown(app, cx, &key, words, false, None),
+            Part::Prose(words) => prose(app, cx, owner, &key, words, true),
             Part::Suggestion(lines) => suggestion(app, &key, thread, lines),
         });
     }
