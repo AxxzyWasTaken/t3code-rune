@@ -106,7 +106,7 @@ const COUNTRY_ENDINGS: [&str; 32] = [
 ];
 
 fn digits_before(text: &str, end: usize) -> usize {
-    end - text[..end].bytes().rev().take_while(u8::is_ascii_digit).count()
+    end - text.as_bytes()[..end].iter().rev().take_while(|b| b.is_ascii_digit()).count()
 }
 
 /// Splits `:12`, `:12:5` or `:12-20` off the end.
@@ -115,8 +115,11 @@ fn split_suffix(path: &str) -> Option<(&str, FileLink)> {
     if last == path.len() || last == 0 {
         return None;
     }
-    let number = |text: &str| text.parse::<u32>().ok();
     let joint = path.as_bytes()[last - 1];
+    if !matches!(joint, b':' | b'-') {
+        return None;
+    }
+    let number = |text: &str| text.parse::<u32>().ok();
     let first = digits_before(path, last - 1);
     let has_first = first < last - 1 && first > 0 && path.as_bytes()[first - 1] == b':';
     let tail = number(&path[last..]);
@@ -318,6 +321,7 @@ pub fn from_code(code: &str) -> Option<FileLink> {
 /// `/Users/me/Mobile Documents/a - b.md` is one and `/usr/bin/python3 -m venv .venv` is not.
 fn is_spaced_path(text: &str) -> bool {
     let body = match text {
+        _ if text.starts_with("\\\\") => &text[2..],
         _ if is_windows_absolute(text) => &text[3..],
         _ => match text.strip_prefix("~/").or_else(|| text.strip_prefix('/')) {
             Some(body) => body,
@@ -502,6 +506,10 @@ mod tests {
             "!dist/a.js",
             "https://a.dev/x.js",
             "I/W217:220",
+            "abc→1",
+            "0→1",
+            "8.83→3.16",
+            "\\\\→ a",
         ] {
             assert_eq!(code(text), None, "{text}");
         }
