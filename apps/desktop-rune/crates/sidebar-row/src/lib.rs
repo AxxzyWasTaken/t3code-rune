@@ -21,6 +21,7 @@ mod snooze;
 mod snooze_times;
 mod state;
 mod status;
+mod worktree;
 
 use rune::{Cx, El, Tx, el};
 use t3_core::{App, Slot, ThreadRef};
@@ -30,6 +31,7 @@ pub use group::{GroupHeading, NewThread, Section, group_row};
 pub use group_dialog::add as add_to_group;
 pub use menu::can_mark_unread;
 pub use snooze::{ask as custom_snooze, choices as snooze_choices};
+pub use worktree::delete_thread;
 
 /// Supplied by the sidebar, as bots themselves use the row through appearance settings.
 pub struct WatchWithBot(pub fn(&App, &ThreadRef) -> Option<t3_ui::MenuItem>);
