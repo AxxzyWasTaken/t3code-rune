@@ -5,7 +5,7 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::thread::Thread;
 
 use rune::Pixels;
-use rune::image::{CropRect, EncodeFormat, ImageLimits, crop_and_encode, decode_rgba_scaled};
+use rune::image::{EncodeFormat, ImageLimits, crop_and_encode, decode_rgba_scaled};
 
 /// The largest frame the server sends is 7680 by 4320.
 const MAX_SIDE: u32 = 8192;
@@ -104,9 +104,9 @@ pub fn decode(jpeg: Arc<[u8]>) -> Result<(u32, u32, Vec<u8>), String> {
     wait(decode_rgba_scaled(jpeg, MAX_SIDE, ImageLimits::new())).map_err(|error| error.to_string())
 }
 
-/// A frame, or a part of it in pixels, as PNG. As slow as [`decode`].
-pub fn png(jpeg: Arc<[u8]>, part: Option<CropRect>) -> Result<Vec<u8>, String> {
-    wait(crop_and_encode(jpeg, part, MAX_SIDE, EncodeFormat::Png, ImageLimits::new()))
+/// A frame as PNG. As slow as [`decode`].
+pub fn png(jpeg: Arc<[u8]>) -> Result<Vec<u8>, String> {
+    wait(crop_and_encode(jpeg, None, MAX_SIDE, EncodeFormat::Png, ImageLimits::new()))
         .map_err(|error| error.to_string())
 }
 

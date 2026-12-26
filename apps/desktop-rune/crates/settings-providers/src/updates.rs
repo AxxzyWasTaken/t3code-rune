@@ -21,14 +21,46 @@ pub struct Updates {
     /// When a person last asked for a check that the server answered.
     refreshed: HashMap<EnvironmentId, i64>,
     all: Option<Batch>,
+    /// By machine, for a run that updates more than providers.
+    by_machine: HashMap<EnvironmentId, Batch>,
 }
 
-/// One press on "Update all".
+/// Updates that are reported together, such as one press on "Update all".
+#[derive(Default)]
 struct Batch {
     waiting: usize,
     updated: HashSet<String>,
     notes: Vec<String>,
     failures: Vec<String>,
+}
+
+impl Batch {
+    fn of(waiting: usize) -> Self {
+        Self { waiting, ..Self::default() }
+    }
+
+    /// Takes how one update of `label` ended. True after the last one.
+    fn add(&mut self, label: &str, driver: String, outcome: Outcome) -> bool {
+        self.waiting -= 1;
+        match outcome {
+            Ok(note) => {
+                self.updated.insert(driver);
+                self.notes.extend(note.map(|note| format!("{label}: {note}")));
+            }
+            Err(why) => self.failures.push(format!("{label}: {why}")),
+        }
+        self.waiting == 0
+    }
+}
+
+/// Maybe a note about restarting, or why it failed.
+type Outcome = Result<Option<String>, String>;
+
+/// Emitted when every update that [`update_machine`] started has ended.
+pub struct MachineUpdated {
+    pub environment: EnvironmentId,
+    pub updated: HashSet<String>,
+    pub failures: Vec<String>,
 }
 
 pub fn refresh(app: &mut App, env: &EnvironmentId) {
@@ -50,6 +82,31 @@ pub fn refresh(app: &mut App, env: &EnvironmentId) {
             updates.refreshed.insert(asked, now_ms());
         }
     });
+}
+
+/// Has every connected server look for newer providers again, without a notice when one cannot.
+pub fn check_all(app: &mut App, tx: &mut Tx) {
+    let connected: Vec<EnvironmentId> = app.environments.keys().cloned().collect();
+    for env in connected {
+        if !app.get_mut::<Updates>().refreshing.insert(env.clone()) {
+            continue;
+        }
+        let payload = json!({ "refreshModels": true });
+        app.call(&env.clone(), "server.refreshProviders", payload, move |app, tx, reply| {
+            let updates = app.get_mut::<Updates>();
+            updates.refreshing.remove(&env);
+            if reply.is_ok() {
+                updates.refreshed.insert(env, now_ms());
+            }
+            tx.animated();
+        });
+    }
+    tx.animated();
+}
+
+/// Whether some server is looking for newer providers.
+pub fn is_checking(app: &App) -> bool {
+    app.try_get::<Updates>().is_some_and(|updates| !updates.refreshing.is_empty())
 }
 
 pub fn forget(app: &mut App, env: &EnvironmentId) {
@@ -315,31 +372,55 @@ pub fn update_all_button(app: &App) -> Option<El> {
     Some(if tip.is_empty() { button } else { button.tooltip(tip) }.build(app))
 }
 
+/// The names of the providers [`update_machine`] would update.
+pub fn outdated<'a>(app: &'a App, env: &str) -> Vec<&'a str> {
+    let found = updatable(server::providers(app, env)).into_iter();
+    found.map(|provider| driver_label(&provider.driver)).collect()
+}
+
+/// Updates the providers of one machine, and emits [`MachineUpdated`] at the end instead of showing
+/// a notice. False when there is nothing to update.
+pub fn update_machine(app: &mut App, env: &EnvironmentId) -> bool {
+    let found = machines(app).into_iter().find(|(id, ..)| id == env);
+    let Some((_, machine, found)) = found else { return false };
+    if app.get::<Updates>().by_machine.contains_key(env) {
+        return false;
+    }
+    app.get_mut::<Updates>().by_machine.insert(env.clone(), Batch::of(found.len()));
+    for (target, driver) in found {
+        let to = target.clone();
+        let label = format!("{machine} · {}", driver_label(&driver));
+        ask(app, &target, &driver.clone(), None, move |app, tx, reply| {
+            let outcome = outcome(app, &to, reply);
+            let running = &mut app.get_mut::<Updates>().by_machine;
+            let Some(batch) = running.get_mut(&to.env) else { return };
+            if batch.add(&label, driver, outcome)
+                && let Some(Batch { updated, failures, .. }) = running.remove(&to.env)
+            {
+                app.emit(tx, MachineUpdated { environment: to.env, updated, failures });
+            }
+        });
+    }
+    true
+}
+
 fn update_all(app: &mut App) {
     let machines = machines(app);
     let waiting = machines.iter().map(|(_, _, found)| found.len()).sum();
     if waiting == 0 || app.get::<Updates>().all.is_some() {
         return;
     }
-    app.get_mut::<Updates>().all =
-        Some(Batch { waiting, updated: HashSet::new(), notes: Vec::new(), failures: Vec::new() });
+    app.get_mut::<Updates>().all = Some(Batch::of(waiting));
     for (_, machine, found) in machines {
         for (target, driver) in found {
-            let (to, kind) = (target.clone(), driver.clone());
+            let to = target.clone();
             let label = format!("{machine} · {}", driver_label(&driver));
-            ask(app, &target, &driver, None, move |app, tx, reply| {
+            ask(app, &target, &driver.clone(), None, move |app, tx, reply| {
                 let outcome = outcome(app, &to, reply);
-                let Some(batch) = &mut app.get_mut::<Updates>().all else { return };
-                batch.waiting -= 1;
-                match outcome {
-                    Ok(note) => {
-                        batch.updated.insert(kind);
-                        batch.notes.extend(note.map(|note| format!("{label}: {note}")));
-                    }
-                    Err(why) => batch.failures.push(format!("{label}: {why}")),
-                }
-                if batch.waiting == 0
-                    && let Some(batch) = app.get_mut::<Updates>().all.take()
+                let running = &mut app.get_mut::<Updates>().all;
+                let Some(batch) = running else { return };
+                if batch.add(&label, driver, outcome)
+                    && let Some(batch) = running.take()
                 {
                     report(app, tx, batch);
                 }
@@ -348,12 +429,8 @@ fn update_all(app: &mut App) {
     }
 }
 
-/// What came of one update: maybe a note about restarting, or why it failed.
-fn outcome(
-    app: &App,
-    target: &Target,
-    reply: Result<Value, t3_core::RpcError>,
-) -> Result<Option<String>, String> {
+/// What came of one update.
+fn outcome(app: &App, target: &Target, reply: Result<Value, t3_core::RpcError>) -> Outcome {
     let reply = reply.map_err(|why| why.to_string())?;
     let providers = reply.get("providers").and_then(Value::as_array).into_iter().flatten();
     let mut providers = providers.filter(|provider| provider["instanceId"] == *target.id);

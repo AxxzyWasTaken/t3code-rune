@@ -76,6 +76,8 @@ fn mark_stale(browser: &mut Browser) {
 pub fn refresh(app: &mut App, tx: &mut Tx, root: &Root) {
     let Some(browser) = browser_mut(app, root) else { return };
     mark_stale(browser);
+    let thread = browser.thread.clone();
+    app.emit(tx, crate::Refreshed(thread));
     rebuild(app, tx, root, Land::Glide);
     request_if_needed(app, root, "");
     load_visible(app, root);

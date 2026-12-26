@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    Actor, Attachment, CheckpointFile, FileTotals, ModelSelection, PlanStep, RemoteChild,
-    RequestKind, Status, ThreadReference,
+    Actor, Attachment, CheckpointFile, FileTotals, ModelSelection, PlanStep, ProviderRef,
+    RemoteChild, RequestKind, Status, ThreadReference,
 };
 use crate::wire::{Id, Timestamp, records, utf16_len};
 
@@ -18,6 +18,8 @@ records! {
         pub provider_turn_id: Option<Id>,
         /// The tool call or subagent this happened inside.
         pub parent_item_id: Option<Id>,
+        /// What the provider itself calls it.
+        pub native_item_ref: Option<ProviderRef>,
         /// Position in its thread.
         pub ordinal: i64,
         pub status: Status,

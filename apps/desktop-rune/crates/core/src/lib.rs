@@ -1,8 +1,9 @@
 //! What every feature crate builds on: the window state, live server access, theme and motion.
 //! Features fill [`Slot`]s in the window and keep their own state in [`App`].
 
+pub mod activity;
 mod chat;
-pub use chat::{ChatPane, Panes, SideThread};
+pub use chat::{ChatPane, PageThread, Panes, SideThread};
 pub mod demo;
 pub mod intent;
 pub mod motion;
@@ -95,6 +96,10 @@ pub struct Environment {
 /// The headers for one request: environment, method and address.
 pub type Sign = fn(&App, &str, &str, &str) -> Vec<(&'static str, String)>;
 
+/// Told of each stream that starts, with its environment, method and input. What it returns is
+/// dropped when the stream ends.
+pub type WatchStreams = fn(&App, &str, &str, &Value) -> Option<Box<dyn Any + Send>>;
+
 pub struct App {
     pub kit: Kit,
     pub colors: theme::Colors,
@@ -107,6 +112,8 @@ pub struct App {
     pub on_key: Option<fn(&mut App, &KeyEvent, &mut Tx) -> bool>,
     /// Set by the feature that signs requests to environments that refuse a bearer token.
     pub sign: Option<Sign>,
+    /// Set by the feature that tells servers what is on screen.
+    pub watch_streams: Option<WatchStreams>,
     views: Vec<(Slot, View)>,
     states: HashMap<TypeId, Box<dyn Any>>,
     commands: HashMap<&'static str, Command>,
@@ -118,6 +125,8 @@ pub struct App {
     window: Option<WindowKey>,
     windows: HashMap<WindowKey, windows::Window>,
     front: Option<WindowKey>,
+    /// The system's windows, by the name they have here.
+    native: HashMap<Option<WindowKey>, rune::WindowHandle>,
     /// What the main window has yet to hear from the others.
     news: windows::News,
     turns: usize,
@@ -134,6 +143,7 @@ impl Default for App {
             handle: None,
             on_key: None,
             sign: None,
+            watch_streams: None,
             views: Vec::new(),
             states: HashMap::new(),
             commands: HashMap::new(),
@@ -144,6 +154,7 @@ impl Default for App {
             window: None,
             windows: HashMap::new(),
             front: None,
+            native: HashMap::new(),
             news: Vec::new(),
             turns: 0,
         }
@@ -290,7 +301,10 @@ impl App {
         let handle = self.handle.clone()?;
         let on = Arc::new(on);
         let window = self.window.clone();
+        let watched = self.watch_streams.and_then(|f| f(self, environment, method, &payload));
         Some(client.subscribe(method, payload, move |event| {
+            // Goes when the socket's thread lets go of this callback.
+            let _ = &watched;
             let (on, window) = (Arc::clone(&on), window.clone());
             handle.update(move |app: &mut App, tx: &mut Tx| {
                 app.within(window.as_ref(), |app| on(app, tx, event));

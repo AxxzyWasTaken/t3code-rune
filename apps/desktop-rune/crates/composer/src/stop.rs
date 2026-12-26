@@ -50,7 +50,22 @@ pub(crate) fn can_stop(app: &App, thread: &ThreadRef) -> bool {
     app.get::<Store>().thread(thread).is_some_and(|thread| thread.can_stop())
 }
 
+/// Whether the thread was asked to stop and has not yet.
+pub fn is_stopping(app: &App, thread: &ThreadRef) -> bool {
+    let composer = app.try_get::<Composer>();
+    composer.is_some_and(|it| matches!(it.stops.get(thread), Some(Stop::Asked(_))))
+}
+
+/// An interrupt for the completed run cannot target a turn started while the command travels.
+pub fn stop_background(app: &mut App, tx: &mut Tx, thread: &ThreadRef, run: &str) {
+    interrupt(app, tx, thread, Some(run));
+}
+
 pub(crate) fn stop(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
+    interrupt(app, tx, thread, None);
+}
+
+fn interrupt(app: &mut App, tx: &mut Tx, thread: &ThreadRef, run: Option<&str>) {
     let asked = app.get::<Composer>().stops.get(thread);
     if !can_stop(app, thread) || matches!(asked, Some(Stop::Asked(_))) {
         return;
@@ -59,7 +74,7 @@ pub(crate) fn stop(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     app.get_mut::<Composer>().stops.insert(thread.clone(), Stop::Asked(now));
     tx.animated();
     let place = thread.clone();
-    t3_store::interrupt(app, tx, thread, None, move |app, tx, result| {
+    t3_store::interrupt(app, tx, thread, run, move |app, tx, result| {
         if let Err(error) = result {
             app.get_mut::<Composer>().stops.remove(&place);
             let title = t(app, "Failed to interrupt the current turn.", &[]);

@@ -6,7 +6,9 @@ use std::sync::Arc;
 
 use rune::{Image, ImageCache, TextEdit, Tx};
 use rune_kit::{CodeLayoutHandle, ImageZoom};
+use t3_core::intent::AttachedFile;
 use t3_core::{App, EnvironmentId, ThreadRef};
+use t3_files::open_in::Target;
 use t3_store::{Item, ItemBody, Store};
 
 use crate::archive::{Archive, Row};
@@ -28,6 +30,8 @@ pub struct FileKey {
     pub cwd: Arc<str>,
     /// Relative to `cwd`, or absolute for a file outside it.
     pub path: Arc<str>,
+    /// Set for a file on a message. Its path is only a name, and it is in no folder.
+    pub attachment: Option<Arc<AttachedFile>>,
 }
 
 impl FileKey {
@@ -35,18 +39,35 @@ impl FileKey {
         kind::absolute(&self.cwd, &self.path)
     }
 
+    /// The file for an editor, at the line that is marked in it.
+    pub fn target(&self, file: Option<&OpenFile>) -> Target {
+        let line = file.and_then(OpenFile::marked_lines).map(|(line, _)| line);
+        Target::file(&self.environment, self.absolute(), line)
+    }
+
+    /// Whether it is outside the project.
     pub fn is_host(&self) -> bool {
-        kind::is_host_path(&self.path)
+        self.attachment.is_some() || kind::is_host_path(&self.path)
     }
 
     /// The start of every element key in this file's panel. Rune reads a slash as a step into an
     /// element, so there are none.
     pub fn id(&self) -> String {
-        format!("file:{}:{}", self.cwd, self.path).replace('/', "|")
+        match &self.attachment {
+            Some(file) => format!("attachment:{}:{}", self.environment, file.id).replace('/', "|"),
+            None => format!("file:{}:{}", self.cwd, self.path).replace('/', "|"),
+        }
     }
 
     pub fn name(&self) -> &str {
-        kind::file_name(&self.path)
+        let Some(file) = &self.attachment else { return kind::file_name(&self.path) };
+        // A name supplied by another machine must stay inside the download folder.
+        let name = kind::file_name(&file.name);
+        match name {
+            "" | "." | ".." => "file",
+            _ if name.contains(':') => "file",
+            _ => name,
+        }
     }
 }
 
@@ -57,6 +78,7 @@ pub fn locate(app: &App, thread: &ThreadRef, path: &str) -> Option<FileKey> {
         environment: thread.environment.clone(),
         cwd: cwd.into(),
         path: kind::workspace_path(cwd, path).into(),
+        attachment: None,
     })
 }
 
@@ -85,6 +107,8 @@ pub struct OpenFile {
     /// A revealed line shows the source whatever the saved view is.
     pub source: bool,
     pub saving_copy: bool,
+    /// Being added to the next message.
+    pub adding: bool,
     used: Cell<u64>,
 }
 
@@ -130,6 +154,8 @@ pub struct TextFile {
     pub moves: u64,
     /// The text as the table view reads it, made when that view opens.
     pub table: Option<Arc<[u8]>>,
+    /// An attached page as it reads. A project's own pages open in the browser.
+    pub page: Option<t3_documents::Html>,
 }
 
 pub struct ArchiveView {
@@ -182,6 +208,7 @@ pub struct Files {
     pub asking_grants: HashSet<EnvironmentId>,
     pub find: Find,
     pub folders: crate::header::Folders,
+    pub explorer: crate::explorer::Explorer,
     pub spare_zoom: ImageZoom,
     images: Option<ImageCache>,
     /// Files the view asked for this frame, so that each is opened once.
@@ -233,6 +260,15 @@ impl Files {
         }
     }
 
+    /// Whether this connection may read the file. None until the server has said.
+    pub fn may_read(&self, key: &FileKey) -> Option<bool> {
+        // Whoever may read a message may read what is attached to it.
+        if key.attachment.is_some() {
+            return Some(true);
+        }
+        self.grants.get(&key.environment).map(|grants| grants.read)
+    }
+
     pub fn can_write(&self, key: &FileKey) -> bool {
         !key.is_host() && self.grants.get(&key.environment).is_some_and(|it| it.write)
     }
@@ -243,7 +279,8 @@ impl Files {
         if let Some(file) = self.open.get(key) {
             file.used.set(self.clock.get());
         }
-        let due = self.open.get(key).is_none_or(|file| file.stale && !file.loading);
+        let due =
+            self.open.get(key).is_none_or(|file| file.stale && !file.loading && !file.has_draft());
         due && self.asked.borrow_mut().insert(key.clone())
     }
 
@@ -286,8 +323,24 @@ impl OpenFile {
             marked: None,
             source: false,
             saving_copy: false,
+            adding: false,
             used: Cell::new(u64::MAX),
         }
+    }
+
+    /// The lines that stand out: the one the file was opened at, or those being commented on.
+    pub fn marked_lines(&self) -> Option<(u32, u32)> {
+        let marked = self.marked.or(self.reveal).map(|line| (line, line));
+        marked.or_else(|| match &self.content {
+            Content::Text(text) => Some(text.commenting.as_ref()?.lines),
+            _ => None,
+        })
+    }
+
+    /// Reads it again when it next shows. An attachment never changes, so once is enough.
+    pub fn outdate(&mut self, key: &FileKey) {
+        self.stale |= key.attachment.is_none()
+            || matches!(self.content, Content::Loading | Content::Failed(_));
     }
 
     pub fn has_draft(&self) -> bool {
@@ -325,4 +378,35 @@ pub fn work_seen(app: &App, thread: &ThreadRef) -> Option<String> {
     });
     let settled = settled.map(|item| item.id.to_string()).unwrap_or_default();
     Some(format!("{settled}:{running}:{}", detail.checkpoints.len()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn returning_to_an_edited_file_defers_refresh_until_the_draft_is_resolved() {
+        let mut app = App::default();
+        let thread = ThreadRef { environment: "local".into(), thread: "chat".into() };
+        let key = FileKey {
+            environment: thread.environment.clone(),
+            cwd: "/work".into(),
+            path: "notes".into(),
+            attachment: None,
+        };
+        let mut file = OpenFile::new(thread, Kind::Text);
+        file.content = Content::Text(Box::new(TextFile::new("draft".into(), 5)));
+        file.loading = true;
+        let mut files = Files::default();
+        files.open.insert(key.clone(), file);
+        app.insert(files);
+        crate::write::edited(&mut app, &mut Tx::default(), &key);
+        let files = app.get_mut::<Files>();
+        let file = files.file_mut(&key).unwrap();
+        assert!(!file.loading && file.request > 0);
+        file.stale = true;
+        assert!(!files.touch(&key));
+        files.text_mut(&key).unwrap().saves.discard();
+        assert!(files.touch(&key));
+    }
 }

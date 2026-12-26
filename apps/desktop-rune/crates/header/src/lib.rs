@@ -1,6 +1,5 @@
 //! The bar above a thread: where it belongs, its name and menu, and the tools for its folder.
 
-mod open_in;
 mod scripts;
 mod snooze;
 mod thread_menu;
@@ -13,8 +12,8 @@ use std::sync::Arc;
 
 use rune::{Cx, El, Live, TextEdit, Tx, el, row};
 use rune_kit::{DatePickerState, TimeFieldState};
-use serde_json::Value;
 use t3_core::{App, Route, RpcError, Slot, ThreadRef};
+use t3_files::open_in::{self, Target};
 use t3_prefs::{keys, t};
 use t3_store::{Project, ProjectScript, Store, Thread};
 use t3_ui::{Toast, toast};
@@ -67,8 +66,11 @@ pub fn register(app: &mut App) {
     thread_menu::register(app);
     scripts::register(app);
     app.command("editor.openFavorite", |app, tx| {
-        if let Some(thread) = current(app).cloned() {
-            open_in::open_preferred(app, tx, &thread);
+        if t3_right_panel::open_file_in_editor(app, tx) {
+            return;
+        }
+        if let Some(folder) = current(app).and_then(|thread| target(app, thread)) {
+            open_in::open_preferred(app, tx, &folder);
         }
     });
 }
@@ -104,6 +106,12 @@ pub(crate) fn folder(thread: &Thread, project: &Project) -> String {
     thread.worktree_path.clone().unwrap_or_else(|| project.workspace_root.clone())
 }
 
+/// That folder, for an editor.
+pub(crate) fn target(app: &App, reference: &ThreadRef) -> Option<Target> {
+    let (thread, project) = thread_and_project(app, reference)?;
+    Some(Target::folder(&reference.environment, folder(thread, project)))
+}
+
 pub(crate) fn shortcut(app: &App, command: &str) -> String {
     keys::label(app, command).unwrap_or_default()
 }
@@ -118,12 +126,6 @@ pub(crate) fn report(
             toast(app, tx, Toast::error(title).description(error.to_string()));
         }
     }
-}
-
-pub(crate) fn report_value(
-    title: &'static str,
-) -> impl FnOnce(&mut App, &mut Tx, Result<Value, RpcError>) + Send + 'static {
-    move |app, tx, result| report(title)(app, tx, result.map(drop))
 }
 
 fn view(app: &App, cx: &mut Cx<App>) -> El {

@@ -1,5 +1,7 @@
 //! The browser panel alone, on the server `scripts/test-server.sh` starts (run with `--realtime`).
-//! `OPEN` is the address to open. Without a server it shows a thread of the fixtures.
+//! `OPEN` is the address to open. With `AS=agent` an agent opens it, over the chat. With `AS=mac` it
+//! opens in the app as on a Mac, and then in the browser agents work in. Without a server it shows
+//! a thread of the fixtures.
 
 use rune::{Cx, El};
 use t3_core::{App, Environment, EnvironmentId, Route, ThreadRef, demo, intent};
@@ -11,9 +13,16 @@ fn main() {
 
 fn view(app: &App, cx: &mut Cx<App>) -> El {
     match &app.route {
+        Route::Thread(thread) if as_agent() => {
+            rune::el().w_full().h_full().child(t3_preview::floating(app, cx, thread))
+        }
         Route::Thread(thread) => t3_preview::panel(app, cx, thread),
         _ => rune::el(),
     }
+}
+
+fn as_agent() -> bool {
+    std::env::var("AS").is_ok_and(|who| who == "agent")
 }
 
 fn setup(app: &mut App) {
@@ -28,6 +37,10 @@ fn setup(app: &mut App) {
         t3_settings_appearance::library::set_mode(app, &mut rune::Tx::default(), light);
     }
     app.on_key = Some(t3_prefs::keys::on_key);
+    app.on::<t3_preview::Revealed>(|app, tx, page| {
+        eprintln!("asked to be seen: {} force={}", page.tab, page.force);
+        t3_preview::float(app, tx, &page.thread, &page.thread, &page.tab);
+    });
     app.on::<intent::AttachFiles>(|_, _, it| eprintln!("attach {:?}", it.paths));
     app.on::<intent::AddContext>(|_, _, it| eprintln!("context [{}]\n{}", it.label, it.body));
     if let (Ok(url), Ok(token)) = (std::env::var("T3_URL"), std::env::var("T3_TOKEN")) {
@@ -73,7 +86,24 @@ fn live(app: &mut App, url: String, token: &str, folder: &std::path::Path) {
             create_thread(app, tx, &environment, new, move |app, tx, result| {
                 result.expect("a thread");
                 app.route = Route::Thread(thread.clone());
-                if let Ok(url) = std::env::var("OPEN") {
+                let Ok(url) = std::env::var("OPEN") else { return };
+                if as_agent() {
+                    let input = serde_json::json!({
+                        "threadId": thread.thread, "runtime": "server", "url": url, "reveal": true,
+                    });
+                    app.call(&thread.environment, "preview.open", input, |_, _, reply| {
+                        reply.expect("the server opens it");
+                    });
+                } else {
+                    let is_mac = std::env::var("AS").is_ok_and(|who| who == "mac");
+                    if is_mac {
+                        #[cfg(not(any(target_os = "macos", windows)))]
+                        t3_web_view::pretend();
+                        t3_preview::scene::own(app, thread.environment.clone());
+                        t3_ui::after(app, std::time::Duration::from_secs(6), |app, tx| {
+                            t3_preview::scene::open_for_agents(app, tx);
+                        });
+                    }
                     t3_preview::open_url(app, tx, &thread, &url);
                 }
             });

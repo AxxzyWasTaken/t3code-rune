@@ -41,6 +41,7 @@ pub(crate) fn register(app: &mut App) {
     app.command("composer.sendAndNextThread", |app, tx| send_now(app, tx, How::AndNext));
     app.command("composer.attach", |app, tx| {
         if let Some(thread) = focused(app, tx) {
+            let thread = t3_requests::answering(app, &thread).unwrap_or(thread);
             t3_attachments::choose(app, tx, &thread);
         }
     });

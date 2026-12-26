@@ -261,6 +261,14 @@ pub fn reload(app: &mut App, tx: &mut Tx, again: Again) {
     regroup(app, tx);
 }
 
+/// Reads the lists again on their own. Rows still on their way are left to arrive.
+pub fn refresh_quietly(app: &mut App, tx: &mut Tx) {
+    let is_busy = |list: &EnvList| list.loading || list.loading_more.is_some();
+    if !issues(app).lists.values().any(is_busy) {
+        reload(app, tx, Again::Quietly);
+    }
+}
+
 fn current<'a>(app: &'a mut App, environment: &str, ticket: u64) -> Option<&'a mut EnvList> {
     issues_mut(app).lists.get_mut(environment).filter(|list| list.ticket == ticket)
 }

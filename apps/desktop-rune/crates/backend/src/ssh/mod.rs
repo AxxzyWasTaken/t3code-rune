@@ -17,7 +17,7 @@ use command::{DEFAULT_LIMIT, Secret, SshError, quote};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::catalog::{Route, Saved, Secrets};
+use crate::catalog::{Address, Catalog, Route, Saved, Secrets};
 use crate::connection::{Blocked, ConnectionEvents, Connector, Failure, Link, OnClose};
 use crate::http::{self, Descriptor};
 use crate::message::Message;
@@ -72,7 +72,7 @@ impl SshTarget {
     }
 
     /// Names this connection's folder on the host.
-    fn state_key(&self) -> String {
+    pub fn state_key(&self) -> String {
         crate::random::sha256_hex(&self.key())[..16].to_owned()
     }
 
@@ -113,6 +113,8 @@ pub struct Ssh {
     pub target: SshTarget,
     /// Set once the environment is saved.
     pub environment: Option<String>,
+    /// The name of its token.
+    pub token: String,
     pub secrets: Secrets,
     pub passwords: Passwords,
     pub ask: Ask,
@@ -135,20 +137,26 @@ impl Drop for Tunnel {
 }
 
 impl Ssh {
-    /// First contact: starts the server, pairs with it and describes what to save. The tunnel ends
-    /// here, because it belongs to the thread that keeps the connection.
-    pub fn add(&mut self) -> Result<Saved, Failure> {
+    /// First contact: starts the server, pairs with it and describes what to save. With `expected`
+    /// only that machine will do. The tunnel ends here, because it belongs to the thread that keeps
+    /// the connection.
+    pub fn add(&mut self, known: &Catalog, expected: Option<&str>) -> Result<Saved, Failure> {
         let http_base = self.reach()?;
         let descriptor = Descriptor::fetch(&http_base)?;
+        expected.map_or(Ok(()), |expected| descriptor.must_be(expected))?;
         descriptor.check(None)?;
+        let address = Address::Ssh { target: self.target.clone() };
+        let credential = known.credential(&descriptor.environment_id, &address);
+        let route = Route { address, credential };
         self.environment = Some(descriptor.environment_id.clone());
+        self.token = route.token(&descriptor.environment_id).to_owned();
         self.pair(&http_base)?;
         self.tunnel = None;
         Ok(Saved {
             environment_id: descriptor.environment_id,
             label: descriptor.label,
             enabled: true,
-            route: Route::Ssh { target: self.target.clone() },
+            routes: vec![route],
         })
     }
 
@@ -189,9 +197,9 @@ impl Ssh {
             .filter(|credential| !credential.is_empty())
             .ok_or_else(|| Failure::transient("SSH pairing did not return a credential."))?;
         let token = http::sign_in(http_base, &credential, None)?;
-        if let Some(environment) = &self.environment {
+        if self.environment.is_some() {
             self.secrets
-                .write(environment, &token)
+                .write(&self.token, &token)
                 .map_err(|error| Failure::blocked(Blocked::Configuration, Message::plain(error)))?;
         }
         Ok(token)
@@ -244,7 +252,7 @@ impl Connector for Ssh {
     fn open(&mut self, on_close: OnClose, events: &mut ConnectionEvents) -> Result<Link, Failure> {
         let http_base = self.reach()?;
         let environment = self.environment.clone();
-        let saved = environment.as_deref().and_then(|id| self.secrets.read(id).ok().flatten());
+        let saved = self.secrets.read(&self.token).ok().flatten();
         // The socket can close through a call that then turns out to have failed, so both tries
         // share one callback.
         let on_close = Arc::new(Mutex::new(Some(on_close)));

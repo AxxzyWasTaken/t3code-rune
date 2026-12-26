@@ -42,6 +42,7 @@ fn register(app: &mut App) {
     t3_ui::register(app);
     t3_backend::register(app);
     t3_server_updates::register(app);
+    t3_port_forward::register(app);
     t3_markdown::register(app);
     t3_sidebar_row::register(app);
     t3_sidebar_chrome::register(app);
@@ -91,6 +92,7 @@ fn register(app: &mut App) {
     t3_settings_tools::register(app);
     t3_settings_system::register(app);
     t3_desktop::register(app);
+    t3_update_everything::register(app);
     t3_notify::register(app);
     t3_native::register(app);
     t3_popout::register(app, view);
@@ -98,12 +100,20 @@ fn register(app: &mut App) {
 
 /// Wiring between features that do not know each other.
 fn connect(app: &mut App) {
+    t3_store::keep_on_disk(app, t3_prefs::state_dir().join("rune-threads"));
+    app.on::<t3_desktop::Quitting>(|app, _, _| t3_store::flush(app));
+    app.on::<t3_backend::Removed>(|app, tx, removed| {
+        t3_store::forget_environment(app, tx, &removed.0);
+    });
     t3_desktop::set_snapshot_target(app, t3_composer::current);
+    t3_composer::covered_when(app, t3_right_panel::is_maximized);
     app.on::<t3_desktop::WindowClosed>(|app, _, _| {
         t3_composer::save_drafts(app);
         t3_file_preview::flush_all(app);
     });
+    app.on::<t3_desktop::WindowFocused>(|app, tx, _| t3_ui::refresh_page(app, tx));
     app.on::<t3_desktop::Quitting>(|app, _, _| t3_composer::save_drafts(app));
+    app.on::<t3_desktop::Quitting>(|app, _, _| t3_port_forward::stop_all(app));
     app.on::<t3_native::OpenFolder>(|app, tx, open| {
         t3_palette::open_folder(app, tx, &open.environment, open.folder.clone());
     });
@@ -118,6 +128,7 @@ fn connect(app: &mut App) {
 
 fn view(app: &App, cx: &mut Cx<App>) -> El {
     t3_settings_appearance::library::themed(app, cx, |cx| window(app, cx))
+        .on_paste_content(t3_composer::paste_anywhere)
 }
 
 fn window(app: &App, cx: &mut Cx<App>) -> El {
@@ -178,7 +189,14 @@ fn thread(app: &App, cx: &mut Cx<App>) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .child(col().w_full().grow(1.0).min_h(0.0).child(slot(Slot::Timeline, cx)))
+        .child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .child(slot(Slot::Timeline, cx))
+                .children(thread.as_ref().map(|thread| t3_preview::floating(app, cx, thread))),
+        )
         .child(slot(Slot::Composer, cx));
     let column = col()
         .key("thread")

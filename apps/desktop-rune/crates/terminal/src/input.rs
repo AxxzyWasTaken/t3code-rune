@@ -10,15 +10,40 @@ use crate::session::{self, Key};
 use crate::state::Terminals;
 use crate::{actions, find, writer};
 
+/// Command on a Mac, Control elsewhere, whatever else is held.
+fn primary(mods: Mods, mac: bool) -> bool {
+    if mac { mods.cmd && !mods.ctrl } else { mods.ctrl && !mods.logo }
+}
+
 /// Shortcuts the terminal keeps for itself, as other terminals on the platform do.
-fn shortcut(app: &mut App, tx: &mut Tx, key: &Key, event: &KeyEvent, mac: bool) -> bool {
-    let Mods { shift, cmd, alt, ctrl, logo } = event.mods;
-    let own = if mac { cmd && !ctrl && !alt } else { ctrl && shift && !alt && !logo };
+fn shortcut(
+    app: &mut App,
+    tx: &mut Tx,
+    key: &Key,
+    event: &KeyEvent,
+    platform: KeyPlatform,
+) -> bool {
+    let Mods { shift, alt, ctrl, .. } = event.mods;
+    let mac = platform == KeyPlatform::Mac;
+    let plain = primary(event.mods, mac) && !alt;
+    let own = plain && (mac || shift);
     match &event.key {
         Press::Command('c') if own => {
             actions::copy(app, tx, key);
         }
+        // Copying lets go of the selection, so the next press interrupts the program.
+        Press::Command('c') if plain => {
+            let copied = actions::copy(app, tx, key);
+            if copied && let Some(session) = session::get(app, key) {
+                session.shared.engine.lock().term.selection = None;
+            }
+            return copied;
+        }
         Press::Command('v') if own => actions::paste(tx, key),
+        // Linux terminals leave Control+V to the shell.
+        Press::Command('v') if plain && platform == KeyPlatform::Windows => {
+            actions::paste(tx, key);
+        }
         Press::Command('a') if own => actions::select_all(app, key),
         Press::Command('f') if own => actions::find_in(app, tx, key),
         Press::Insert if ctrl && !shift && !alt => {
@@ -31,15 +56,15 @@ fn shortcut(app: &mut App, tx: &mut Tx, key: &Key, event: &KeyEvent, mac: bool) 
 }
 
 /// Moving through the history. A full screen program gets these keys itself.
-fn scrolling(event: &KeyEvent) -> Option<Scroll> {
-    if event.mods != (Mods { shift: true, ..Mods::NONE }) {
-        return None;
-    }
+fn scrolling(event: &KeyEvent, mac: bool) -> Option<Scroll> {
+    let mods = event.mods;
+    let page = mods == Mods { shift: true, ..Mods::NONE };
+    let jump = mods.shift && !mods.alt && primary(mods, mac);
     Some(match event.key {
-        Press::PageUp => Scroll::PageUp,
-        Press::PageDown => Scroll::PageDown,
-        Press::Home => Scroll::Top,
-        Press::End => Scroll::Bottom,
+        Press::PageUp if page => Scroll::PageUp,
+        Press::PageDown if page => Scroll::PageDown,
+        Press::Home if jump => Scroll::Top,
+        Press::End if jump => Scroll::Bottom,
         _ => return None,
     })
 }
@@ -77,13 +102,14 @@ fn typed(app: &mut App, key: &Key, data: &str) {
 
 pub fn key(app: &mut App, tx: &mut Tx, key: &Key, event: &KeyEvent) -> bool {
     let Some(session) = session::get(app, key) else { return false };
-    let mac = tx.key_platform() == KeyPlatform::Mac;
+    let platform = tx.key_platform();
+    let mac = platform == KeyPlatform::Mac;
     let mode = session.shared.engine.lock().mode();
-    if shortcut(app, tx, key, event, mac) {
+    if shortcut(app, tx, key, event, platform) {
         return true;
     }
     let alt_screen = mode.contains(TermMode::ALT_SCREEN);
-    if let Some(scroll) = scrolling(event).filter(|_| !alt_screen) {
+    if let Some(scroll) = scrolling(event, mac).filter(|_| !alt_screen) {
         if let Some(session) = session::get(app, key) {
             session.shared.engine.lock().scroll(scroll);
         }
@@ -153,4 +179,76 @@ pub fn on_ime(app: &mut App, ime: &Ime, _: &mut Tx) -> bool {
         _ => return false,
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use t3_core::ThreadRef;
+
+    use super::*;
+    use crate::session::Session;
+
+    const CTRL: Mods = Mods { ctrl: true, cmd: true, ..Mods::NONE };
+    const CTRL_SHIFT: Mods = Mods { shift: true, ..CTRL };
+    const CMD: Mods = Mods { cmd: true, logo: true, ..Mods::NONE };
+    const SHIFT: Mods = Mods { shift: true, ..Mods::NONE };
+
+    fn terminal() -> (App, Key) {
+        let mut app = App::default();
+        let key = Key::new(&ThreadRef { environment: "e".into(), thread: "t".into() }, "term-1");
+        let session = Session::new(session::theme(&app));
+        session.shared.engine.lock().advance(b"hello");
+        let mut terminals = Terminals::default();
+        terminals.sessions.insert(key.clone(), session);
+        app.insert(terminals);
+        (app, key)
+    }
+
+    #[test]
+    fn control_c_copies_a_selection_and_then_interrupts() {
+        let copy = |mods, platform, select: bool| {
+            let (mut app, key) = terminal();
+            if select {
+                actions::select_all(&mut app, &key);
+            }
+            let event = KeyEvent { key: Press::Command('c'), mods };
+            let kept = shortcut(&mut app, &mut Tx::default(), &key, &event, platform);
+            let selected = session::get(&app, &key).unwrap().shared.engine.lock().has_selection();
+            (kept, selected)
+        };
+        for platform in [KeyPlatform::Windows, KeyPlatform::Linux] {
+            assert_eq!(copy(CTRL, platform, true), (true, false));
+            assert_eq!(copy(CTRL, platform, false), (false, false));
+            assert_eq!(copy(CTRL_SHIFT, platform, true), (true, true));
+            assert_eq!(copy(CTRL_SHIFT, platform, false), (true, false));
+        }
+        assert_eq!(copy(CMD, KeyPlatform::Mac, true), (true, true));
+        let mac_control = Mods { ctrl: true, ..Mods::NONE };
+        assert_eq!(copy(mac_control, KeyPlatform::Mac, true), (false, true));
+    }
+
+    #[test]
+    fn control_v_pastes_on_windows_only() {
+        let pastes = |mods, platform| {
+            let (mut app, key) = terminal();
+            let event = KeyEvent { key: Press::Command('v'), mods };
+            shortcut(&mut app, &mut Tx::default(), &key, &event, platform)
+        };
+        assert!(pastes(CTRL, KeyPlatform::Windows));
+        assert!(!pastes(CTRL, KeyPlatform::Linux));
+        assert!(pastes(CTRL_SHIFT, KeyPlatform::Linux));
+        assert!(!pastes(Mods { alt: true, ..CTRL }, KeyPlatform::Windows));
+    }
+
+    #[test]
+    fn home_and_end_jump_with_shift_and_the_main_modifier() {
+        let scroll = |key, mods, mac| scrolling(&KeyEvent { key, mods }, mac);
+        let cmd_shift = Mods { shift: true, ..CMD };
+        assert!(matches!(scroll(Press::Home, CTRL_SHIFT, false), Some(Scroll::Top)));
+        assert!(matches!(scroll(Press::End, cmd_shift, true), Some(Scroll::Bottom)));
+        assert!(matches!(scroll(Press::PageUp, SHIFT, false), Some(Scroll::PageUp)));
+        // The program gets these.
+        assert!(scroll(Press::Home, SHIFT, false).is_none());
+        assert!(scroll(Press::PageUp, CTRL_SHIFT, false).is_none());
+    }
 }

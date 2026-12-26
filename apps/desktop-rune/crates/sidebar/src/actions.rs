@@ -108,10 +108,8 @@ pub fn delete(app: &mut App, tx: &mut Tx, threads: &[ThreadRef]) {
     let threads = threads.to_vec();
     let run = move |app: &mut App, tx: &mut Tx| {
         move_on(app, tx, &threads);
-        for thread in &threads {
-            store::delete_thread(app, tx, thread, or_toast("Failed to delete threads"));
-        }
         done(app, tx);
+        delete_next(app, tx, threads.clone(), None);
     };
     if !client::settings(app).confirm_thread_delete {
         return run(app, tx);
@@ -123,6 +121,24 @@ pub fn delete(app: &mut App, tx: &mut Tx, threads: &[ThreadRef]) {
     let body = t(app, "This permanently clears conversation history for these threads.", &[]);
     let action = t(app, "Delete", &[]);
     confirm(app, tx, Confirm::new(title).body(body).action(action).danger().on_confirm(run));
+}
+
+/// One after the other, so the last thread to leave a worktree is the one that asks about it. The
+/// first thing to go wrong is told at the end.
+fn delete_next(app: &mut App, tx: &mut Tx, mut threads: Vec<ThreadRef>, failed: Option<RpcError>) {
+    if threads.is_empty() {
+        return or_toast("Failed to delete threads")(app, tx, failed.map_or(Ok(()), Err));
+    }
+    let thread = threads.remove(0);
+    t3_sidebar_row::delete_thread(
+        app,
+        tx,
+        &thread,
+        |_, _| {},
+        move |app, tx, result| {
+            delete_next(app, tx, threads, failed.or(result.err()));
+        },
+    );
 }
 
 fn done(app: &mut App, tx: &mut Tx) {

@@ -238,6 +238,12 @@ fn trim(images: &mut HashMap<(Source, u32), Held>) {
     }
 }
 
+/// Whether the server has said it cannot give an address for it.
+pub(crate) fn is_refused(app: &App, source: &Source) -> bool {
+    let loaded = app.get::<Loads>().loaded.borrow();
+    matches!(loaded.addresses.get(source), Some(Address::Failed(_)))
+}
+
 /// A video that is never played, only drawn: it shows its first frame. `Thumbnails` would be the
 /// tool for this, but it does not work on Linux.
 pub(crate) fn poster(app: &App, source: &Source) -> Option<Player> {

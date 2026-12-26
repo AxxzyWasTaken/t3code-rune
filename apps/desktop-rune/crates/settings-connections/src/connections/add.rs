@@ -19,6 +19,8 @@ enum Mode {
 
 #[derive(Default)]
 pub struct Add {
+    /// The saved machine that gets another route, by id and name. `None` adds a machine.
+    machine: Option<(String, String)>,
     mode: Mode,
     host: TextEdit,
     code: TextEdit,
@@ -36,13 +38,25 @@ pub fn open(app: &mut App, tx: &mut Tx) {
     t3_ui::open(app, tx, DIALOG);
 }
 
+/// The same dialog for another way to reach a saved machine.
+pub fn open_route(app: &mut App, tx: &mut Tx, id: &str, name: &str) {
+    state(app).add = Add { machine: Some((id.to_owned(), name.to_owned())), ..Add::default() };
+    t3_ui::open(app, tx, DIALOG);
+}
+
 fn at(app: &mut App) -> &mut Add {
     &mut state(app).add
 }
 
 pub fn dialog(app: &App) {
     let add = &app.get::<Connections>().add;
-    let title = t(app, "Add Environment", &[]);
+    let (title, about) = match &add.machine {
+        Some((_, name)) => (
+            t(app, "Add a route to {environment}", &[("environment", name.into())]),
+            "Pair this machine again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second machine.",
+        ),
+        None => (t(app, "Add Environment", &[]), "Pair another environment to this client."),
+    };
     Dialog::new(DIALOG, title).width(640.0).locked(add.busy).build(app, |dialog| {
         let link = "Enter a backend host and pairing code.";
         let ssh = "Use local SSH config, agent, and tunnels for the backend.";
@@ -60,7 +74,11 @@ pub fn dialog(app: &App) {
             Mode::Remote => !add.host.text.trim().is_empty(),
             Mode::Ssh => !add.ssh_host.text.trim().is_empty(),
         };
-        let label = if add.busy { "Adding…" } else { "Add environment" };
+        let label = match &add.machine {
+            _ if add.busy => "Adding…",
+            Some(_) => "Add route",
+            None => "Add environment",
+        };
         let submit = Button::new(t(app, label, &[]))
             .key("add-submit")
             .primary()
@@ -74,7 +92,7 @@ pub fn dialog(app: &App) {
             .child(fields.transition(motion::swap()))
             .children(problem(app, add.problem.as_ref()));
         dialog
-            .description(t(app, "Pair another environment to this client.", &[]))
+            .description(t(app, about, &[]))
             .child(body)
             .cancel(t(app, "Cancel", &[]))
             .action(submit)
@@ -317,7 +335,10 @@ fn submit(app: &mut App, tx: &mut Tx) {
             match target.map_or_else(|| PairingTarget::from_host(&host, &code), Ok) {
                 Ok(target) => {
                     add.busy = true;
-                    t3_backend::pair(app, target, done);
+                    match &app.get::<Connections>().add.machine {
+                        Some((id, _)) => t3_backend::pair_route(app, id, target, done),
+                        None => t3_backend::pair(app, target, done),
+                    }
                 }
                 Err(message) => at(app).problem = Some(message.show(app)),
             }
@@ -330,7 +351,10 @@ fn submit(app: &mut App, tx: &mut Tx) {
                 Ok(mut target) => {
                     target.hostname = known.unwrap_or(target.hostname);
                     add.busy = true;
-                    t3_backend::add_ssh(app, target, done);
+                    match &app.get::<Connections>().add.machine {
+                        Some((id, _)) => t3_backend::add_ssh_route(app, id, target, done),
+                        None => t3_backend::add_ssh(app, target, done),
+                    }
                 }
                 Err(words) => at(app).problem = Some(t(app, words, &[])),
             }
@@ -343,10 +367,24 @@ fn done(app: &mut App, tx: &mut Tx, result: Result<EnvironmentId, Failure>) {
     tx.animated();
     match result {
         Ok(_) => {
+            let add = &app.get::<Connections>().add;
+            let toast = match &add.machine {
+                Some((_, name)) => {
+                    let words = match add.mode {
+                        Mode::Remote => "{environment} now has another way to connect.",
+                        Mode::Ssh => "{environment} can now be reached over SSH {host}.",
+                    };
+                    let host = add.ssh_host.text.trim();
+                    let named = [("environment", name.into()), ("host", host.into())];
+                    Toast::success(t(app, "Route added", &[])).description(t(app, words, &named))
+                }
+                None => {
+                    let words = "The environment is saved and will reconnect on app startup.";
+                    Toast::success(t(app, "Backend added", &[])).description(t(app, words, &[]))
+                }
+            };
             t3_ui::close(app, tx, DIALOG);
-            let words = "The environment is saved and will reconnect on app startup.";
-            let toast = Toast::success(t(app, "Backend added", &[]));
-            t3_ui::toast(app, tx, toast.description(t(app, words, &[])));
+            t3_ui::toast(app, tx, toast);
         }
         Err(failure) => at(app).problem = Some(failure.message.show(app)),
     }

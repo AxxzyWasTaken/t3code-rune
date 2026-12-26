@@ -9,13 +9,15 @@ use t3_core::{App, EnvironmentId, ThreadRef, WindowKey};
 use t3_prefs::{client, t};
 use t3_store::Timestamp;
 use t3_thread_find::{Count, find_bar};
-use t3_web_view::{Content, Event, Live, Profile, Room, State, Stored, WebView, app_shortcuts};
+use t3_web_view::{
+    Content, Event, Live, Popup, Profile, Room, State, Stored, WebView, app_shortcuts,
+};
 
 use crate::sessions::{Nav, Session, TabId};
 use crate::state::{self, browser, browser_mut};
 use crate::stream::Size;
 use crate::surface::{PAGE, Placed};
-use crate::{annotate, capture, history, toolbar};
+use crate::{annotate, capture, float, history, toolbar};
 
 /// Each page is a process of its own. The others load again when their tab is picked.
 const MOST_RUNNING: usize = 6;
@@ -37,6 +39,12 @@ struct View {
     window: Option<WindowKey>,
     /// What it said last. After a page that did not open, this is the one before it.
     last: State,
+}
+
+impl View {
+    fn new(page: WebView, window: Option<WindowKey>) -> Self {
+        Self { page, window, screenshots: HashSet::new(), last: State::default() }
+    }
 }
 
 #[derive(Default)]
@@ -76,6 +84,29 @@ pub fn usable(app: &App, environment: &str) -> bool {
 
 /// Opens a new tab, which takes after the one a page opened it from.
 pub fn open(app: &mut App, tx: &mut Tx, thread: &ThreadRef, url: &str, opener: Option<Session>) {
+    add(app, thread, t3_store::new_id(), url, opener);
+    state::sync(app, tx);
+}
+
+/// Shows the window a page opened as a tab. The two pages stay linked, so a sign-in in it can
+/// report back.
+fn open_popup(app: &mut App, tx: &mut Tx, thread: &ThreadRef, popup: &Popup, opener: Session) {
+    let (tab, window) = (t3_store::new_id(), browser(app).web.window.clone());
+    let hears = hears(thread, &tab);
+    let page = app.within(window.as_ref(), |app| WebView::popup(app, popup, hears));
+    if let Some(page) = page {
+        add(app, thread, tab.clone(), "", Some(opener));
+        browser_mut(app).web.views.insert(tab, View::new(page, window));
+        state::sync(app, tx);
+    }
+}
+
+fn hears(thread: &ThreadRef, tab: &TabId) -> impl Fn(&mut App, &mut Tx, Event) + use<> {
+    let (thread, tab) = (thread.clone(), tab.clone());
+    move |app, tx, event| hear(app, tx, &thread, &tab, event)
+}
+
+fn add(app: &mut App, thread: &ThreadRef, tab: TabId, url: &str, opener: Option<Session>) {
     let settings = client::settings(app);
     let like = opener.unwrap_or_else(|| Session {
         viewport: settings.browser_default_viewport.clone(),
@@ -86,7 +117,7 @@ pub fn open(app: &mut App, tx: &mut Tx, thread: &ThreadRef, url: &str, opener: O
     });
     let session = Session {
         opener_tab_id: Some(like.tab_id.clone()).filter(|tab| !tab.is_empty()),
-        tab_id: t3_store::new_id(),
+        tab_id: tab,
         nav_status: Nav::Loading { url: url.into(), title: String::new() },
         can_go_back: false,
         can_go_forward: false,
@@ -96,7 +127,6 @@ pub fn open(app: &mut App, tx: &mut Tx, thread: &ThreadRef, url: &str, opener: O
     let entry = browser_mut(app).threads.entry(thread.clone()).or_default();
     entry.tabs.open_own(session);
     entry.blank = false;
-    state::sync(app, tx);
 }
 
 /// Forgets the page of a closed tab.
@@ -110,6 +140,10 @@ pub fn end(app: &mut App, tab: &str) {
 pub fn shown_in(app: &mut App) {
     let window = app.window().cloned();
     browser_mut(app).web.window = window;
+}
+
+pub fn is_shown_in_this_window(app: &App) -> bool {
+    browser(app).web.window.as_ref() == app.window()
 }
 
 /// The page on screen, when it is one of these.
@@ -150,12 +184,10 @@ pub fn settle(app: &mut App) {
         return;
     }
     let content = Content::Browser(t3_web_view::Browser { url, profile });
-    let own = tab.clone();
-    let hears = move |app: &mut App, tx: &mut Tx, event| hear(app, tx, &thread, &own, event);
+    let hears = hears(&thread, &tab);
     let page = app.within(window.as_ref(), |app| WebView::new(app, content, hears));
     if let Some(page) = page {
-        let view = View { page, window, screenshots: HashSet::new(), last: State::default() };
-        browser_mut(app).web.views.insert(tab, view);
+        browser_mut(app).web.views.insert(tab, View::new(page, window));
     }
 }
 
@@ -167,7 +199,7 @@ fn profile(app: &App, id: Option<&str>) -> Profile {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 pub fn clear_profile(
     app: &mut App,
     tx: &mut Tx,
@@ -183,7 +215,7 @@ pub fn clear_profile(
     t3_web_view::clear_profile(&profile, remove, done);
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", windows, test))]
 fn close_profile(browser: &mut state::Browser, id: &str) {
     for thread in browser.threads.values_mut() {
         let tabs: Vec<_> = thread
@@ -240,6 +272,17 @@ fn hear(app: &mut App, tx: &mut Tx, thread: &ThreadRef, tab: &TabId, event: Even
                 t3_ui::open_link(app, tx, &url);
             }
         }
+        Event::Popup(popup) => {
+            let opener = session.clone();
+            open_popup(app, tx, thread, &popup, opener);
+        }
+        // As in a browser, a page can only close a tab that another page opened.
+        Event::Closed if session.opener_tab_id.is_none() => {}
+        Event::Closed => {
+            browser.threads.entry(thread.clone()).or_default().tabs.remove(tab);
+            end(app, tab);
+            state::sync(app, tx);
+        }
         Event::Downloaded(path) => capture::downloaded(app, tx, thread.clone(), path),
         Event::DownloadFailed(name) => {
             state::failed(app, tx, "Could not download file", &name);
@@ -260,6 +303,11 @@ fn hear(app: &mut App, tx: &mut Tx, thread: &ThreadRef, tab: &TabId, event: Even
             {
                 mark.request = None;
                 annotate::pictured(app, tx, png);
+            }
+        }
+        Event::Picked(request, found) => {
+            if browser.shown.as_ref() == Some(thread) && browser.web.shown.as_ref() == Some(tab) {
+                annotate::picked(app, tx, &request, found.as_ref());
             }
         }
         Event::Key(event) => {
@@ -318,8 +366,7 @@ pub fn view(app: &App, tab: &Session) -> El {
         .clip_rounded(0.0)
         .fill(app.colors.canvas)
         .on_layout_tx(|app: &mut App, [_, _, width, height], tx| {
-            let browser = browser_mut(app);
-            (browser.room, browser.scale) = ([width, height], tx.scale());
+            state::measured(app, [width, height], tx.scale());
         });
     let (Some(page), Some(size)) = (shown(app), page_size(app)) else {
         return area;
@@ -345,7 +392,9 @@ pub fn view(app: &App, tab: &Session) -> El {
 /// How large the page thinks it is, once the panel has a size.
 pub fn page_size(app: &App) -> Option<Size> {
     let tab = browser(app).tab().filter(|tab| tab.is_own())?;
-    let room = browser(app).room;
+    let browser = browser(app);
+    let floats = browser.float().map(|_| browser.panel_room.unwrap_or(float::USUAL_ROOM));
+    let room = floats.unwrap_or(browser.room);
     let [width, height] =
         toolbar::size(&tab.viewport).map_or(room, |size| size.map(|side| side as f32));
     let zoom = tab.zoom_factor.unwrap_or(1.0) as f32;
@@ -490,7 +539,7 @@ fn find_view(app: &App) -> Option<El> {
 mod tests {
     use super::*;
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     #[test]
     fn a_late_picture_cannot_fill_a_new_annotation_or_follow_a_thread_switch() {
         let mut app = App::default();
@@ -526,6 +575,38 @@ mod tests {
         settle(&mut app);
         assert!(state::browser(&app).web.views[&tab].screenshots.is_empty());
         assert!(state::browser(&app).annotation.is_none());
+    }
+
+    #[cfg(not(any(target_os = "macos", windows)))]
+    #[test]
+    fn a_popup_is_a_tab_that_gives_way_to_its_page_when_it_closes_itself() {
+        let mut app = App::default();
+        let host =
+            rune::App::new(rune::AppSpec::new("test", (320.0, 240.0), App::default, |_, _| el()));
+        app.handle = Some(host.handle());
+        app.insert(state::Browser::default());
+        t3_web_view::pretend();
+        let thread = ThreadRef { environment: "local".into(), thread: "one".into() };
+        let (page, mut tx): (TabId, _) = ("page".into(), Tx::default());
+        browser_mut(&mut app).shown = Some(thread.clone());
+        let own = |tab: &TabId, profile: &str| Session {
+            tab_id: tab.clone(),
+            profile_id: Some(profile.into()),
+            ..Default::default()
+        };
+        let entry = browser_mut(&mut app).threads.entry(thread.clone()).or_default();
+        entry.tabs.open_own(own(&"other".into(), "default"));
+        entry.tabs.open_own(own(&page, "work"));
+        settle(&mut app);
+        hear(&mut app, &mut tx, &thread, &page, t3_web_view::pretend_popup());
+        let popup = browser(&app).tab().unwrap().clone();
+        assert_eq!(popup.opener_tab_id.as_ref(), Some(&page));
+        assert_eq!(popup.profile_id.as_deref(), Some("work"));
+        // Loading an address would cut the link to the page that opened it.
+        assert!(shown(&app).unwrap().asked().is_empty());
+        hear(&mut app, &mut tx, &thread, &popup.tab_id, Event::Closed);
+        assert_eq!(browser(&app).tab().map(|tab| &tab.tab_id), Some(&page));
+        assert!(!browser(&app).web.views.contains_key(&popup.tab_id));
     }
 
     #[test]

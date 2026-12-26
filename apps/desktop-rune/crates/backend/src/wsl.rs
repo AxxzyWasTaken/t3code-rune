@@ -160,7 +160,7 @@ fn address(distro: Option<&str>) -> IpAddr {
     }
 }
 
-fn linux_path(distro: Option<&str>, path: &Path) -> Result<String, String> {
+pub fn linux_path(distro: Option<&str>, path: &Path) -> Result<String, String> {
     let path = path.to_string_lossy().trim_start_matches(r"\\?\").replace('\\', "/");
     let output = run(distro, &["--exec", "wslpath", "-u", &path], "", PATH_LIMIT)?;
     Ok(String::from_utf8_lossy(&output).trim().to_owned())

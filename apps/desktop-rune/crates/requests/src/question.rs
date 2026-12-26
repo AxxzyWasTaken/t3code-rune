@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rune::{
-    Color, Cursor, El, Key, KeyEvent, ScrollSpec, Spring, SpringPair, Transition, Tx, col, el, row,
-    text,
+    ClipboardContent, Color, Cursor, El, Key, KeyEvent, ScrollSpec, Spring, SpringPair, Transition,
+    Tx, col, el, row, text,
 };
 use rune_kit::Markdown;
 use t3_core::{App, ThreadRef};
@@ -14,10 +14,10 @@ use t3_store::{Item, PendingQuestion, Question, QuestionOption, Store};
 use t3_ui::{Button, ButtonKind, ButtonSize, Toast, after, font, motion, toast};
 use t3_ui::{Icon, icon};
 
-use crate::answer::{Step, takes_text, value};
+use crate::answer::{Asking, Step, takes_text, value};
 use crate::approval::{problem, stop_button};
-use crate::send;
 use crate::state::{Answered, Key as RequestKey, Requests};
+use crate::{send, words};
 
 /// Long enough to see the choice land before the page moves on.
 const SETTLE: Duration = Duration::from_millis(200);
@@ -62,6 +62,13 @@ fn pick(app: &mut App, tx: &mut Tx, ask: &Ask, index: usize) {
     let questions = answered.questions().to_vec();
     let Some(question) = answered.asking.current(&questions) else { return };
     let Some(option) = question.options.get(index) else { return };
+    // Left behind, the files would go out with the option.
+    let place = words::place(&ask.key, question);
+    if !t3_attachments::set_aside(app, tx, &place) {
+        let title = t(app, "The attachment limit has been reached.", &[]);
+        return toast(app, tx, Toast::error(title).thread(ask.key.0.clone()));
+    }
+    let answered = ask.state(app);
     let Some(picked) = answered.asking.pick(question, option) else { return };
     let turn = answered.asking.turn;
     if let Some(aside) = picked.set_aside {
@@ -89,11 +96,27 @@ fn advance(app: &mut App, tx: &mut Tx, ask: &Ask) {
     }
     let answered = ask.state(app);
     let questions = answered.questions().to_vec();
-    match answered.asking.advance(&questions) {
+    let waited_for = waited_for(&answered.asking, &questions);
+    if words::unready(app, &ask.key, waited_for).is_some() {
+        return;
+    }
+    let with_files: Vec<_> = questions
+        .iter()
+        .filter(|question| words::has_files(app, &ask.key, question))
+        .map(|question| question.id.clone())
+        .collect();
+    let has_files = |question: &Question| with_files.contains(&question.id);
+    match ask.state(app).asking.advance(&questions, &has_files) {
         Step::Stay => {}
         Step::Next => focus_page(app, tx, ask),
-        Step::Submit(answers) => send::submit(app, tx, ask.key.clone(), answers),
+        Step::Submit(answers) => send::submit(app, tx, ask.key.clone(), &questions, answers),
     }
+}
+
+/// The questions whose files the next step waits for: the one on show, and all before they go.
+fn waited_for<'a>(asking: &Asking, questions: &'a [Question]) -> &'a [Question] {
+    let page = asking.page(questions);
+    if asking.is_last(questions) { questions } else { &questions[page..=page] }
 }
 
 fn back(app: &mut App, tx: &mut Tx, ask: &Ask) {
@@ -115,7 +138,7 @@ fn focus_page(app: &mut App, tx: &mut Tx, ask: &Ask) {
     }
 }
 
-fn answer_key(question: &Question) -> String {
+pub(crate) fn answer_key(question: &Question) -> String {
     format!("answer-{}", question.id)
 }
 
@@ -142,6 +165,72 @@ pub fn take_focus(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     if let Some(ask) = first(app, thread).filter(|_| !tx.text_focused()) {
         focus_page(app, tx, &ask);
     }
+}
+
+/// Whether the question as a whole has the focus, as it does when it comes. No control in it wants
+/// the letters then.
+pub fn has_focus(app: &App, tx: &Tx, thread: &ThreadRef) -> bool {
+    first(app, thread).is_some_and(|ask| tx.focused() == Some(&*section_key(&ask.key.1)))
+}
+
+/// Types into the answer on show, but leaves the numbers of its options alone.
+pub fn type_answer(app: &mut App, tx: &mut Tx, thread: &ThreadRef, typed: &str) -> bool {
+    let picks = |question: &Question| {
+        typed.parse().is_ok_and(|number: usize| (1..=question.options.len()).contains(&number))
+    };
+    let Some((ask, question)) = writable(app, thread).filter(|(_, it)| !picks(it)) else {
+        return false;
+    };
+    append(app, tx, &ask, &question, typed);
+    true
+}
+
+/// Pastes at the end of the answer on show.
+pub fn paste_answer(app: &mut App, tx: &mut Tx, thread: &ThreadRef, content: &ClipboardContent) {
+    let Some((ask, question)) = writable(app, thread) else { return };
+    let edit = &mut ask.state(app).asking.draft_mut(&question).text;
+    edit.set_caret(edit.text.len());
+    let holds_keys = crate::pasted::holds_keys(app, thread);
+    let hidden = holds_keys && ask.state(app).asking.paste(&question, content.text());
+    let place = words::place(&ask.key, &question);
+    let handled = hidden || words::paste(app, tx, &place, &question, content);
+    append(app, tx, &ask, &question, if handled { "" } else { content.text() });
+}
+
+/// Names a folder at the end of the answer on show. `thread` can also be the answer's place. False
+/// while no question takes words.
+pub fn name_folder(app: &mut App, tx: &mut Tx, thread: &ThreadRef, link: &str) -> bool {
+    let thread = t3_attachments::asked_in(thread).unwrap_or_else(|| thread.clone());
+    let Some((ask, question)) = writable(app, &thread) else { return false };
+    let text = &ask.state(app).asking.draft_mut(&question).text.text;
+    let gap = if text.is_empty() || text.ends_with(char::is_whitespace) { "" } else { " " };
+    let link = format!("{gap}{link} ");
+    append(app, tx, &ask, &question, &link);
+    true
+}
+
+/// Adds words at the end of an answer, and puts the cursor after them.
+fn append(app: &mut App, tx: &mut Tx, ask: &Ask, question: &Question, words: &str) {
+    let asking = &mut ask.state(app).asking;
+    let edit = &mut asking.draft_mut(question).text;
+    edit.set_caret(edit.text.len());
+    if !words.is_empty() {
+        edit.insert(words);
+        asking.typed(question);
+    }
+    tx.focus_when_shown(answer_key(question), false);
+    tx.animated();
+}
+
+/// The question on show, when words can answer it now.
+fn writable(app: &mut App, thread: &ThreadRef) -> Option<(Ask, Question)> {
+    let ask = first(app, thread)?;
+    if ask.is_sent(app) || !is_answerable(app, &ask) {
+        return None;
+    }
+    let answered = ask.state(app);
+    let question = answered.asking.current(answered.questions())?.clone();
+    (takes_text(&question) && !answered.asking.collapsed).then_some((ask, question))
 }
 
 /// Number keys, Return and Escape while no field has the focus.
@@ -427,6 +516,8 @@ fn field(app: &App, ask: &Ask, question: &Question, off: bool) -> El {
     let question = Arc::new(question.clone());
     let (edited, typed, keyed) = (ask.clone(), ask.clone(), ask.clone());
     let changed = question.clone();
+    let place = words::place(&ask.key, &question);
+    let listed = place.clone();
     let keys = crate::pasted::row_of_keys(
         app,
         &Field { key: ask.key.clone(), question: question.clone() },
@@ -445,10 +536,16 @@ fn field(app: &App, ask: &Ask, question: &Question, off: bool) -> El {
             if handled {
                 tx.animated();
             }
-            handled
+            handled || words::paste(app, tx, &words::place(&pasted.key, &into), &into, content)
         })
-        .on_change(move |app: &mut App, _: &mut Tx| typed.state(app).asking.typed(&changed))
+        .on_change(move |app: &mut App, tx: &mut Tx| {
+            typed.state(app).asking.typed(&changed);
+            words::list(app, tx, &words::place(&typed.key, &changed), &changed);
+        })
         .on_key_preview(move |app: &mut App, event: &KeyEvent, tx: &mut Tx| {
+            if words::key(app, tx, &listed, event) {
+                return true;
+            }
             let mods = event.mods;
             if mods.alt
                 && let Some(index) = digit(event)
@@ -465,8 +562,21 @@ fn field(app: &App, ask: &Ask, question: &Question, off: bool) -> El {
             send
         });
     let (key, answer) = (format!("field-{}", question.id), answer_key(&question));
+    let files = t3_attachments::answer_files(app, &place);
+    let files = files.map(|files| row().key("files").w_full().px(16.0).pb(10.0).child(files));
+    let shown = ask.clone();
     let area = row().w_full().px(16.0).pb(10.0).child(area.build(&app.kit).key(answer).grow(1.0));
-    col().key(key).w_full().child(area).child(keys)
+    col()
+        .key(key)
+        .w_full()
+        .on_mount(move |app: &mut App, tx: &mut Tx| {
+            // Speech and files that arrive later look for it.
+            shown.state(app).asking.draft_mut(&question);
+            tx.live_only();
+        })
+        .children(files)
+        .child(area)
+        .child(keys)
 }
 
 fn footer(app: &App, ask: &Ask, answered: &Answered, off: bool) -> El {
@@ -490,6 +600,27 @@ fn footer(app: &App, ask: &Ask, answered: &Answered, off: bool) -> El {
             .on_press(move |app, tx| back(app, tx, &previous))
             .build(app)
     });
+    let question = asking.current(questions).filter(|question| takes_text(question));
+    let tools = question.map(|question| {
+        let place = words::place(&ask.key, question);
+        let voice = words::voice(app).filter(|_| !off && question.initial_answer.is_none());
+        let voice = voice.and_then(|voice| (voice.button)(app, &place));
+        let attach = t3_attachments::attach_button(app, &place);
+        let attach = if off { attach.inert().opacity(0.5) } else { attach };
+        row().key("tools").gap(2.0).items_center().child(attach).children(voice)
+    });
+    let has_files = |question: &Question| words::has_files(app, &ask.key, question);
+    let unready = words::unready(app, &ask.key, waited_for(asking, questions));
+    let off = off || unready.is_some() || !asking.can_advance(questions, &has_files);
+    let mut forward = Button::new(label)
+        .key("next")
+        .primary()
+        .size(ButtonSize::Sm)
+        .disabled(off)
+        .on_press(move |app, tx| advance(app, tx, &next));
+    if let Some(reason) = unready.filter(|reason| !reason.is_empty()) {
+        forward = forward.tooltip(reason);
+    }
     let stop = stop_button(app, &ask.key.0);
     let stop = stop.map(|stop| stop.kind(ButtonKind::GhostMuted).size(ButtonSize::Sm).build(app));
     row()
@@ -499,15 +630,8 @@ fn footer(app: &App, ask: &Ask, answered: &Answered, off: bool) -> El {
         .gap(8.0)
         .items_center()
         .children(previous)
+        .children(tools)
         .child(el().grow(1.0))
         .children(stop)
-        .child(
-            Button::new(label)
-                .key("next")
-                .primary()
-                .size(ButtonSize::Sm)
-                .disabled(off || !asking.can_advance(questions))
-                .on_press(move |app, tx| advance(app, tx, &next))
-                .build(app),
-        )
+        .child(forward.build(app))
 }

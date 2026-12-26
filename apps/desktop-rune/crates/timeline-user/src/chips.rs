@@ -7,7 +7,7 @@ use t3_core::intent::{Navigate, OpenPanel, Panel};
 use t3_core::{App, Route, ThreadRef};
 use t3_prefs::{Arg, t};
 use t3_store::{Store, saved_secrets};
-use t3_ui::{Icon, Popover, file_icon, font, icon, open_link, pull_request_mark, toggle};
+use t3_ui::{Icon, Popover, file_icon, font, icon, pull_request_mark, toggle};
 
 use crate::note::{Note, kind};
 use crate::preview::open_file;
@@ -94,11 +94,11 @@ fn run(app: &mut App, tx: &mut Tx, key: &str, thread: &ThreadRef, press: &Press)
     }
 }
 
-/// Opens a link in a message: a file in the panel, anything else outside the app.
+/// Opens a link in a message: a file in the panel, anything else as a link in a reply.
 pub(crate) fn follow(app: &mut App, tx: &mut Tx, thread: &ThreadRef, url: &str) {
     match crate::text::file_link(url) {
         Some((path, line)) => run(app, tx, "", thread, &Press::File(path, line)),
-        None => open_link(app, tx, url),
+        None => t3_markdown::open_address(app, tx, thread, url),
     }
 }
 

@@ -4,7 +4,7 @@ use rune::{Color, El};
 use t3_core::{App, ThreadRef};
 use t3_prefs::{server, t};
 use t3_store::{Store, Thread};
-use t3_ui::{Icon, agent_icon, file_icon, icon, pull_request_mark};
+use t3_ui::{Icon, agent_icon, attachment_icon, file_icon, icon, pull_request_mark};
 
 use crate::state::Surface;
 
@@ -15,6 +15,7 @@ pub fn title(app: &App, owner: &ThreadRef, surface: &Surface) -> String {
         Surface::Diff => t(app, "Diff", &[]),
         Surface::Files => t(app, "Files", &[]),
         Surface::File { path } => path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned(),
+        Surface::Attachment { name, .. } => name.clone(),
         Surface::Browser => t(app, "Browser", &[]),
         Surface::Device => crate::tabs(app, owner)
             .and_then(|tabs| tabs.device_title.as_deref())
@@ -46,6 +47,7 @@ pub fn mark(app: &App, owner: &ThreadRef, surface: &Surface, size: f32) -> El {
         Surface::Diff => plain(Icon::FileDiff),
         Surface::Files => plain(Icon::Files),
         Surface::File { path } => file_icon(path, size),
+        Surface::Attachment { name, mime_type, .. } => attachment_icon(name, mime_type, size),
         Surface::Browser => plain(Icon::Globe),
         Surface::Device => plain(Icon::Smartphone),
         Surface::Terminal => plain(Icon::SquareTerminal),

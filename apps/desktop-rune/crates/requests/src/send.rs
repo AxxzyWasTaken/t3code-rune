@@ -8,12 +8,13 @@ use serde_json::{Map, Value, json};
 use t3_core::{App, RpcError, ThreadRef};
 use t3_prefs::t;
 use t3_store::{
-    Answers, Decision, Id, Item, NewMessage, SendMode, Store, answer_questions, dismiss_questions,
-    respond, send_message,
+    Answers, Decision, Id, Item, NewMessage, Question, SendMode, Store, answer_questions,
+    dismiss_questions, respond, send_message,
 };
 use t3_ui::{Toast, toast};
 
 use crate::state::{Key, Requests};
+use crate::words;
 
 fn begin(app: &mut App, key: &Key) -> bool {
     let state = app.get_mut::<Requests>();
@@ -133,15 +134,35 @@ pub fn decline_with_feedback(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     }
 }
 
-pub fn submit(app: &mut App, tx: &mut Tx, key: Key, answers: Map<String, Value>) {
-    if !begin(app, &key) {
+pub fn submit(
+    app: &mut App,
+    tx: &mut Tx,
+    key: Key,
+    questions: &[Question],
+    answers: Map<String, Value>,
+) {
+    if app.get::<Requests>().outbox.contains(&key) {
         return;
     }
+    let mut attachments = Map::new();
+    for question in questions {
+        if !words::has_files(app, &key, question) {
+            continue;
+        }
+        match t3_attachments::ready(app, tx, &words::place(&key, question)) {
+            Ok(files) => _ = attachments.insert(question.id.to_string(), json!(files)),
+            Err(reason) => {
+                app.get_mut::<Requests>().errors.insert(key, reason);
+                return;
+            }
+        }
+    }
+    begin(app, &key);
     let texts = answers.values().filter_map(Value::as_str).map(str::to_owned).collect();
     if let Some(answered) = app.get_mut::<Requests>().answered.get_mut(&key) {
         answered.set_sent(Some(texts));
     }
-    let answers = Answers { answers, ..Answers::default() };
+    let answers = Answers { answers, attachments, ..Answers::default() };
     let (thread, request) = key.clone();
     answer_questions(app, tx, &thread, &request, answers, move |app, _, result| {
         let failed = |_| t(app, "Failed to submit user input.", &[]);

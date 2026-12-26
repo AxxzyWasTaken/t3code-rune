@@ -31,6 +31,7 @@ pub enum Panel {
         path: String,
         line: Option<u32>,
     },
+    Attachment(AttachedFile),
     Browser {
         url: Option<String>,
     },
@@ -51,6 +52,15 @@ pub enum Panel {
         environment: EnvironmentId,
         url: String,
     },
+}
+
+/// A file on a message, which its server keeps under `id`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct AttachedFile {
+    pub id: Arc<str>,
+    pub name: String,
+    pub mime_type: String,
+    pub size: u64,
 }
 
 /// Shows a picture that has already loaded over the whole window.

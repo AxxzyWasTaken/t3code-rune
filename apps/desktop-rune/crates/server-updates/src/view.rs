@@ -3,13 +3,13 @@
 use rune::{El, LiveRegion, Side, Tx, col, row, text};
 use t3_core::intent::Navigate;
 use t3_core::{App, EnvironmentId, Route};
-use t3_prefs::{t, t_in, ui_state};
+use t3_prefs::{t, t_in};
 use t3_ui::{
     Button, ButtonKind, ButtonSize, Icon, Toast, font, icon, motion, status_dot, text_button, toast,
 };
 
 use crate::run::{self, Progress, Stage, split_link};
-use crate::{Behind, DISMISSED, Offer, Servers, all_behind, behind, label, offer, progress};
+use crate::{Offer, all_behind, behind, label, offer, progress};
 
 /// The button for a server that is behind: update it, try again, or copy what to run there.
 pub fn action(app: &App, environment: &EnvironmentId) -> Option<El> {
@@ -29,7 +29,7 @@ pub fn action(app: &App, environment: &EnvironmentId) -> Option<El> {
         }
         Offer::Command { updates: true, .. } => t(app, "Copy update command", &[]),
         Offer::Command { updates: false, .. } => t(app, "Copy relaunch command", &[]),
-        Offer::Told(_) => return None,
+        Offer::Managed(_) | Offer::OnThatMachine | Offer::OtherTrack(_) => return None,
     };
     let args = [
         ("serverVersion", behind.server.as_str().into()),
@@ -70,6 +70,21 @@ fn copy(app: &mut App, tx: &mut Tx, environment: &str, command: String, updates:
     toast(app, tx, notice);
 }
 
+/// Why nothing can be done about it from here.
+fn refusal(app: &App, offer: &Offer) -> Option<String> {
+    Some(match offer {
+        Offer::Managed(organization) => {
+            let args = [("organization", organization.as_str().into())];
+            t(app, "{organization} manages T3 Code Rune updates.", &args)
+        }
+        Offer::OnThatMachine => {
+            t(app, "Update the desktop app on that machine to update this server.", &[])
+        }
+        Offer::OtherTrack(_) => t(app, "Switch tracks in About → Update track", &[]),
+        Offer::Update { .. } | Offer::NotAllowed | Offer::Command { .. } => return None,
+    })
+}
+
 fn stage_words(app: &App, stage: Stage) -> String {
     t(app, if stage == Stage::Downloading { "Downloading…" } else { "Restarting…" }, &[])
 }
@@ -104,12 +119,10 @@ pub fn line(app: &App, environment: &str) -> Option<El> {
             )
         }
         None => {
-            match offer(app, environment).filter(|_| app.environments.contains_key(environment)) {
-                Some(Offer::Told(why)) => {
-                    Some(line().key("server-update-told").child(words(why, c.text_muted)))
-                }
-                _ => None,
-            }
+            let offer = offer(app, environment);
+            let offer = offer.filter(|_| app.environments.contains_key(environment))?;
+            let why = refusal(app, &offer)?;
+            Some(line().key("server-update-told").child(words(why, c.text_muted)))
         }
     }
 }
@@ -185,17 +198,12 @@ pub fn banner(app: &App, environment: &EnvironmentId) -> Option<El> {
 enum Notice {
     Updating(Vec<(EnvironmentId, Stage)>),
     Failed(Vec<EnvironmentId>),
-    Behind(Vec<(EnvironmentId, Behind)>),
-}
-
-fn dismissal(environment: &str, behind: &Behind) -> String {
-    format!("{environment}:{}:{}", behind.app, behind.server)
 }
 
 fn notice(app: &App) -> Option<Notice> {
     let known = crate::servers(app)?;
     let (mut updating, mut failed) = (Vec::new(), Vec::new());
-    for id in known.runs.keys() {
+    for (id, _) in known.runs.iter().filter(|(_, run)| !run.quiet) {
         match progress(app, id)? {
             Progress::Running(stage) => updating.push((id.clone(), stage)),
             Progress::Failed(_) => failed.push(id.clone()),
@@ -206,21 +214,17 @@ fn notice(app: &App) -> Option<Notice> {
     if !updating.is_empty() {
         return Some(Notice::Updating(updating));
     }
-    if !failed.is_empty() {
-        return Some(Notice::Failed(failed));
-    }
-    let mut behind = all_behind(app);
-    behind.retain(|(id, behind)| !known.dismissed.contains(&dismissal(id, behind)));
-    (!behind.is_empty()).then_some(Notice::Behind(behind))
+    (!failed.is_empty()).then_some(Notice::Failed(failed))
 }
 
-/// The notice above the sidebar's footer. It opens the connection settings.
+/// The notice above the sidebar's footer about updates somebody started one by one. It opens the
+/// connection settings.
 pub fn pill(app: &App) -> Option<El> {
     let c = &app.colors;
     let notice = notice(app)?;
     let about = |count: usize, one: Option<&EnvironmentId>, single: &str, many: &str| match one {
         Some(id) if count == 1 => t(app, single, &[("environment", label(app, id).into())]),
-        _ => t(app, many, &[("count", (count as i64).into())]),
+        _ => t(app, many, &[("count", count.into())]),
     };
     let (mark, tint, fill, title, help) = match &notice {
         Notice::Updating(all) => {
@@ -249,19 +253,6 @@ pub fn pill(app: &App) -> Option<El> {
             };
             let help = all.iter().map(line).collect();
             (Icon::TriangleAlert, c.error, c.error.alpha(0.12), title, help)
-        }
-        Notice::Behind(all) => {
-            let title = about(
-                all.len(),
-                None,
-                "",
-                "{count, plural, one {Update available for {count} machine} other {Update available for {count} machines}}",
-            );
-            let line = |(id, behind): &(EnvironmentId, Behind)| {
-                format!("{}: {} → {}", label(app, id), behind.server, behind.app)
-            };
-            let help = all.iter().map(line).collect();
-            (Icon::CircleArrowUp, c.text_muted, c.raised, title, help)
         }
     };
     let words = row()
@@ -295,23 +286,11 @@ pub fn pill(app: &App) -> Option<El> {
         .live_region(LiveRegion::Polite)
         .transition(motion::swap())
         .child(words);
+    let Notice::Failed(all) = notice else { return Some(pill) };
     let close = Button::icon(Icon::X, t(app, "Dismiss update notice", &[]))
         .key("sidebar-server-update-dismiss")
         .size(ButtonSize::Micro)
-        .tooltip_side(Side::Top);
-    let close = match notice {
-        Notice::Updating(_) => return Some(pill),
-        Notice::Failed(all) => {
-            close.on_press(move |app, tx| all.iter().for_each(|id| run::dismiss(app, tx, id)))
-        }
-        Notice::Behind(all) => close.on_press(move |app, tx| {
-            let keys = all.iter().map(|(id, behind)| dismissal(id, behind));
-            let dismissed = &mut app.get_mut::<Servers>().dismissed;
-            dismissed.extend(keys);
-            let dismissed = dismissed.clone();
-            ui_state::set(app, DISMISSED, &dismissed);
-            tx.animated();
-        }),
-    };
+        .tooltip_side(Side::Top)
+        .on_press(move |app, tx| all.iter().for_each(|id| run::dismiss(app, tx, id)));
     Some(pill.pr(4.0).child(close.build(app)))
 }

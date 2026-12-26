@@ -166,6 +166,7 @@ pub enum Update {
 enum Signal {
     Retry,
     Check,
+    Reconnect,
     Enable(bool),
     Closed(u64),
     Probed(u64, Instant),
@@ -218,6 +219,11 @@ impl ConnectionEvents {
         }
     }
 
+    /// Whether the app asked for something else than this try. Then it should end.
+    pub(crate) fn is_interrupted(&self) -> bool {
+        self.interrupted.is_some()
+    }
+
     /// The HTTP worker owns only this try. A late result drops with its socket.
     pub fn within<T: Send + 'static>(
         &mut self,
@@ -242,7 +248,11 @@ impl ConnectionEvents {
                         return reply;
                     }
                 }
-                Signal::Retry | Signal::Check | Signal::Enable(false) | Signal::End(_) => {
+                Signal::Retry
+                | Signal::Check
+                | Signal::Reconnect
+                | Signal::Enable(false)
+                | Signal::End(_) => {
                     self.interrupted = Some(signal);
                     return Err(Failure::transient("The machine did not answer."));
                 }
@@ -308,6 +318,11 @@ impl Connection {
     /// to prove it still works.
     pub fn check(&self) {
         let _ = self.signals.send(Signal::Check);
+    }
+
+    /// Connects again from the start, also when a socket is open.
+    pub fn reconnect(&self) {
+        let _ = self.signals.send(Signal::Reconnect);
     }
 
     pub fn enable(&self, enabled: bool) {
@@ -414,6 +429,10 @@ impl Worker {
                     return Held::TurnedOff;
                 }
                 Signal::End(done) => return Held::Ended(done),
+                Signal::Reconnect => {
+                    self.start_over();
+                    return Held::Dropped(Duration::ZERO);
+                }
                 Signal::Closed(of) if of == self.events.opened => {
                     return Held::Dropped(self.dropped(false));
                 }
@@ -469,6 +488,10 @@ impl Worker {
                     break Held::TurnedOff;
                 }
                 Ok(Signal::End(done)) => break Held::Ended(done),
+                Ok(Signal::Reconnect) => {
+                    self.start_over();
+                    break Held::Dropped(Duration::ZERO);
+                }
                 Ok(_) => {}
                 Err(RecvTimeoutError::Timeout) => {
                     let Some(mut p) = probe.take() else { continue };
@@ -531,7 +554,7 @@ impl Worker {
                 Some(at) => self.events.recv(Some(at)),
             };
             match signal {
-                Ok(Signal::Retry) => {
+                Ok(Signal::Retry | Signal::Reconnect) => {
                     self.start_over();
                     return Wake::Go;
                 }

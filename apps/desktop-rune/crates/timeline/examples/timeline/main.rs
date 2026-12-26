@@ -3,13 +3,17 @@
 //! `cargo run -p t3-timeline --example timeline -- --realtime --at 2 --snap out.png`
 //! `SHOW` picks the thread: `long` (the default), `asking`, `empty`, `home`, `setup`
 //! (a new worktree, see `setup.rs`), or `bulk`, which a stand-in server sends with 5000 items and
-//! then writes to 60 times a second.
+//! then writes to 60 times a second. `command`, `works`, `you` and `asked` are the long thread after
+//! its turn, with work and children that go on (see `after.rs`). `missing`, `signed-out`,
+//! `signed-out-cli`, `failed`, `unsupported` and `broken` are what is wrong with its agent.
 //! With `bulk`, `OLDER=1` leaves the history to load page by page, and `GROW=1` adds a message a
 //! second instead of writing. `BACK=1` leaves the thread for another after 4 s and returns.
 //! `MEASURE=1` opens no window and prints how long frames take.
 //! `T3_MODE=light` draws it on the light theme.
 //! `REVEAL=<item id>` jumps to an item, and `STREAM=1` writes to the long thread.
 
+mod after;
+mod agent;
 mod measure;
 mod server;
 mod setup;
@@ -29,7 +33,17 @@ fn main() {
 }
 
 fn view(app: &App, cx: &mut Cx<App>) -> El {
-    app.slot(&Slot::Timeline, cx).expect("the timeline fills its slot")
+    let slot = match app.modal.as_ref().unwrap_or(&app.route) {
+        Route::Page("welcome") => Slot::Page("welcome"),
+        Route::Settings("providers") => Slot::Settings("providers"),
+        _ => Slot::Timeline,
+    };
+    let page = app.slot(&slot, cx).expect("the scene registers the page");
+    if app.has_command("sidebar.toggle") && slot != Slot::Page("welcome") {
+        rune::col().w_full().h_full().pt(t3_sidebar_chrome::TOP_BAR_HEIGHT).child(page)
+    } else {
+        page
+    }
 }
 
 fn register(app: &mut App) {
@@ -38,6 +52,7 @@ fn register(app: &mut App) {
     t3_prefs::register_in(app, &state);
     t3_ui::register(app);
     t3_markdown::register(app);
+    t3_model_picker::register(app);
     t3_timeline_work::register(app);
     t3_timeline_user::register(app);
     t3_timeline_cards::register(app);
@@ -76,6 +91,28 @@ fn setup(app: &mut App) {
         };
         app.environments.insert(thread.environment.clone(), connected);
     }
+    if after::shows(&show) {
+        after::connect(app, &thread);
+    }
+    if let Some(problem) = agent::problem(&show) {
+        t3_sidebar_chrome::register(app);
+        t3_settings_general::register(app);
+        t3_settings_providers::register(app);
+        t3_onboarding::register(app);
+        t3_settings_connections::set_demo_permissions(
+            app,
+            &thread.environment,
+            &["providers:manage", "orchestration:read"],
+        );
+        let client = t3_rpc::Client::connect(&agent::start(problem), |_| {});
+        let connected = Environment {
+            label: "This computer".into(),
+            http_base: String::new(),
+            access_token: String::new(),
+            client: client.expect("the server is up"),
+        };
+        app.environments.insert(thread.environment.clone(), connected);
+    }
     let reveal = std::env::var("REVEAL").ok();
     let handle = app.handle.clone().expect("the demo gives the app a handle");
     handle.update(move |app: &mut App, tx: &mut Tx| {
@@ -83,6 +120,10 @@ fn setup(app: &mut App) {
             app.emit(tx, Connected(thread.environment.clone()));
         }
         app.emit(tx, Navigate(Route::Thread(thread.clone())));
+        if after::shows(&show) {
+            after::leave(app, tx, &thread, &show);
+            after::register(app);
+        }
         if let Some(item) = reveal {
             app.emit(tx, RevealItem { thread: thread.clone(), item: item.into() });
         }
@@ -154,4 +195,97 @@ fn sending_follows_the_tail_before_the_server_replies() {
     handle.update(move |app, tx| fixtures::stream_text(app, tx, &thread, "more"));
     rt.frame(0.016);
     assert_eq!(rt.scroll_pinned(&viewport), Some(false));
+}
+
+#[test]
+fn the_lines_at_the_end_stop_the_work_and_open_who_waits() {
+    use rune::{AppSpec, Env};
+    use t3_core::intent::{OpenPanel, Panel};
+
+    let size = (900.0, 600.0);
+    let scene = rune::App::new(AppSpec::new("Timeline", size, App::default, view));
+    let handle = scene.handle();
+    let mut rt = scene.headless_runtime(size, Env::default());
+    rt.state.handle = Some(handle.clone());
+    register(&mut rt.state);
+    rt.state.insert(Vec::<ThreadRef>::new());
+    rt.state.on::<OpenPanel>(|app, _, open| {
+        if let Panel::Subagent(child) = &open.panel {
+            app.get_mut::<Vec<ThreadRef>>().push(child.clone());
+        }
+    });
+    let thread = fixtures::fill(&mut rt.state).long;
+    let commands = after::connect(&mut rt.state, &thread);
+    let open = thread.clone();
+    handle.update(move |app, tx| {
+        app.emit(tx, Connected(open.environment.clone()));
+        after::leave(app, tx, &open, "works");
+        app.emit(tx, Navigate(Route::Thread(open)));
+    });
+    for _ in 0..30 {
+        rt.frame(0.016);
+    }
+    after::register(&mut rt.state);
+    rt.click("now-open-child");
+    rt.frame(0.016);
+    let child = ThreadRef { thread: "agent".into(), ..thread.clone() };
+    assert_eq!(rt.state.get::<Vec<ThreadRef>>(), &[child]);
+
+    // A new turn starts after pointer down, before the line can be drawn again.
+    let (x, y) = rt.find("now-stop").unwrap();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    let new_turn = serde_json::json!({ "activeRunId": "next", "status": "running" });
+    rt.update(|app, tx| fixtures::patch(app, tx, "long", new_turn));
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    assert!(!t3_composer::is_stopping(&rt.state, &thread));
+    assert!(rt.find("now-stop").is_none());
+
+    let queued = serde_json::json!({ "activeRunId": null, "status": "queued" });
+    rt.update(|app, tx| fixtures::patch(app, tx, "long", queued));
+    rt.frame(0.016);
+    assert!(rt.find("now-stop").is_none());
+
+    rt.update(|app, tx| after::leave(app, tx, &thread, "asked"));
+    rt.click("now-open-child");
+    let side = ThreadRef { thread: "issue".into(), ..thread.clone() };
+    assert_eq!(rt.state.get::<Vec<ThreadRef>>().last(), Some(&side));
+
+    // A pull request watch can be the only work left, even without a run.
+    let watch = serde_json::json!({
+        "latestRunId": null,
+        "pendingBackgroundTasks": [{
+            "kind": "monitor", "taskId": "pull-request-watch:github.com/acme/atlas#218",
+            "description": "Watching pull request #218",
+        }],
+        "pullRequests": [{
+            "host": "github.com", "repository": "acme/atlas", "number": 218,
+            "url": "https://github.com/acme/atlas/pull/218", "source": "created",
+            "linkedAt": "2026-12-25T01:36:03.127Z", "watch": {},
+        }],
+    });
+    rt.update(|app, tx| fixtures::patch(app, tx, "long", watch));
+    rt.click("now-stop");
+    let command = commands.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(command["type"], "thread.pull-request.watch");
+    assert_eq!(command["number"], 218);
+    assert_eq!(command["watching"], false);
+
+    let run = serde_json::json!({ "latestRunId": "long-run" });
+    rt.update(|app, tx| fixtures::patch(app, tx, "long", run));
+    rt.update(|app, tx| after::leave(app, tx, &thread, "works"));
+    rt.click("now-stop");
+    rt.frame(0.016);
+    assert!(t3_composer::is_stopping(&rt.state, &thread));
+    // Dispatch waits for the previous command's reply on the UI thread.
+    let command = (0..200)
+        .find_map(|_| {
+            rt.frame(0.016);
+            commands.recv_timeout(Duration::from_millis(10)).ok()
+        })
+        .expect("Stop sent an interrupt");
+    assert_eq!(command["type"], "run.interrupt");
+    assert_eq!(command["runId"], "long-run");
+    assert_eq!(command["holdQueue"], true);
 }

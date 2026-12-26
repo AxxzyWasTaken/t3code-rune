@@ -50,11 +50,17 @@ fn print_changes(app: &mut App) {
                 )
             });
             let failure = info.status.failure.as_ref().map(|f| (f.kind, f.message.to_string()));
+            let routes = info.routes.iter().map(|route| {
+                let marks = [(route.in_use, "*"), (route.refused, "!")];
+                let marks = marks.iter().filter(|(on, _)| *on).map(|(_, mark)| *mark);
+                format!("{}{}", marks.collect::<String>(), route.id)
+            });
             format!(
-                "{} {:?} {:?} enabled={} attempt={} {failure:?}{}",
+                "{} {:?} {:?} [{}] enabled={} attempt={} {failure:?}{}",
                 info.id,
                 info.label,
                 info.status.phase,
+                routes.collect::<Vec<_>>().join(" "),
                 info.enabled,
                 info.status.attempt,
                 server.unwrap_or_default()
@@ -89,6 +95,25 @@ fn obey(app: &mut App, tx: &mut Tx, line: &str) {
             Ok(target) => t3_backend::pair(app, target, |_, _, result| println!("PAIR {result:?}")),
             Err(error) => println!("PAIR {error:?}"),
         },
+        "route" => {
+            let (id, link) = rest.split_once(' ').unwrap_or((rest, ""));
+            match PairingTarget::from_link(link) {
+                Ok(target) => t3_backend::pair_route(app, id, target, |_, _, result| {
+                    println!("ROUTE {result:?}")
+                }),
+                Err(error) => println!("ROUTE {error:?}"),
+            }
+        }
+        "unroute" => {
+            let (id, route) = rest.split_once(' ').unwrap_or((rest, ""));
+            t3_backend::remove_route(app, tx, id, route);
+        }
+        "order" => {
+            let mut words = rest.split(' ');
+            let id = words.next().unwrap_or_default();
+            let order: Vec<_> = words.map(Into::into).collect();
+            t3_backend::reorder_routes(app, tx, id, &order);
+        }
         "move" => {
             let (id, address) = rest.split_once(' ').unwrap_or((rest, ""));
             t3_backend::update_address(app, id, address, |_, _, result| {

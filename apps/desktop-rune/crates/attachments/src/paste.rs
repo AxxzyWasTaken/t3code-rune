@@ -8,6 +8,7 @@ use t3_core::{App, ThreadRef};
 use t3_prefs::t;
 use t3_ui::{Toast, toast};
 
+use crate::folder;
 use crate::intake::{self, Incoming};
 use crate::kind::{FileLimit, MAX_FILES, MAX_TEXT, size_label};
 use crate::model::{Attachments, Source};
@@ -36,8 +37,7 @@ pub fn paste(
     if !(how.as_text && !text.is_empty()) {
         let files = files(content.files(), text);
         if !files.is_empty() {
-            let files = files.into_iter().map(Incoming::path).collect();
-            intake::add(app, tx, thread, files);
+            folder::sort(app, tx, thread, files);
             return true;
         }
         if let Some(image) = content.image() {

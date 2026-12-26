@@ -270,6 +270,14 @@ pub fn reread(app: &mut App, tx: &mut Tx, environment: &str) {
     sync(app, tx);
 }
 
+/// Reads the page again on its own. Rows still on their way are left to arrive.
+pub fn refresh_quietly(app: &mut App, tx: &mut Tx) {
+    if state(app).open && !state(app).reads.values().any(|read| read.is_busy()) {
+        reload(app, None);
+        sync(app, tx);
+    }
+}
+
 /// The refresh button: has the servers forget what the hosts told them, then reads again.
 pub fn refresh(app: &mut App, tx: &mut Tx) {
     let connected: Vec<EnvironmentId> = app.environments.keys().cloned().collect();

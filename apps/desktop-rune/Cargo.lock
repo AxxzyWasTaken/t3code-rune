@@ -3698,6 +3698,8 @@ dependencies = [
  "rune-kit",
  "serde",
  "serde_json",
+ "t3-backend",
+ "t3-composer-menus",
  "t3-core",
  "t3-prefs",
  "t3-store",
@@ -3733,14 +3735,20 @@ dependencies = [
  "serde",
  "serde_json",
  "t3-attachments",
+ "t3-branch",
+ "t3-composer",
+ "t3-composer-menus",
  "t3-core",
+ "t3-machines",
  "t3-markdown",
  "t3-model-picker",
  "t3-pets",
  "t3-prefs",
+ "t3-queue",
  "t3-requests",
  "t3-rpc",
  "t3-settings-appearance",
+ "t3-settings-system",
  "t3-sidebar-chrome",
  "t3-store",
  "t3-timeline-user",
@@ -3776,6 +3784,7 @@ dependencies = [
  "t3-core",
  "t3-documents",
  "t3-markdown",
+ "t3-port-forward",
  "t3-prefs",
  "t3-rpc",
  "t3-settings-appearance",
@@ -3813,7 +3822,9 @@ dependencies = [
  "serde",
  "serde_json",
  "t3-attachments",
+ "t3-backend",
  "t3-branch",
+ "t3-cloud",
  "t3-composer-menus",
  "t3-core",
  "t3-machines",
@@ -3869,6 +3880,7 @@ dependencies = [
  "rune-dbus",
  "rune-kit",
  "rune-media-av",
+ "rune-objc",
  "rune-update",
  "rune-url",
  "serde",
@@ -3910,6 +3922,7 @@ dependencies = [
 name = "t3-diff"
 version = "0.1.0"
 dependencies = [
+ "regex",
  "rune",
  "rune-kit",
  "serde",
@@ -3918,6 +3931,7 @@ dependencies = [
  "t3-prefs",
  "t3-settings-appearance",
  "t3-store",
+ "t3-thread-find",
  "t3-ui",
  "ureq",
 ]
@@ -3962,8 +3976,10 @@ dependencies = [
  "t3-cloud",
  "t3-core",
  "t3-documents",
+ "t3-files",
  "t3-markdown",
  "t3-prefs",
+ "t3-rpc",
  "t3-settings-appearance",
  "t3-store",
  "t3-thread-find",
@@ -3981,6 +3997,7 @@ dependencies = [
  "rune-kit",
  "serde",
  "serde_json",
+ "t3-backend",
  "t3-branch",
  "t3-core",
  "t3-prefs",
@@ -4034,6 +4051,7 @@ dependencies = [
  "t3-bots",
  "t3-composer",
  "t3-core",
+ "t3-files",
  "t3-git-actions",
  "t3-guest-share",
  "t3-images",
@@ -4115,6 +4133,7 @@ dependencies = [
  "serde",
  "serde_json",
  "t3-core",
+ "t3-port-forward",
  "t3-prefs",
  "t3-settings-appearance",
  "t3-store",
@@ -4213,6 +4232,7 @@ dependencies = [
  "t3-machines",
  "t3-model-picker",
  "t3-pets",
+ "t3-port-forward",
  "t3-prefs",
  "t3-queue",
  "t3-requests",
@@ -4258,6 +4278,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "t3-port-forward"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "polling",
+ "rune",
+ "serde_json",
+ "t3-backend",
+ "t3-cloud",
+ "t3-core",
+ "t3-prefs",
+ "t3-settings-connections",
+ "t3-store",
+ "t3-ui",
+ "tungstenite",
+ "ureq",
+ "url",
+]
+
+[[package]]
 name = "t3-pr-code"
 version = "0.1.0"
 dependencies = [
@@ -4267,6 +4307,7 @@ dependencies = [
  "serde",
  "serde_json",
  "t3-cloud",
+ "t3-composer-menus",
  "t3-core",
  "t3-diff",
  "t3-images",
@@ -4343,6 +4384,7 @@ dependencies = [
  "t3-backend",
  "t3-cloud",
  "t3-core",
+ "t3-port-forward",
  "t3-prefs",
  "t3-settings-appearance",
  "t3-store",
@@ -4378,7 +4420,9 @@ dependencies = [
  "rune-kit",
  "serde",
  "serde_json",
+ "t3-attachments",
  "t3-cloud",
+ "t3-composer-menus",
  "t3-core",
  "t3-prefs",
  "t3-rpc",
@@ -4419,6 +4463,7 @@ dependencies = [
  "t3-requests",
  "t3-rpc",
  "t3-settings-appearance",
+ "t3-settings-system",
  "t3-sidebar-chrome",
  "t3-store",
  "t3-terminal",
@@ -4429,6 +4474,7 @@ dependencies = [
  "t3-timeline-user",
  "t3-timeline-work",
  "t3-ui",
+ "t3-web-view",
  "t3-workflows",
  "tungstenite",
 ]
@@ -4447,6 +4493,7 @@ name = "t3-server-updates"
 version = "0.1.0"
 dependencies = [
  "rune",
+ "serde",
  "serde_json",
  "t3-backend",
  "t3-cloud",
@@ -4680,6 +4727,7 @@ dependencies = [
  "serde",
  "serde_json",
  "t3-core",
+ "t3-port-forward",
  "t3-prefs",
  "t3-rpc",
  "t3-store",
@@ -4694,8 +4742,11 @@ dependencies = [
  "rune-kit",
  "serde",
  "serde_json",
+ "t3-bots",
  "t3-core",
+ "t3-files",
  "t3-images",
+ "t3-port-forward",
  "t3-prefs",
  "t3-rpc",
  "t3-settings-appearance",
@@ -4730,14 +4781,25 @@ dependencies = [
  "rune-kit",
  "serde",
  "serde_json",
+ "t3-bots",
+ "t3-branch",
  "t3-chat-pages",
+ "t3-composer",
  "t3-core",
  "t3-guest-share",
  "t3-markdown",
+ "t3-model-picker",
  "t3-onboarding",
  "t3-prefs",
+ "t3-queue",
+ "t3-requests",
  "t3-rpc",
  "t3-settings-appearance",
+ "t3-settings-connections",
+ "t3-settings-general",
+ "t3-settings-providers",
+ "t3-settings-system",
+ "t3-sidebar-chrome",
  "t3-store",
  "t3-thread-find",
  "t3-timeline-cards",
@@ -4760,12 +4822,15 @@ dependencies = [
  "t3-core",
  "t3-markdown",
  "t3-prefs",
+ "t3-requests",
  "t3-rpc",
  "t3-settings-appearance",
+ "t3-settings-connections",
  "t3-settings-tools",
  "t3-store",
  "t3-thread-find",
  "t3-timeline-user",
+ "t3-timeline-work",
  "t3-ui",
  "tungstenite",
 ]
@@ -4784,6 +4849,7 @@ dependencies = [
  "t3-prefs",
  "t3-queue",
  "t3-rpc",
+ "t3-settings-system",
  "t3-store",
  "t3-thread-find",
  "t3-ui",
@@ -4823,6 +4889,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "t3-update-everything"
+version = "0.1.0"
+dependencies = [
+ "rune",
+ "rune-kit",
+ "serde",
+ "serde_json",
+ "t3-backend",
+ "t3-cloud",
+ "t3-core",
+ "t3-desktop",
+ "t3-model-picker",
+ "t3-prefs",
+ "t3-server-updates",
+ "t3-settings-appearance",
+ "t3-settings-connections",
+ "t3-settings-general",
+ "t3-settings-providers",
+ "t3-sidebar-chrome",
+ "t3-store",
+ "t3-ui",
+ "tungstenite",
+]
+
+[[package]]
 name = "t3-usage"
 version = "0.1.0"
 dependencies = [
@@ -4846,6 +4937,7 @@ dependencies = [
 name = "t3-web-view"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "block2",
  "objc2",
  "objc2-app-kit",
@@ -4855,6 +4947,10 @@ dependencies = [
  "serde_json",
  "t3-core",
  "t3-prefs",
+ "tungstenite",
+ "ureq",
+ "webview2-com",
+ "windows",
 ]
 
 [[package]]
@@ -4934,6 +5030,7 @@ dependencies = [
  "t3-palette",
  "t3-pets",
  "t3-popout",
+ "t3-port-forward",
  "t3-pr-code",
  "t3-pr-detail",
  "t3-pr-list",
@@ -4961,6 +5058,7 @@ dependencies = [
  "t3-timeline-user",
  "t3-timeline-work",
  "t3-ui",
+ "t3-update-everything",
  "t3-usage",
  "t3-workflows",
  "t3-wrapped",
@@ -5482,6 +5580,40 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
 dependencies = [
  "rustls-pki-types",
+]
+
+[[package]]
+name = "webview2-com"
+version = "0.39.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f89fca7a704cee10dcb3654c1dbb8941d1783132f1917358af75bec37a7d7e6"
+dependencies = [
+ "webview2-com-macros",
+ "webview2-com-sys",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
+name = "webview2-com-macros"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "67a921c1b6914c367b2b823cd4cde6f96beec77d30a939c8199bb377cf9b9b54"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "webview2-com-sys"
+version = "0.39.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b3a07132775117d6065853d9d1178157b8c90e228de47129d6bce2c7edebedfb"
+dependencies = [
+ "thiserror 2.0.24",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]

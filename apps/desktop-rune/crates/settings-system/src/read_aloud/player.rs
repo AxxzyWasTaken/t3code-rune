@@ -25,20 +25,21 @@ pub enum Status {
 
 pub enum Event {
     Status(Status),
-    Level(f32),
     Done,
     Failed(String),
 }
 
-/// Reads `pieces` in order until they end or the returned handle is dropped.
+/// Reads `pieces` in order until they end or the returned handle is dropped. `show` gets how loud it
+/// is, twenty times a second.
 pub fn read(
     endpoint: Endpoint,
     settings: ReadAloud,
     pieces: Vec<String>,
+    show: impl Fn(f32) + Send + 'static,
     on: impl Fn(Event) + Send + 'static,
 ) -> Sender<Control> {
     let (controls, heard) = channel();
-    std::thread::spawn(move || match run(&endpoint, &settings, pieces, &heard, &on) {
+    std::thread::spawn(move || match run(&endpoint, &settings, pieces, &heard, &show, &on) {
         Ok(true) => on(Event::Done),
         Ok(false) => {}
         Err(why) => on(Event::Failed(why)),
@@ -60,6 +61,7 @@ fn run(
     settings: &ReadAloud,
     pieces: Vec<String>,
     controls: &Receiver<Control>,
+    show: &dyn Fn(f32),
     on: &dyn Fn(Event),
 ) -> Result<bool, String> {
     on(Event::Status(Status::Loading));
@@ -89,8 +91,10 @@ fn run(
         }
     });
 
-    let output: MixerDeviceSink = DeviceSinkBuilder::open_default_sink()
+    let mut output: MixerDeviceSink = DeviceSinkBuilder::open_default_sink()
         .map_err(|_| "Could not play the generated speech.".to_owned())?;
+    // Stopping early is what Stop does, not worth a line in the log.
+    output.log_on_drop(false);
     let player = Player::connect_new(output.mixer());
     player.set_speed(settings.speed as f32 / made_at);
     let mut paused = false;
@@ -99,6 +103,7 @@ fn run(
         Ok(Control::Pause) => {
             *paused = true;
             player.pause();
+            show(0.0);
             on(Event::Status(Status::Paused));
             true
         }
@@ -143,9 +148,10 @@ fn run(
                 let at = player.get_pos().as_millis() / TICK.as_millis();
                 let target = sound.levels.get(at as usize).copied().unwrap_or(0.0);
                 level += (target - level) * if target > level { 0.5 } else { 0.25 };
-                on(Event::Level(level));
+                show(level);
             }
         }
+        show(0.0);
         if !paused {
             on(Event::Status(Status::Loading));
         }

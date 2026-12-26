@@ -25,6 +25,7 @@ pub(crate) const ITEMS: &[Item] = &[
     item("scripts", "Project scripts", true),
     item("branch", "Branch and pull request", true),
     item("repositories", "Repositories", true),
+    item("botsHere", "Your bots in the thread", true),
     item("changes", "Changes", true),
     item("servers", "Servers", true),
     item("automations", "Automations", true),

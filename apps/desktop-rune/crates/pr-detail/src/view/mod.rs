@@ -15,6 +15,7 @@ pub use menu::copy_number;
 
 use rune::{Color, Cx, El, ScrollPos, ScrollSpec, Spring, SpringPair, Tx, col, el, row, text};
 use t3_core::{App, EnvironmentId, motion};
+use t3_markdown::Page;
 use t3_prefs::{now_ms, parse_time, t, tr};
 use t3_ui::{
     Button, Empty, Icon, Segmented, Tone, error_state, font, icon, open_link, palette_color,
@@ -366,7 +367,13 @@ pub fn prose(scene: &Scene, cx: &mut Cx<App>, key: &str, body: &str) -> El {
     let thread = crate::handoff::beside(scene.app, scene.key);
     // The panel moves between the dock and a sheet. Retaining its old Markdown subtrees
     // across those moves can break Rune's layout rollback when a dialog opens.
-    let words = t3_markdown::preview(scene.app, cx, key, body, thread.as_ref());
+    let detail = scene.detail;
+    let page = Page {
+        folder: Some(&detail.workspace_root),
+        repository: Some(&detail.repository),
+        ..Page::new(&detail.provider, &detail.url, &scene.key.environment)
+    };
+    let words = t3_markdown::preview(scene.app, cx, key, body, thread.as_ref(), &page);
     el().w_full().max_w(680.0).child(words)
 }
 

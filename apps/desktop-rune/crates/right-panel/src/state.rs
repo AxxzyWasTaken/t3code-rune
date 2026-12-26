@@ -13,6 +13,13 @@ pub enum Surface {
     File {
         path: String,
     },
+    /// A file on a message.
+    Attachment {
+        id: String,
+        name: String,
+        mime_type: String,
+        size: u64,
+    },
     Browser,
     Device,
     Terminal,
@@ -52,13 +59,16 @@ impl Surface {
 
     pub fn in_chat(self, source: &ThreadRef) -> Self {
         match self {
-            Self::File { .. } | Self::Files | Self::Diff | Self::Browser | Self::Terminal => {
-                Self::FromChat {
-                    environment: source.environment.to_string(),
-                    thread: source.thread.to_string(),
-                    surface: Box::new(self),
-                }
-            }
+            Self::File { .. }
+            | Self::Attachment { .. }
+            | Self::Files
+            | Self::Diff
+            | Self::Browser
+            | Self::Terminal => Self::FromChat {
+                environment: source.environment.to_string(),
+                thread: source.thread.to_string(),
+                surface: Box::new(self),
+            },
             _ => self,
         }
     }
@@ -68,11 +78,28 @@ impl Surface {
         Some(ThreadRef { environment: environment.as_str().into(), thread: thread.as_str().into() })
     }
 
+    /// The thread's own browser, or that of a chat beside it.
+    pub fn is_browser(&self) -> bool {
+        match self {
+            Self::Browser => true,
+            Self::FromChat { surface, .. } => surface.is_browser(),
+            _ => false,
+        }
+    }
+
     pub fn file(&self) -> Option<&str> {
         match self {
             Self::File { path } => Some(path),
             Self::FromChat { surface, .. } => surface.file(),
             _ => None,
+        }
+    }
+
+    /// Whether it is a tab of this kind, from this conversation or another.
+    pub fn shows(&self, kind: &Surface) -> bool {
+        match self {
+            Self::FromChat { surface, .. } => surface.shows(kind),
+            _ => self == kind,
         }
     }
 
@@ -85,6 +112,7 @@ impl Surface {
             Surface::Diff => "diff".into(),
             Surface::Files => "files".into(),
             Surface::File { path } => format!("file:{path}"),
+            Surface::Attachment { id, .. } => format!("attachment:{id}"),
             Surface::Browser => "browser".into(),
             Surface::Device => "device".into(),
             Surface::Terminal => "terminal".into(),
@@ -117,6 +145,12 @@ impl From<&Panel> for Surface {
             Panel::Diff { .. } => Surface::Diff,
             Panel::Files => Surface::Files,
             Panel::File { path, .. } => Surface::File { path: path.clone() },
+            Panel::Attachment(file) => Surface::Attachment {
+                id: file.id.to_string(),
+                name: file.name.clone(),
+                mime_type: file.mime_type.clone(),
+                size: file.size,
+            },
             Panel::Browser { .. } => Surface::Browser,
             Panel::Device => Surface::Device,
             Panel::Terminal { .. } => Surface::Terminal,

@@ -172,6 +172,9 @@ records! {
         stack_auto_merge: bool,
         labels: bool,
         artifacts: bool,
+        /// The host can say who `@` and what `#` or `!` may name.
+        mentions: bool,
+        reference_sigils: Vec<String>,
     }
     Permissions {
         stack_rebase: bool,

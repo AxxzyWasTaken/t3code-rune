@@ -11,6 +11,8 @@
 //!   [`add_connector`] for other routes such as T3 Connect.
 //! - Changing: [`retry`], [`set_enabled`], [`update_address`], [`remove`], [`restart_server`],
 //!   [`update_settings`].
+//! - Routes: a saved environment can have several, tried in order. [`pair_route`],
+//!   [`add_ssh_route`], [`remove_route`], [`reorder_routes`].
 //! - Quitting: `rune_app.on_quit_cleanup(t3_backend::QUIT_LIMIT, t3_backend::quit)`.
 //!
 //! Work happens on background threads and results come back through `app.handle`. Debug builds use
@@ -20,6 +22,7 @@
 mod catalog;
 mod connection;
 mod connectors;
+mod disk;
 mod http;
 mod manifest;
 mod message;
@@ -27,6 +30,8 @@ mod own_server;
 mod pairing;
 mod paths;
 mod random;
+mod removal;
+mod routes;
 mod server;
 mod settings;
 mod ssh;
@@ -35,14 +40,18 @@ mod view;
 mod wsl;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 pub use connection::{
     Blocked, ConnectionEvents, ConnectionStatus, Connector, Failure, FailureKind, Link, OnClose,
     Phase,
 };
+pub use disk::{path_on_server, shares_disk};
 pub use message::Message;
 pub use pairing::PairingTarget;
+pub use removal::Removed;
+pub use routes::{RouteInfo, RouteKind};
 use rune::{QuitCleanup, Tx};
 pub use server::{FailureKind as StartupFailureKind, ServerPhase, ServerStatus, StartupFailure};
 pub use settings::DesktopSettings;
@@ -151,25 +160,50 @@ pub fn remove(app: &mut App, tx: &mut Tx, id: &str) {
     state::remove(app, tx, id);
 }
 
-/// Redeems a pairing code, saves the environment and connects to it. `done` gets its id.
+/// Redeems a pairing code, saves the environment and connects to it. `done` gets its id. One that
+/// is saved already gets another route.
 pub fn pair(
     app: &App,
     target: PairingTarget,
     done: impl FnOnce(&mut App, &mut Tx, Result<EnvironmentId, Failure>) + Send + 'static,
 ) {
-    let secrets = app.get::<Backend>().secrets.clone();
-    let redeem = move || {
-        let secrets = secrets.as_ref().map_err(|error| state::no_home(error))?;
-        target.redeem(secrets)
-    };
-    state::background(app, redeem, |app, tx, saved| {
-        let result = saved.and_then(|saved| state::save(app, tx, saved));
-        done(app, tx, result);
-    });
+    state::pair(app, target, None, done);
 }
 
-/// Points a paired environment at a new address. It must be the same install; the label and token
-/// stay.
+/// [`pair`] for another route to a saved environment. An address that leads to another machine is
+/// refused before the code is spent.
+pub fn pair_route(
+    app: &App,
+    id: &str,
+    target: PairingTarget,
+    done: impl FnOnce(&mut App, &mut Tx, Result<EnvironmentId, Failure>) + Send + 'static,
+) {
+    state::pair(app, target, Some(id.to_owned()), done);
+}
+
+/// [`add_ssh`] for another route to a saved environment.
+pub fn add_ssh_route(
+    app: &App,
+    id: &str,
+    target: SshTarget,
+    done: impl FnOnce(&mut App, &mut Tx, Result<EnvironmentId, Failure>) + Send + 'static,
+) {
+    state::add_ssh(app, target, Some(id.to_owned()), done);
+}
+
+/// Forgets one route to a saved environment and its token. The last one stays, see [`remove`].
+pub fn remove_route(app: &mut App, tx: &mut Tx, id: &str, route: &str) {
+    state::remove_route(app, tx, id, route);
+}
+
+/// Sets the order in which the routes are tried, from the next connection on. `order` names every
+/// route once.
+pub fn reorder_routes(app: &mut App, tx: &mut Tx, id: &str, order: &[Arc<str>]) {
+    state::reorder_routes(app, tx, id, order);
+}
+
+/// Points an environment with a single, paired route at a new address. It must be the same install;
+/// the label and token stay.
 pub fn update_address(
     app: &App,
     id: &str,
@@ -192,7 +226,7 @@ pub fn add_ssh(
     target: SshTarget,
     done: impl FnOnce(&mut App, &mut Tx, Result<EnvironmentId, Failure>) + Send + 'static,
 ) {
-    state::add_ssh(app, target, done);
+    state::add_ssh(app, target, None, done);
 }
 
 /// Adds an environment reached some other way, such as T3 Connect. It lasts until [`remove`] or

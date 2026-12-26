@@ -48,6 +48,9 @@ pub struct Capabilities {
     pub reactions: bool,
     pub viewed_files: Option<ViewedStore>,
     pub withheld_file_diff: bool,
+    /// The host can say who `@` and what `#` or `!` may name.
+    pub mentions: bool,
+    pub reference_sigils: Vec<String>,
     pub review: ReviewCapabilities,
     pub edit: EditCapabilities,
 }

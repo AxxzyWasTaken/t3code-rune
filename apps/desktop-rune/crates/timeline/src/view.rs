@@ -4,15 +4,17 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use rune::{Cx, El, GrowthSpec, ScrollSpec, VisibleRows, col, el, row};
+use rune::{Cx, El, GrowthSpec, ScrollSpec, Tx, VisibleRows, col, el, row};
 use rune_kit::ScrollBar;
 use t3_core::{App, ChatPane, Route, ThreadRef};
 use t3_prefs::client::{self, ChatWidth, HtmlPreviewWidth};
 use t3_prefs::t;
 use t3_settings_appearance::library::themed;
+use t3_settings_system::read_aloud;
 use t3_store::{DetailState, Store};
 use t3_ui::{Button, ButtonKind, ButtonSize, Empty, Icon, motion};
 
+use crate::agent_notice;
 use crate::derive::RowKind;
 use crate::minimap;
 use crate::place;
@@ -34,6 +36,10 @@ const FIND_BAR: f32 = 52.0;
 pub fn timeline(app: &App, cx: &mut Cx<App>) -> El {
     match &app.route {
         Route::Home if t3_onboarding::shows_home(app) => t3_onboarding::home(app, cx),
+        Route::Home => match t3_composer::current(app) {
+            Some(thread) => agent_notice::notice(app, cx, &thread),
+            None => el(),
+        },
         Route::Thread(thread) => themed(app, cx, |cx| conversation(app, cx, thread)),
         _ => el(),
     }
@@ -53,7 +59,9 @@ pub(crate) fn conversation(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> E
             .description(t(app, "Send a message to start the conversation.", &[]))
             .icon(Icon::MessageSquare)
             .build(app);
-        return col().w_full().h_full().center().child(empty);
+        let notice = agent_notice::notice(app, cx, thread);
+        let empty = col().w_full().grow(1.0).center().child(empty);
+        return col().w_full().h_full().child(notice).child(empty);
     }
     let lane = lane(app);
     let size = cx.layout_size(frame(app, thread));
@@ -64,11 +72,12 @@ pub(crate) fn conversation(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> E
         .w_full()
         .animated_height_auto(t3_thread_find::is_open(app, thread), motion::LAYOUT)
         .child(el().w_full().h(FIND_BAR));
+    let notice = agent_notice::notice(app, cx, thread);
     let list = list(app, cx, thread, &laid, lane, size.unwrap_or_default());
     el().key(frame(app, thread))
         .w_full()
         .h_full()
-        .child(col().w_full().h_full().child(find_room).child(list))
+        .child(col().w_full().h_full().child(find_room).child(notice).child(list))
         .children(minimap)
         .children(jump_button(app, thread))
 }
@@ -181,6 +190,8 @@ fn list(
         .on_visible_rows_detail(visible)
         .selection_group(true);
     let rows = select::area(app, rows, thread, rows_key(pane), None);
+    let stopping = t3_composer::is_stopping(app, thread);
+    let now = t3_timeline_cards::now(app, thread, stopping, t3_composer::stop_background);
     let lane = if lane.is_finite() { col().w_full().max_w(lane) } else { col().w_full() };
     let page = col()
         .w_full()
@@ -188,7 +199,7 @@ fn list(
         .px(SIDE)
         .pt(16.0)
         .pb(28.0)
-        .child(lane.child(rows).children(t3_guest_share::waiting(app, thread)));
+        .child(lane.child(rows).children(now).children(t3_guest_share::waiting(app, thread)));
     col()
         .key(viewport_key(thread))
         .w_full()
@@ -205,6 +216,10 @@ fn list(
             near
         })
         .child(page)
+        .on_unmount({
+            let thread = thread.clone();
+            move |app: &mut App, _: &mut Tx| read_aloud::leave_thread(app, &thread)
+        })
         .scroll_bar(&app.kit)
 }
 

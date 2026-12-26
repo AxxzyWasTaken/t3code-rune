@@ -47,15 +47,8 @@ impl Marks {
 
     /// [`Marks::ranges`] as paint, for `El::highlight_texts`.
     pub fn highlight(&self, text: &str) -> Vec<TextHighlight> {
-        let [mark, active, ink] = self.colors;
-        let paint = |(range, is_active)| {
-            if is_active {
-                TextHighlight::new(range, active).color(ink).key(ACTIVE)
-            } else {
-                TextHighlight::new(range, mark)
-            }
-        };
-        self.ranges(text).into_iter().map(paint).collect()
+        let found = self.ranges(text).into_iter();
+        found.map(|(range, active)| paint(self.colors, range, active)).collect()
     }
 
     /// The same for the item's next run of Markdown, as `Markdown::highlights` takes them. Its text
@@ -80,7 +73,24 @@ impl Marks {
 /// What to mark in an item of `thread`. None while find is closed or has no query.
 pub fn marks(app: &App, thread: &ThreadRef, item: &str) -> Option<Marks> {
     let (query, active) = crate::find::shown_in(app, thread, item)?;
+    Some(Marks { query, active, colors: colors(app), seen: Cell::new(0) })
+}
+
+/// The paint of one match in text that has a find of its own.
+pub fn mark(app: &App, range: Range<usize>, active: bool) -> TextHighlight {
+    paint(colors(app), range, active)
+}
+
+/// Behind a match, behind the one find stands on, and the letters of that one.
+fn colors(app: &App) -> [Color; 3] {
     let c = &app.colors;
-    let colors = [c.attention.alpha(0.28), c.attention, c.canvas];
-    Some(Marks { query, active, colors, seen: Cell::new(0) })
+    [c.attention.alpha(0.28), c.attention, c.canvas]
+}
+
+fn paint([mark, current, ink]: [Color; 3], range: Range<usize>, active: bool) -> TextHighlight {
+    if active {
+        TextHighlight::new(range, current).color(ink).key(ACTIVE)
+    } else {
+        TextHighlight::new(range, mark)
+    }
 }

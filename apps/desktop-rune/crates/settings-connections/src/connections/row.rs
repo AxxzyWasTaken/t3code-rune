@@ -1,5 +1,7 @@
 //! One saved environment: how it is reached, how that goes, and what can be done about it.
 
+use std::collections::HashSet;
+
 use rune::{El, Tx, col, row, text};
 use t3_backend::{ConnectionInfo, ConnectionKind, FailureKind, Phase};
 use t3_core::App;
@@ -9,7 +11,7 @@ use t3_ui::{
     Button, ButtonKind, ButtonSize, Confirm, Icon, MenuItem, Placement, Toast, font, motion,
 };
 
-use super::{Connections, address, state};
+use super::{Connections, address, routes, state};
 use crate::access::scopes::{self, SCOPES};
 use crate::access::{granted_word, live};
 use crate::machine;
@@ -24,6 +26,15 @@ pub fn is_pinned(app: &App, info: &ConnectionInfo) -> bool {
 }
 
 fn transport(app: &App, info: &ConnectionInfo) -> String {
+    if let [first, _, ..] = &*info.routes {
+        return match routes::active(info) {
+            Some(route) => {
+                let route = routes::label(app, route);
+                t(app, "via {route}", &[("route", route.into())])
+            }
+            None => routes::label(app, first),
+        };
+    }
     let address = info.address.as_deref().unwrap_or_default().trim_end_matches('/');
     match &info.kind {
         ConnectionKind::Ssh(_) => format!("SSH {address}"),
@@ -76,11 +87,20 @@ pub fn view(app: &App, info: &ConnectionInfo) -> El {
     let facts = facts.into_iter().flatten().collect::<Vec<_>>().join(" · ");
     let facts = text(facts).font(font::SMALL).color(c.text_muted).wrap().shrink().min_w(0.0);
     let unfolded = app.get::<Connections>().unfolded.contains(&*info.id);
-    let mut subtitle = row().gap(4.0).items_center().child(facts);
+    let routes_open = app.get::<Connections>().routes.contains(&*info.id);
+    let has_routes = !info.routes.is_empty();
+    let dot = || text("·").font(font::SMALL).color(c.text_muted).a11y_hidden();
+    let mut subtitle = row().w_full().flex_wrap().gap(4.0).items_center().child(facts);
+    if has_routes {
+        let words = routes::count(app, info);
+        let toggle = disclosure(app, info, "routes", words, routes_open, |state| &mut state.routes);
+        subtitle = subtitle.child(row().gap(4.0).items_center().child(dot()).child(toggle));
+    }
     if online.is_some() {
-        subtitle = subtitle
-            .child(text("·").font(font::SMALL).color(c.text_muted).a11y_hidden())
-            .child(permissions_toggle(app, info, unfolded));
+        let words = t(app, "Permissions", &[]);
+        let toggle =
+            disclosure(app, info, "permissions", words, unfolded, |state| &mut state.unfolded);
+        subtitle = subtitle.child(row().gap(4.0).items_center().child(dot()).child(toggle));
     }
     let name = text(label.to_owned()).font(font::BODY_MEDIUM).color(c.text).truncate();
     let problem = wrong.then(|| {
@@ -114,21 +134,34 @@ pub fn view(app: &App, info: &ConnectionInfo) -> El {
         .child(power(app, info, label))
         .child(more(app, info, label));
     let details = online.map(|id| {
-        motion::expand(format!("permissions-{}", info.id), unfolded, permissions(app, id))
+        motion::expand(format!("permissions-{}", info.id), unfolded, permissions(app, info, id))
+    });
+    let ways = has_routes.then(|| {
+        let list = routes::view(app, info, label);
+        motion::expand(format!("routes-{}", info.id), routes_open, list)
     });
     col()
         .w_full()
         .px(16.0)
         .py(11.0)
         .child(head.opacity(if info.enabled { 1.0 } else { 0.65 }))
+        .children(ways)
         .children(details)
 }
 
-fn permissions_toggle(app: &App, info: &ConnectionInfo, open: bool) -> El {
+/// Words that unfold a part of the row.
+fn disclosure(
+    app: &App,
+    info: &ConnectionInfo,
+    part: &str,
+    words: String,
+    open: bool,
+    at: fn(&mut Connections) -> &mut HashSet<String>,
+) -> El {
     let c = &app.colors;
     let id = info.id.to_string();
     row()
-        .key(format!("permissions-toggle-{id}"))
+        .key(format!("{part}-toggle-{id}"))
         .gap(3.0)
         .items_center()
         .radius(4.0)
@@ -136,21 +169,24 @@ fn permissions_toggle(app: &App, info: &ConnectionInfo, open: bool) -> El {
         .press_on_return()
         .focus_ring(1.5, 0.0, c.focus)
         .role("button")
-        .label(t(app, "Permissions", &[]))
+        .label(words.clone())
         .expanded(open)
         .cursor(rune::Cursor::Pointer)
         .on_press(move |app: &mut App, tx: &mut Tx| {
-            let unfolded = &mut state(app).unfolded;
-            if !unfolded.remove(&id) {
-                unfolded.insert(id.clone());
-            }
+            toggle(at(state(app)), &id);
             tx.animated();
         })
-        .child(text(t(app, "Permissions", &[])).font(font::SMALL).color(c.text_muted))
+        .child(text(words).font(font::SMALL).color(c.text_muted).nowrap())
         .child(t3_ui::disclosure_chevron(app, open, 12.0))
 }
 
-fn permissions(app: &App, environment: &str) -> El {
+fn toggle(open: &mut HashSet<String>, id: &str) {
+    if !open.remove(id) {
+        open.insert(id.to_owned());
+    }
+}
+
+fn permissions(app: &App, info: &ConnectionInfo, environment: &str) -> El {
     let c = &app.colors;
     let env = live::environment(app, environment);
     let lines = env.iter().flat_map(|env| {
@@ -167,7 +203,11 @@ fn permissions(app: &App, environment: &str) -> El {
                 .child(granted_word(app, env, granted))
         })
     });
-    let words = "These permissions apply to this client’s current connection.";
+    let words = if info.routes.len() > 1 {
+        "These permissions apply to your active route. Other routes may have different permissions."
+    } else {
+        "These permissions apply to this client’s current connection."
+    };
     col()
         .w_full()
         .pl(28.0)
@@ -238,7 +278,20 @@ fn more(app: &App, info: &ConnectionInfo, label: &str) -> El {
                 },
             )
         });
-        let edit = (info.kind == ConnectionKind::Remote).then(|| {
+        let ways = (!info.routes.is_empty()).then(|| {
+            let open = app.get::<Connections>().routes.contains(&*info.id);
+            let id = info.id.clone();
+            MenuItem::new(t(app, if open { "Hide routes" } else { "Routes" }, &[]))
+                .key("routes")
+                .icon(Icon::Route)
+                .on_select(move |app, tx| {
+                    toggle(&mut state(app).routes, &id);
+                    tx.animated();
+                })
+        });
+        // With more routes, a new address is one more of them.
+        let can_move = info.kind == ConnectionKind::Remote && info.routes.len() == 1;
+        let edit = can_move.then(|| {
             let info = info.clone();
             MenuItem::new(t(app, "Change address…", &[]))
                 .key("address")
@@ -248,6 +301,7 @@ fn more(app: &App, info: &ConnectionInfo, label: &str) -> El {
         let menu = menu
             .placement(Placement::BottomEnd)
             .items(machine_items.into_iter().flatten())
+            .items(ways)
             .items(copy_url)
             .items(edit);
         // The server inside WSL belongs to this app: it can be switched off, not forgotten.

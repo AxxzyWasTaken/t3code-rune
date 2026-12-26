@@ -50,10 +50,29 @@ pub fn page(app: &App) -> Option<&WebView> {
     web_tabs::shown(app)
 }
 
+/// Whether a page is over this chat, or should be.
+pub fn floats(app: &App, host: &t3_core::ThreadRef) -> bool {
+    browser(app).floats.contains_key(host)
+}
+
+/// Whether a page of this thread is over some chat, or should be.
+pub fn floats_page_of(app: &App, thread: &t3_core::ThreadRef) -> bool {
+    browser(app).floats.values().any(|float| float.thread == *thread)
+}
+
+pub fn dock(app: &mut App, tx: &mut Tx, host: &t3_core::ThreadRef) {
+    crate::float::dock(app, tx, host);
+}
+
 /// Types an address and presses Enter.
 pub fn enter(app: &mut App, tx: &mut Tx, address: &str) {
     browser_mut(app).address = rune::TextEdit::new(address);
     state::submit(app, tx);
+}
+
+/// Opens the page on screen in the browser agents work in, as the menu does.
+pub fn open_for_agents(app: &mut App, tx: &mut Tx) {
+    crate::agents::open(app, tx);
 }
 
 pub fn new_tab(app: &mut App, tx: &mut Tx) {
@@ -93,9 +112,9 @@ pub fn close_find(app: &mut App) {
     web_tabs::close_find(app);
 }
 
-/// Marks a part of the page, as dragging over it does.
-pub fn mark(app: &mut App, tx: &mut Tx, from: [f32; 2], to: [f32; 2]) {
-    annotate::mark_for_scene(app, tx, from, to);
+/// Marks parts of the page and draws on it, as dragging over it does.
+pub fn mark(app: &mut App, tx: &mut Tx, regions: Vec<[f32; 4]>, strokes: Vec<Vec<[f32; 2]>>) {
+    annotate::mark_for_scene(app, tx, regions, strokes);
 }
 
 pub fn unmark(app: &mut App) {

@@ -6,6 +6,7 @@ mod balance;
 mod link_dialog;
 pub use link_dialog::dialog as link_dialog;
 pub mod linked;
+mod routes;
 mod row;
 
 use std::collections::HashSet;
@@ -29,6 +30,9 @@ struct Connections {
     link: link_dialog::Form,
     /// Rows whose permissions are unfolded.
     unfolded: HashSet<String>,
+    /// Rows whose routes are unfolded.
+    routes: HashSet<String>,
+    dragging: Option<routes::Held>,
 }
 
 pub fn register(app: &mut App) {

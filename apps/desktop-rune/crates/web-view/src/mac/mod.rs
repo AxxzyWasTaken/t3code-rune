@@ -19,21 +19,23 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{
     NSArray, NSDate, NSDictionary, NSError, NSKeyValueObservingOptions,
-    NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSSet, NSString, NSURL, NSURLRequest,
-    NSUUID, ns_string,
+    NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSRect, NSSet, NSString, NSURL,
+    NSURLRequest, NSUUID, ns_string,
 };
 use objc2_web_kit::{
     WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKFindConfiguration, WKFindResult,
-    WKSnapshotConfiguration, WKUserScript, WKUserScriptInjectionTime, WKWebViewConfiguration,
-    WKWebsiteDataStore, WKWebsiteDataTypeCookies, WKWebsiteDataTypeDiskCache,
-    WKWebsiteDataTypeFetchCache, WKWebsiteDataTypeIndexedDBDatabases,
+    WKSnapshotConfiguration, WKUserScript, WKUserScriptInjectionTime, WKWebView,
+    WKWebViewConfiguration, WKWebsiteDataStore, WKWebsiteDataTypeCookies,
+    WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeFetchCache, WKWebsiteDataTypeIndexedDBDatabases,
     WKWebsiteDataTypeLocalStorage, WKWebsiteDataTypeMemoryCache,
     WKWebsiteDataTypeOfflineWebApplicationCache, WKWebsiteDataTypeServiceWorkerRegistrations,
 };
 use rune::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use rune::{El, NativeView};
 
-use crate::{Content, Emit, Event, Framed, Profile, Stored, WantsKey, origin, rules};
+use crate::{
+    Browser, Content, Emit, Event, Framed, Popup, Profile, Stored, WantsKey, origin, picked, rules,
+};
 use delegate::Delegate;
 use view::PageView;
 
@@ -50,7 +52,9 @@ pub fn supported() -> bool {
 
 /// What the page's callbacks share with it.
 struct Shared {
-    emit: Emit,
+    /// None while a window a page opened waits to be shown. What it says is kept in `early`.
+    emit: RefCell<Option<Emit>>,
+    early: RefCell<Vec<Event>>,
     framed: bool,
     last_used: Cell<Option<Instant>>,
     /// Whether what is under the pointer scrolls or zooms with the wheel.
@@ -59,9 +63,64 @@ struct Shared {
 }
 
 impl Shared {
-    fn tell(&self, event: Event) {
-        (self.emit)(event);
+    fn new(framed: bool) -> Rc<Self> {
+        Rc::new(Self {
+            emit: RefCell::new(None),
+            early: RefCell::default(),
+            framed,
+            last_used: Cell::new(None),
+            takes_wheel: Cell::new(false),
+            wants_key: RefCell::new(None),
+        })
     }
+
+    fn tell(&self, event: Event) {
+        match &*self.emit.borrow() {
+            Some(emit) => emit(event),
+            None => self.early.borrow_mut().push(event),
+        }
+    }
+
+    fn listen(&self, emit: Emit) {
+        self.early.take().into_iter().for_each(&*emit);
+        *self.emit.borrow_mut() = Some(emit);
+    }
+}
+
+thread_local! {
+    /// Windows pages opened that are not shown yet, by the number of their [`Popup`].
+    static WAITING: RefCell<HashMap<u64, Page>> = RefCell::default();
+}
+
+/// Makes the window a page asked for. WebKit loads its address, and links the two.
+fn open_popup(
+    mtm: MainThreadMarker,
+    config: &WKWebViewConfiguration,
+    url: &str,
+) -> (Popup, Retained<WKWebView>) {
+    let shared = Shared::new(false);
+    let content = Content::Browser(Browser { url: url.to_owned(), profile: Profile::default() });
+    let delegate = Delegate::new(mtm, Rc::clone(&shared), &content);
+    delegate.opening(url);
+    let page = Page::build(mtm, NSRect::ZERO, config, delegate, shared);
+    let view = page.view.clone().into_super();
+    let popup = Popup::next();
+    WAITING.with_borrow_mut(|waiting| waiting.insert(popup.0.0, page));
+    (popup, view)
+}
+
+pub fn forget_popup(id: u64) {
+    // Ending the page runs WebKit's code, which must not find this borrowed.
+    let page = WAITING.with_borrow_mut(|waiting| waiting.remove(&id));
+    drop(page);
+}
+
+/// The view Rune keeps in place for a page.
+fn host(slot: &NativeView) -> Option<&NSView> {
+    let RawWindowHandle::AppKit(handle) = slot.window_handle().ok()?.as_raw() else { return None };
+    // SAFETY: Rune keeps the slot's view alive while the slot lives, and pages are made on the main
+    // thread.
+    Some(unsafe { handle.ns_view.cast().as_ref() })
 }
 
 pub struct Page {
@@ -74,22 +133,41 @@ pub struct Page {
 impl Page {
     pub fn new(slot: &NativeView, content: Content, emit: Emit) -> Option<Self> {
         let mtm = MainThreadMarker::new()?;
-        let RawWindowHandle::AppKit(handle) = slot.window_handle().ok()?.as_raw() else {
-            return None;
-        };
-        let shared = Rc::new(Shared {
-            emit,
-            framed: matches!(content, Content::Framed(_)),
-            last_used: Cell::new(None),
-            takes_wheel: Cell::new(false),
-            wants_key: RefCell::new(None),
-        });
+        let host = host(slot)?;
+        let shared = Shared::new(matches!(content, Content::Framed(_)));
+        shared.listen(emit);
         let delegate = Delegate::new(mtm, Rc::clone(&shared), &content);
         let config = configuration(mtm, &content, &delegate);
-        // SAFETY: Rune keeps the slot's view alive while the slot lives, and this runs on the main
-        // thread.
-        let host: &NSView = unsafe { handle.ns_view.cast().as_ref() };
-        let view = PageView::new(mtm, host.bounds(), &config, Rc::clone(&shared));
+        let page = Self::build(mtm, host.bounds(), &config, delegate, shared);
+        if page.shared.framed {
+            clear_background(&page.view);
+        }
+        host.addSubview(&page.view);
+        match content {
+            Content::Framed(framed) => page.load_framed(mtm, &framed)?,
+            Content::Browser(browser) => page.open(&browser.url),
+        }
+        Some(page)
+    }
+
+    /// The window a page opened, now shown.
+    pub fn popup(slot: &NativeView, id: u64, emit: Emit) -> Option<Self> {
+        let host = host(slot)?;
+        let page = WAITING.with_borrow_mut(|waiting| waiting.remove(&id))?;
+        page.view.setFrame(host.bounds());
+        host.addSubview(&page.view);
+        page.shared.listen(emit);
+        Some(page)
+    }
+
+    fn build(
+        mtm: MainThreadMarker,
+        frame: NSRect,
+        config: &WKWebViewConfiguration,
+        delegate: Retained<Delegate>,
+        shared: Rc<Shared>,
+    ) -> Self {
+        let view = PageView::new(mtm, frame, config, Rc::clone(&shared));
         // SAFETY: the view holds its delegates weakly, and `Page` keeps them until it lets go.
         unsafe {
             view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
@@ -110,16 +188,7 @@ impl Page {
                 }
             }
         }
-        if shared.framed {
-            clear_background(&view);
-        }
-        host.addSubview(&view);
-        let page = Self { view, delegate, shared, dark: Cell::new(None) };
-        match content {
-            Content::Framed(framed) => page.load_framed(mtm, &framed)?,
-            Content::Browser(browser) => page.open(&browser.url),
-        }
-        Some(page)
+        Self { view, delegate, shared, dark: Cell::new(None) }
     }
 
     /// The page only loads once the rules about local addresses are in place.
@@ -153,6 +222,26 @@ impl Page {
                 None,
                 &our_world(mtm),
                 None,
+            );
+        }
+    }
+
+    /// Like [`Self::run`], for a script that gives back text.
+    pub fn evaluate(&self, request: std::sync::Arc<str>, script: &str) {
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        let shared = Rc::clone(&self.shared);
+        let done = RcBlock::new(move |answer: *mut AnyObject, _: *mut NSError| {
+            // SAFETY: WebKit passes a live object or null.
+            let answer = unsafe { answer.as_ref() }.and_then(|it| it.downcast_ref::<NSString>());
+            shared.tell(picked(request.clone(), answer.map(NSString::to_string)));
+        });
+        // SAFETY: plain call on a live object, on the main thread.
+        unsafe {
+            self.view.evaluateJavaScript_inFrame_inContentWorld_completionHandler(
+                &NSString::from_str(script),
+                None,
+                &our_world(mtm),
+                Some(&done),
             );
         }
     }

@@ -5,6 +5,8 @@ mod add;
 mod drag;
 mod frame;
 mod linked;
+mod page_notes;
+mod reopen;
 mod state;
 mod subagents;
 mod tabs;
@@ -55,30 +57,48 @@ pub fn register(app: &mut App) {
     let width = ui_state::get(app, WIDTH).unwrap_or(frame::DEFAULT_WIDTH);
     app.insert(RightPanel { threads, width });
     app.insert_per_window::<Shown>();
+    reopen::register(app);
+    page_notes::register(app);
     app.fill(Slot::RightPanel, frame::docked);
     app.fill(Slot::Overlay("right-panel"), frame::sheet);
     app.on::<OpenPanel>(|app, tx, open| {
         let (owner, surface) = destination(app, &open.thread, (&open.panel).into());
         show(app, tx, &owner, surface);
     });
+    app.on::<t3_preview::Revealed>(|app, tx, page| {
+        let (owner, surface) = destination(app, &page.thread, Surface::Browser);
+        let known = tabs(app, &owner).filter(|tabs| tabs.surface(&surface.id()).is_some());
+        if known.is_some_and(|tabs| tabs.is_showing(&surface)) {
+            return;
+        }
+        if known.is_some() && page.force {
+            t3_preview::select_tab(app, tx, &page.thread, &page.tab);
+            show(app, tx, &owner, surface);
+        } else {
+            t3_preview::float(app, tx, &owner, &page.thread, &page.tab);
+        }
+    });
+    app.on::<t3_preview::FloatRequested>(|app, tx, asked| {
+        let owner = panel_owner(app, &asked.0).clone();
+        update(app, tx, &owner, Tabs::hide);
+        t3_preview::float_current(app, tx, &owner, &asked.0);
+    });
     app.on::<t3_files::PreviewFile>(|app, tx, file| {
         let surface = Surface::File { path: file.path.clone() };
         let (owner, surface) = destination(app, &file.thread, surface);
-        if t3_file_preview::is_pending(app, &file.thread, &file.path) {
-            show(app, tx, &owner, surface);
-        } else {
-            update(app, tx, &owner, |tabs| tabs.preview(surface));
-        }
+        // The outgoing preview may have been edited in another chat sharing this folder.
+        let keep = preview_has_draft(app, &owner);
+        let pending = t3_file_preview::is_pending(app, &file.thread, &file.path);
+        update(app, tx, &owner, |tabs| {
+            if keep {
+                tabs.preview = None;
+            }
+            if pending { tabs.show(surface) } else { tabs.preview(surface) }
+        });
     });
     app.on::<t3_file_preview::Editing>(|app, tx, editing| {
-        let thread = &editing.0;
-        let owner = panel_owner(app, thread).clone();
-        let Some(tabs) = tabs(app, &owner) else { return };
-        let Some(preview) = tabs.preview.as_deref().and_then(|id| tabs.surface(id)) else { return };
-        if preview.source().as_ref().unwrap_or(&owner) == thread
-            && let Some(path) = preview.file()
-            && t3_file_preview::is_pending(app, thread, path)
-        {
+        let owner = panel_owner(app, &editing.0).clone();
+        if preview_has_draft(app, &owner) {
             update(app, tx, &owner, |tabs| tabs.preview = None);
         }
     });
@@ -148,6 +168,17 @@ pub fn register(app: &mut App) {
     }
 }
 
+fn preview_has_draft(app: &App, owner: &ThreadRef) -> bool {
+    let Some(tabs) = tabs(app, owner) else { return false };
+    let Some(preview) = tabs.preview.as_deref().and_then(|id| tabs.surface(id)) else {
+        return false;
+    };
+    let source = preview.source();
+    preview.file().is_some_and(|path| {
+        t3_file_preview::is_pending(app, source.as_ref().unwrap_or(owner), path)
+    })
+}
+
 /// Whether the thread's panel is open, docked or as a sheet.
 pub fn is_open(app: &App, thread: &ThreadRef) -> bool {
     tabs(app, thread).is_some_and(|tabs| tabs.open)
@@ -161,6 +192,16 @@ pub fn is_docked(app: &App, cx: &Cx<App>, thread: &ThreadRef) -> bool {
 /// Whether the panel covers the conversation.
 pub fn is_maximized(app: &App, thread: &ThreadRef) -> bool {
     tabs(app, thread).is_some_and(|tabs| tabs.open && tabs.maximized)
+}
+
+/// Opens the file the panel shows in the preferred editor. False when it shows none, or one that
+/// editor cannot open.
+pub fn open_file_in_editor(app: &mut App, tx: &mut Tx) -> bool {
+    let shown = current(app).and_then(|thread| {
+        let surface = tabs(app, &thread).filter(|tabs| tabs.open)?.active()?;
+        Some((surface.source().unwrap_or(thread), surface.file()?.to_owned()))
+    });
+    shown.is_some_and(|(thread, path)| t3_file_preview::open_in_editor(app, tx, &thread, &path))
 }
 
 /// Opens or closes the thread's panel. Its tabs stay.
@@ -243,6 +284,11 @@ fn update(app: &mut App, tx: &mut Tx, thread: &ThreadRef, change: impl FnOnce(&m
         tx.scroll_into_view_in(tabs::STRIP, tabs::tab_key(active));
     }
     let empty = after.open && after.active().is_none();
+    // The tab is still there, so its page can stay on screen over the chat.
+    let closed_on = before.active().filter(|active| {
+        before.open && !after.open && after.surfaces.contains(active) && active.is_browser()
+    });
+    let page = closed_on.map(|surface| surface.source().unwrap_or_else(|| thread.clone()));
     let toggled = after.open != before.open;
     let saved = format!("{THREADS}{key}");
     for closed in before.surfaces.iter().filter(|surface| !after.surfaces.contains(surface)) {
@@ -256,6 +302,9 @@ fn update(app: &mut App, tx: &mut Tx, thread: &ThreadRef, change: impl FnOnce(&m
     } else {
         ui_state::set(app, &saved, &after);
         app.get_mut::<RightPanel>().threads.insert(key, after);
+    }
+    if let Some(page) = page {
+        t3_preview::panel_closed(app, tx, thread, &page);
     }
     tx.animated();
     if toggled {

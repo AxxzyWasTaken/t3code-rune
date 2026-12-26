@@ -280,6 +280,7 @@ fn read_turns(value: Value) -> Result<Loaded, String> {
 }
 
 /// Reads the lines of files that are open and in view, or all of them at once when there are few.
+/// While find is open it reads the folded ones in view too, to look through them.
 /// Returns whether any read began, which changes what the panel shows.
 pub fn fill(app: &mut App, thread: &ThreadRef) -> bool {
     let mut began = false;
@@ -300,8 +301,9 @@ pub fn fill(app: &mut App, thread: &ThreadRef) -> bool {
         let mut wanted = Vec::new();
         for (file, &index) in panel.shown.iter().enumerate() {
             let entry = &panel.entries[index];
-            let open = !panel.diff.collapsed(file) && near.contains(&file);
-            if entry.patch == Patch::Waiting && (small || open) {
+            let looked_at = panel.find.is_open() || !panel.diff.collapsed(file);
+            let read = small || (looked_at && near.contains(&file));
+            if entry.patch == Patch::Waiting && read {
                 wanted.push(index);
             }
         }

@@ -3,6 +3,8 @@
 //! `SCENE=news` runs against a stand-in server in this process whose thread finishes, fails and
 //! then asks for approval. It needs `--realtime`. Answers given to it are printed as `COMMAND ..`,
 //! so run it without `--snap` to try the buttons of a system notification.
+//! `FOLLOW=<folder>` prints how far that checkout is from its upstream. A real server fetches it on
+//! its own only while it hears that someone is at the window.
 
 use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
@@ -10,13 +12,15 @@ use std::time::Duration;
 use rune::{AppSpec, Cx, El, KeyEvent, TextEdit, Tx, col, text};
 use serde_json::{Value, json};
 use t3_core::intent::{Connected, Navigate};
-use t3_core::{App, Environment, Route};
+use t3_core::{App, Environment, Route, StreamEvent, Subscription};
 use t3_ui::font;
 use tungstenite::{Message, WebSocket};
 
 const AT: &str = "2026-01-01T09:00:00.000Z";
 
 struct Scene(TextEdit);
+
+struct Followed(#[expect(dead_code, reason = "keeps the stream open")] Option<Subscription>);
 
 fn main() {
     // Otherwise this page would start a server of its own.
@@ -45,6 +49,18 @@ fn setup(app: &mut App) {
     t3_desktop::register(app);
     app.insert(Scene(TextEdit::default()));
     app.on::<Navigate>(|_, _, page| eprintln!("PAGE {:?}", page.0));
+    if let Ok(folder) = std::env::var("FOLLOW") {
+        app.on::<Connected>(move |app, _, Connected(environment)| {
+            let input = json!({ "cwd": folder });
+            let stream = app.subscribe(environment, "subscribeVcsStatus", input, |_, _, event| {
+                let StreamEvent::Values(values) = event else { return };
+                for status in values {
+                    eprintln!("STATUS {status}");
+                }
+            });
+            app.insert(Followed(stream));
+        });
+    }
     if std::env::var("SCENE").is_ok_and(|scene| scene == "news") {
         connect(app);
     }

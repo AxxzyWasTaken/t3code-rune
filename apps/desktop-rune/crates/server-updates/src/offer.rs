@@ -2,9 +2,9 @@
 
 use serde_json::Value;
 use t3_core::App;
-use t3_prefs::{server, t};
+use t3_prefs::server;
 
-use crate::version::crosses_track;
+use crate::version::{crosses_track, track_name};
 use crate::{Behind, behind, servers};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -16,8 +16,12 @@ pub enum Offer {
     NotAllowed,
     /// Somebody has to run `command` there. `updates` is false when it only starts a newer copy.
     Command { command: String, updates: bool },
-    /// Nothing can be done from here, and this is why.
-    Told(String),
+    /// This organization decides about updates there.
+    Managed(String),
+    /// It is part of a desktop app that takes no updates from here.
+    OnThatMachine,
+    /// It follows this release track, and an update does not switch it.
+    OtherTrack(&'static str),
 }
 
 pub fn offer(app: &App, environment: &str) -> Option<Offer> {
@@ -26,15 +30,10 @@ pub fn offer(app: &App, environment: &str) -> Option<Offer> {
     let policy = config.get("managedPolicy");
     if let Some(policy) = policy.filter(|it| it["limits"]["updates"]["mode"] == "off") {
         let organization = policy["organization"].as_str().unwrap_or_default();
-        let args = [("organization", organization.into())];
-        return Some(Offer::Told(t(app, "{organization} manages T3 Code Rune updates.", &args)));
+        return Some(Offer::Managed(organization.to_owned()));
     }
     let may = servers(app)?.may_update.get(environment).copied().unwrap_or_default();
-    let offer = by_capability(&behind, &config.get("environment")?["capabilities"], may);
-    Some(match offer {
-        Offer::Told(words) => Offer::Told(t(app, &words, &[])),
-        offer => offer,
-    })
+    Some(by_capability(&behind, &config.get("environment")?["capabilities"], may))
 }
 
 fn by_capability(behind: &Behind, can: &Value, may: bool) -> Offer {
@@ -44,11 +43,10 @@ fn by_capability(behind: &Behind, can: &Value, may: bool) -> Offer {
     };
     let closes_app = method == "desktop-managed";
     if closes_app && can["desktopAppUpdate"] != true {
-        let words = "Update the desktop app on that machine to update this server.";
-        return Offer::Told(words.into());
+        return Offer::OnThatMachine;
     }
     if crosses_track(&behind.server, &behind.app) {
-        return Offer::Told("Switch tracks in About → Update track".into());
+        return Offer::OtherTrack(track_name(&behind.server));
     }
     if may { Offer::Update { closes_app } } else { Offer::NotAllowed }
 }
@@ -103,10 +101,10 @@ mod tests {
         assert_eq!(offer(service.clone(), true), Offer::Update { closes_app: false });
         assert_eq!(offer(service.clone(), false), Offer::NotAllowed);
         let desktop = json!({ "serverSelfUpdate": "desktop-managed" });
-        assert!(matches!(offer(desktop, true), Offer::Told(_)));
+        assert_eq!(offer(desktop, true), Offer::OnThatMachine);
         let desktop = json!({ "serverSelfUpdate": "desktop-managed", "desktopAppUpdate": true });
         assert_eq!(offer(desktop, true), Offer::Update { closes_app: true });
         let nightly = Behind { server: "0.1.9".into(), app: "0.2.0-nightly.20261201.4".into() };
-        assert!(matches!(by_capability(&nightly, &service, true), Offer::Told(_)));
+        assert_eq!(by_capability(&nightly, &service, true), Offer::OtherTrack("stable"));
     }
 }

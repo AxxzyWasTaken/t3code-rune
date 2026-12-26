@@ -554,10 +554,7 @@ pub fn bar(app: &App, pane: ChatPane) -> Option<El> {
     };
     Some(
         find_bar(key(pane), t!(app, "Find in thread"), &open.edit)
-            .on_edit(match pane {
-                ChatPane::Main => |app| editor(app, ChatPane::Main),
-                ChatPane::Side => |app| editor(app, ChatPane::Side),
-            })
+            .on_edit(move |app| editor(app, pane))
             .on_change(move |app, tx| typed(app, pane, tx))
             .on_step(move |app, tx, delta| step(app, pane, tx, delta))
             .on_close(move |app, tx| close(app, pane, tx))

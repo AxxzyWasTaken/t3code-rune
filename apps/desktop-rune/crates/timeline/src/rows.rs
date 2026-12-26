@@ -118,6 +118,7 @@ pub fn estimate(app: &App, thread: &ThreadRef, row: &Row, next: Option<&Row>) ->
         RowKind::Subagents { items, .. } => items.len() as f32 * WORK,
         RowKind::Card { item } => t3_timeline_cards::estimate(app, thread, item),
         RowKind::Setup { embedded: false } => 6.0 * WORK,
+        RowKind::BotNote(note) => lines(&note.text, 80) * LINE + 46.0,
         _ => WORK,
     };
     content + gap(app, thread, row, next)
@@ -154,6 +155,7 @@ fn draw(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, row: &Row) -> El {
                 item(app, thread, id).is_some_and(|it| t3_timeline_cards::may_be_wide(it));
             if is_wide { crate::view::widened(app, cx, thread, card) } else { card }
         }
+        RowKind::BotNote(note) => t3_bots::note_row(app, cx, thread, note),
         RowKind::Thinking { waiting_on } => thinking(app, *waiting_on),
         RowKind::TurnFold { toggle, label, elapsed, agents, open } => turn_fold(
             app,

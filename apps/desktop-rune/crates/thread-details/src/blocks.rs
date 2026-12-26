@@ -19,6 +19,11 @@ fn content(app: &App, thread: &ThreadRef, block: &str) -> Option<El> {
     match block {
         "environment" if shows(app, block) => workspace::environment(app, thread),
         "workspace" if shows(app, block) => workspace::checkout(app, thread),
+        "botsHere" if shows(app, block) => {
+            let lines = t3_bots::here(app, thread);
+            let title = || t(app, "Your bots", &[]);
+            (!lines.is_empty()).then(|| rows::section(app, &title(), Vec::new(), lines))
+        }
         "openIn" if shows(app, block) => workspace::open_in(app, thread),
         "scripts" if shows(app, block) => workspace::scripts(app, thread),
         "branch" if shows(app, block) => {

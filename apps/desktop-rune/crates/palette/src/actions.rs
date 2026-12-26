@@ -408,6 +408,10 @@ fn places(app: &App, items: &mut Vec<Item>) {
         let to = Route::Page("issues");
         items.push(go("issues", t("Open issues"), Icon::CircleDot, &terms, to));
     }
+    if crate::ports::is_offered(app) {
+        let terms = ["forward port", "port forwarding", "forwarded ports", "ports", "tunnel"];
+        items.push(page("port-forwards", t("Forwarded ports"), Icon::Cable, &terms, Page::Ports));
+    }
     let terms = ["mcp", "connector", "another app", "outside agents", "server address"];
     let title = t("Use T3 Code Rune in another app (MCP)");
     items.push(act("use-in-another-app", title, Icon::Plug, &terms, |app, tx| {
@@ -472,14 +476,7 @@ fn places(app: &App, items: &mut Vec<Item>) {
         let id = project.id.clone();
         let settings =
             act("project-settings", t("Project settings"), Icon::Folder, &terms, move |app, tx| {
-                use t3_settings_general::scope;
-                let groups = t3_sidebar_chrome::scope(app);
-                let project = groups.group_of(&environment, &id).map(|group| group.key.clone());
-                let selection = scope::Selection { project, ..Default::default() };
-                if scope::selection(app) != &selection {
-                    scope::select(app, tx, selection);
-                }
-                app.emit(tx, Navigate(Route::Settings("projects")));
+                t3_sidebar_chrome::open_project_settings(app, tx, &environment, &id);
             });
         items.push(settings.note(project.title.clone()));
     }

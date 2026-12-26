@@ -10,6 +10,7 @@ use t3_prefs::{keys, t};
 use t3_store::Store;
 use t3_ui::{Button, ButtonSize, FieldSize, Icon, Menu, MenuItem, font, icon, input};
 
+use crate::reopen::closing;
 use crate::state::{Surface, Tabs};
 use crate::{Shown, add, drag, storage_key, titles, update};
 
@@ -305,7 +306,7 @@ fn tab_menu(
     let act = |label: String, act: fn(&mut Tabs, &str)| {
         let (owner, id) = (owner.clone(), id.to_owned());
         MenuItem::new(label)
-            .on_select(move |app, tx| update(app, tx, &owner, |tabs| act(tabs, &id)))
+            .on_select(move |app, tx| closing(app, tx, &owner, |tabs| act(tabs, &id)))
     };
     let main_view = surface.child().map(|child| {
         MenuItem::new(t(app, "Open in main view", &[]))
@@ -344,13 +345,13 @@ fn tab_menu(
 }
 
 fn close(app: &mut App, tx: &mut Tx, owner: &ThreadRef, id: &str) {
-    update(app, tx, owner, |tabs| tabs.close(|other| other == id));
+    closing(app, tx, owner, |tabs| tabs.close(|other| other == id));
 }
 
 /// Closes the tabs picked with shift, or the active one when there are none.
 pub fn close_picked(app: &mut App, tx: &mut Tx, owner: &ThreadRef) {
     let picked = std::mem::take(&mut app.get_mut::<Shown>().selected);
-    update(app, tx, owner, |tabs| {
+    closing(app, tx, owner, |tabs| {
         if !tabs.open {
             return;
         }

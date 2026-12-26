@@ -15,6 +15,7 @@ mod link_text;
 mod new_thread;
 mod pages;
 mod paths;
+mod ports;
 mod rank;
 mod row_view;
 mod search;
@@ -70,6 +71,7 @@ pub fn register(app: &mut App) {
             state::edited(app, tx);
         }
     });
+    app.on::<t3_port_forward::Changed>(|app, _, _| refresh(app, false));
     app.on::<Disconnected>(|app, _, Disconnected(environment)| {
         let state = palette_mut(app);
         state.bots.remove(environment);

@@ -191,7 +191,7 @@ impl Tracker {
                 "body": "The queue drops the reading when it is older than a minute.", "reactions": [],
                 "viewerCanEdit": false }),
             json!({ "id": "c3", "author": person("ada"), "createdAt": ago(40), "editedAt": ago(30),
-                "body": "Keeping the reading with the photo fixes it. I will open a pull request.",
+                "body": "Keeping the reading with the photo fixes it, as @sam said in #27 :tada:\nI will open a pull request.",
                 "reactions": [], "viewerCanEdit": true }),
         ];
         Self { issues, comments, scene: std::env::var("SCENE").unwrap_or_default() }
@@ -276,6 +276,10 @@ impl Tracker {
                 json!({})
             }
             ("issues.react", _) => json!({}),
+            ("pullRequests.preview", _) => {
+                let (repository, number) = (input["repository"].as_str()?, &input["number"]);
+                json!({ "url": format!("https://github.com/{repository}/pull/{number}") })
+            }
             ("issueTrackers.list", _) => json!({ "trackers": [], "bindings": {} }),
             _ => return None,
         };
@@ -354,7 +358,8 @@ impl Tracker {
     fn detail(&self, at: usize) -> Value {
         let mut issue = self.issues[at].clone();
         let all = json!({ "create": true, "edit": true, "comment": true, "labels": true, "assignees": true,
-            "reactions": true, "templates": true, "search": true, "commentReplies": true, "setState": true });
+            "reactions": true, "templates": true, "search": true, "commentReplies": true, "mentions": true,
+            "setState": true });
         let more = json!({
             "writable": true, "capabilities": all, "viewerPermissions": all,
             "states": [

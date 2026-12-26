@@ -26,6 +26,7 @@ t3-desktop = { path = "../desktop" }
 rune-url = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
 t3-sidebar-chrome = { path = "../sidebar-chrome" }
 t3-pets = { path = "../pets" }
+t3-port-forward = { path = "../port-forward" }
 t3-settings-general = { path = "../settings-general" }
 t3-settings-connections = { path = "../settings-connections" }
 t3-settings-appearance = { path = "../settings-appearance" }

@@ -8,9 +8,13 @@ use std::collections::{HashMap, HashSet};
 use t3_core::ThreadRef;
 use t3_core::intent::PictureSource;
 
+use crate::attached;
+use crate::emoji;
 use crate::html::{self, Tag, Token};
 use crate::links::{self, ThreadLink, Written};
+use crate::page::Page;
 use crate::paths::{self, FileLink};
+use crate::references::{self, Reference};
 
 /// How the text is read, from settings and from the store.
 pub struct Rules<'a> {
@@ -22,6 +26,16 @@ pub struct Rules<'a> {
     /// The folder of the file being read: its own links and images start there, not at `root`.
     pub folder: Option<&'a str>,
     pub threads: &'a dyn Fn(&ThreadLink) -> Option<(ThreadRef, String)>,
+    /// The pull request or issue it was written in. Such text is always read whole.
+    pub page: Option<Page<'a>>,
+    /// Lines that follow this one, available only on a page.
+    pub ahead: &'a str,
+}
+
+impl Rules<'_> {
+    pub fn paragraph(&self) -> impl Iterator<Item = &str> {
+        self.ahead.lines().take_while(|line| !line.trim().is_empty())
+    }
 }
 
 /// Everything the text mentions, gathered while it is rewritten.
@@ -37,6 +51,10 @@ pub struct Found {
     /// Pictures that are links themselves, by their source.
     pub image_links: HashMap<String, String>,
     pub hosts: Vec<String>,
+    /// Where `#12` and the like lead, which show without the icon of their site.
+    pub references: HashSet<String>,
+    /// The names of `[name]: address` lines, in lower case. Only known for a page.
+    pub addresses: HashSet<String>,
     /// Footnotes in the order the text first refers to them.
     pub notes: Vec<String>,
     /// Set once the whole text is known: only these footnotes exist.
@@ -53,6 +71,9 @@ pub struct Carried {
     blocks: u32,
     /// A block ended with its line: the next one starts a new paragraph.
     pub gap: bool,
+    /// How many backticks end the code that goes on from the line before.
+    pub code: usize,
+    pub code_tag: Option<String>,
 }
 
 impl Carried {
@@ -97,7 +118,9 @@ impl Writer<'_, '_> {
         });
         let was_nested = self.nested;
         self.nested |= anchor.is_some();
-        let mut at = 0;
+        let mut at = self.rest_of_code(text, out);
+        // Up to here an address goes on, which has no names or numbers of its own.
+        let mut address = 0;
         let mut previous = ' ';
         let stop = loop {
             let rest = &text[at..];
@@ -132,6 +155,9 @@ impl Writer<'_, '_> {
                             ) => {
                                 break Stop::Block(tag, &rest[end..]);
                             }
+                            ("video", false) if self.rules.page.is_some() && !self.in_table => {
+                                break Stop::Block(tag, &rest[end..]);
+                            }
                             ("a", false) => {
                                 if let Some(href) =
                                     tag.attribute("href").filter(|_| anchor.is_none())
@@ -152,6 +178,17 @@ impl Writer<'_, '_> {
                                 let close = format!("</{}", tag.name);
                                 let Some(length) = rest[end..].to_ascii_lowercase().find(&close)
                                 else {
+                                    if !self.nested
+                                        && self
+                                            .rules
+                                            .paragraph()
+                                            .any(|line| line.to_ascii_lowercase().contains(&close))
+                                    {
+                                        self.html.code_tag = Some(close);
+                                        out.push('`');
+                                        out.push_str(&html::unescape(&rest[end..]));
+                                        break Stop::End;
+                                    }
                                     if self.partial && rest.len() < HOLD {
                                         break Stop::Held;
                                     }
@@ -178,6 +215,24 @@ impl Writer<'_, '_> {
                     continue;
                 }
                 self.mark(out);
+            }
+            if let Some(page) = self.rules.page.filter(|_| at >= address) {
+                if ["https://", "http://", "www."].iter().any(|start| rest.starts_with(start)) {
+                    let ends = |c: char| c.is_whitespace() || c == '<';
+                    address = at + rest.find(ends).unwrap_or(rest.len());
+                } else if let Some((shown, length)) =
+                    emoji::named(rest).filter(|_| emoji::is_known_to(page.provider))
+                {
+                    out.push_str(shown);
+                    at += length;
+                    continue;
+                } else if !self.nested
+                    && let Some(reference) = references::read(&page, &text[..at], rest)
+                {
+                    self.reference(&reference, out);
+                    at += reference.length;
+                    continue;
+                }
             }
             match c {
                 '\\' => {
@@ -210,6 +265,16 @@ impl Writer<'_, '_> {
                                 None => out.push_str(&rest[..end]),
                             }
                             at += end;
+                        }
+                        None if !self.nested
+                            && self
+                                .rules
+                                .paragraph()
+                                .any(|line| closing_run(line, run).is_some()) =>
+                        {
+                            out.push_str(rest);
+                            self.html.code = run;
+                            break Stop::End;
                         }
                         // Only code without spaces can still turn out to be a file.
                         None if self.partial && rest.len() < HOLD && !rest.contains(' ') => {
@@ -264,6 +329,9 @@ impl Writer<'_, '_> {
                     }
                     Read::Unfinished if self.partial && rest.len() < HOLD => break Stop::Held,
                     _ => {
+                        if !self.found.addresses.is_empty() {
+                            address = address.max(at + self.addressed(rest));
+                        }
                         out.push('[');
                         at += 1;
                     }
@@ -301,6 +369,53 @@ impl Writer<'_, '_> {
             }
         }
         stop
+    }
+
+    /// Passes on code that began on the line before. Returns how much of `text` that was.
+    fn rest_of_code(&mut self, text: &str, out: &mut String) -> usize {
+        if let Some(close) = &self.html.code_tag {
+            let Some(end) = text.to_ascii_lowercase().find(close) else {
+                out.push_str(&html::unescape(text));
+                return text.len();
+            };
+            self.html.code_tag = None;
+            out.push_str(&html::unescape(&text[..end]));
+            out.push('`');
+            return text[end..].find('>').map_or(text.len(), |at| end + at + 1);
+        }
+        let run = self.html.code;
+        if run == 0 {
+            return 0;
+        }
+        let end = closing_run(text, run).map(|length| length + run);
+        if end.is_some() {
+            self.html.code = 0;
+        }
+        let end = end.unwrap_or(text.len());
+        out.push_str(&text[..end]);
+        end
+    }
+
+    /// How long the `[words]` or `[words][name]` at the start of `text` is, when a line elsewhere
+    /// gives its address.
+    fn addressed(&self, text: &str) -> usize {
+        let close = |from: usize| text[from..].find(']').map(|end| from + end);
+        let Some(end) = close(1) else { return 0 };
+        let named = text[end + 1..].starts_with('[').then(|| close(end + 2)).flatten();
+        let name = named.map_or(&text[1..end], |close| &text[end + 2..close]);
+        let name = if name.is_empty() { &text[1..end] } else { name };
+        if self.found.addresses.contains(&name.to_lowercase()) {
+            named.unwrap_or(end) + 1
+        } else {
+            0
+        }
+    }
+
+    fn reference(&mut self, reference: &Reference, out: &mut String) {
+        let label = &reference.label;
+        let label = if reference.is_commit { format!("`{label}`") } else { escape(label) };
+        push_link(out, &label, &reference.url);
+        self.found.references.insert(reference.url.clone());
     }
 
     /// A bare address or absolute path. Returns its length, 0 when it is an ordinary word, or
@@ -360,10 +475,11 @@ impl Writer<'_, '_> {
 
     fn link(&mut self, words: &str, href: &str, out: &mut String) {
         if let Some((source, alt)) = only_image(words) {
-            let placed = self.placed(&source);
-            self.found.image_links.insert(placed.into_owned(), href.to_owned());
+            let placed = self.placed(&self.on_page(&source)).into_owned();
+            self.found.image_links.insert(placed, self.on_page(href).into_owned());
             return self.image(&alt, &source, out);
         }
+        let href = &*self.on_page(href);
         match links::read(href) {
             Written::File(_) if !self.rules.files => out.push_str(words),
             Written::File(file)
@@ -382,6 +498,11 @@ impl Writer<'_, '_> {
             }
             Written::Blocked => out.push_str(words),
         }
+    }
+
+    /// An address in a page, made absolute when it was written against its host.
+    fn on_page<'s>(&self, address: &'s str) -> Cow<'s, str> {
+        self.rules.page.map_or(Cow::Borrowed(address), |page| attached::placed(&page, address))
     }
 
     /// An image source, made absolute when it was written against the file's folder.
@@ -452,8 +573,12 @@ impl Writer<'_, '_> {
             let alt = if alt.trim().is_empty() { "Video" } else { alt };
             return self.link(alt, source, out);
         }
-        let source = &*self.placed(source);
-        if links::image_source(source, self.rules.root).is_none() {
+        let source = self.on_page(source);
+        let source = &*self.placed(&source);
+        // A picture in the repository is not one in this thread's folder.
+        let elsewhere =
+            |from| self.rules.page.is_some() && matches!(from, PictureSource::Host { .. });
+        if links::image_source(source, self.rules.root).is_none_or(elsewhere) {
             return out.push_str(alt);
         }
         if !self.found.images.iter().any(|known| known == source) {
@@ -546,6 +671,11 @@ impl Writer<'_, '_> {
                     self.image(&escape(&tag.attribute("alt").unwrap_or_default()), &source, out);
                 }
             }
+            ("video" | "source", false) if self.rules.page.is_some() => {
+                if let Some(source) = tag.attribute("src") {
+                    self.image("", &source, out);
+                }
+            }
             ("input", _) if tag.attribute("type").as_deref() == Some("checkbox") => {
                 self.mark(out);
                 out.push_str(if tag.attribute("checked").is_some() { "[x] " } else { "[ ] " });
@@ -625,14 +755,14 @@ fn closing_run(text: &str, run: usize) -> Option<usize> {
     None
 }
 
-enum Read<'a> {
+pub enum Read<'a> {
     Link { label: &'a str, href: String, end: usize },
     Unfinished,
     Not,
 }
 
 /// Reads `[words](destination "title")` at the start of `text`.
-fn read_link(text: &str) -> Read<'_> {
+pub fn read_link(text: &str) -> Read<'_> {
     let bytes = text.as_bytes();
     let (mut depth, mut at) = (0, 0);
     let close = loop {

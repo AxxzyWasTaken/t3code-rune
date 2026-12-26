@@ -90,7 +90,7 @@ impl Run {
 
 /// The app an item shows. None without a web view to show it in.
 pub fn tool_app(thread: &ThreadRef, item: &Item) -> Option<ToolApp> {
-    if !t3_web_view::supported() {
+    if !t3_web_view::frames_supported() {
         return None;
     }
     let ItemBody::DynamicTool(tool) = &item.body else { return None };
@@ -107,7 +107,7 @@ pub fn tool_app(thread: &ThreadRef, item: &Item) -> Option<ToolApp> {
 pub fn is_tool_app(item: &Item) -> bool {
     let ItemBody::DynamicTool(tool) = &item.body else { return false };
     let named = tool.output.as_ref().and_then(|output| output.get("t3McpApp"));
-    t3_web_view::supported() && named.and_then(Reference::read).is_some()
+    t3_web_view::frames_supported() && named.and_then(Reference::read).is_some()
 }
 
 impl Reference {
@@ -295,6 +295,7 @@ pub fn view(app: &App, cx: &Cx<App>, shown: &ToolApp) -> El {
 pub fn place(app: &App, cx: &Cx<App>, key: &str, view: &WebView) -> El {
     let slot = format!("{key}:app");
     let host = el().key(slot.clone()).w_full().h_full();
+    view.set_background(app.colors.canvas);
     let host = view.place(host, app.colors.is_dark(), app_shortcuts(app));
     let [width, height] = cx.layout_size(&slot).unwrap_or_default();
     // Mounted anew for every size.

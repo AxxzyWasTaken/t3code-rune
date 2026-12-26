@@ -67,6 +67,8 @@ pub fn start(app: &mut App, tx: &mut Tx, target: Target) {
     };
     let name = target.project_name.as_deref().unwrap_or_default();
     let options = speech::Options::new(client::settings(app), &project_words, name, cue);
+    // The microphone would hear it.
+    crate::read_aloud::stop(app);
     let voice = app.get_mut::<Voice>();
     voice.next += 1;
     voice.levels.clear();

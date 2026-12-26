@@ -3,6 +3,7 @@
 use rune::{El, Side, Tx, text};
 use serde_json::Value;
 use t3_core::{App, ThreadRef, intent};
+use t3_files::open_in::{self, Target};
 use t3_prefs::{keys, server, t, t_in, ui_state};
 use t3_store::{Project, ProjectScript, ScriptIcon, Store};
 use t3_ui::{Icon, MenuItem, context_menu, editor_icon, folder_icon, font, menu};
@@ -107,8 +108,7 @@ fn editor_mark(app: &App, id: &str, size: f32) -> El {
 
 /// Only for folders on this machine: the server starts the editor where it runs itself.
 pub(crate) fn open_in(app: &App, thread: &ThreadRef) -> Option<El> {
-    let host = app.environments.get(&thread.environment)?.http_base.split("://").nth(1)?;
-    if !["127.0.0.1", "localhost", "[::1]"].iter().any(|here| host.starts_with(here)) {
+    if !open_in::is_here(app, &thread.environment) {
         return None;
     }
     let ids = server::config(app, &thread.environment)?.get("availableEditors")?.as_array()?;
@@ -121,23 +121,31 @@ pub(crate) fn open_in(app: &App, thread: &ThreadRef) -> Option<El> {
     let main = line("thread-details-open")
         .child(editor_mark(app, id, 16.0))
         .child(name(app, words.clone()));
-    let main = pressable(app, main, words, |app: &mut App, tx: &mut Tx| {
-        app.run_command("editor.openFavorite", tx);
+    let shown = thread.clone();
+    let main = pressable(app, main, words, move |app: &mut App, tx: &mut Tx| {
+        open_folder(app, tx, &shown);
     });
     let chevron = split_chevron(app, t(app, "Choose editor", &[]));
     let choose = menu(app, "thread-details-editors", chevron, |menu| {
         menu.items(editors.iter().map(|(other, label)| {
+            let thread = thread.clone();
             MenuItem::new(editor_name(app, other, label))
                 .key(*other)
                 .lead(editor_mark(app, other, 14.0))
                 .radio(*other == id)
                 .on_select(move |app, tx| {
                     ui_state::set(app, EDITOR, &Value::from(*other));
-                    app.run_command("editor.openFavorite", tx);
+                    open_folder(app, tx, &thread);
                 })
         }))
     });
     Some(split(app, "thread-details-open-in", main, choose))
+}
+
+fn open_folder(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
+    if let Some(path) = folder(app, thread) {
+        open_in::open_preferred(app, tx, &Target::folder(&thread.environment, path));
+    }
 }
 
 /// The project's own scripts, or the server's defaults for a project that has none of its own.

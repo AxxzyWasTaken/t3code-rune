@@ -8,7 +8,7 @@ use t3_store::{Store, Timestamp};
 use t3_ui::{Confirm, Toast, confirm, copy, open_link, open_menu_at, toast};
 
 use crate::state::{Renaming, Rows, SNOOZE_MENU, THREAD_MENU, close_card, is_renaming};
-use crate::{Leaving, SelectThread, ThreadChange};
+use crate::{Leaving, SelectThread, ThreadChange, delete_thread};
 
 const HOSTED_APP: &str = "https://app.t3.codes";
 
@@ -199,8 +199,9 @@ pub fn delete(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     let title = title(app, thread);
     let thread = thread.clone();
     let run = move |app: &mut App, tx: &mut Tx| {
-        leave(app, tx, &thread);
-        t3_store::delete_thread(app, tx, &thread, or_toast("Failed to delete thread"));
+        let leaving = thread.clone();
+        let leave = move |app: &mut App, tx: &mut Tx| leave(app, tx, &leaving);
+        delete_thread(app, tx, &thread, leave, or_toast("Failed to delete thread"));
     };
     if !client::settings(app).confirm_thread_delete {
         return run(app, tx);

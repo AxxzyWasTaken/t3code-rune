@@ -24,6 +24,7 @@ pub mod fixtures;
 mod lanes;
 mod live;
 mod model;
+mod saved;
 mod saved_secret;
 mod shell;
 mod status;
@@ -46,6 +47,7 @@ pub use live::{
     close_thread, forget_environment, load_archived, load_item, load_older, open_thread,
 };
 pub use model::*;
+pub use saved::{flush, keep_on_disk};
 pub use saved_secret::{SavedSecret, is_secret_name, saved_secret_text, saved_secrets};
 pub use shell::{Shell, is_background_work_refusal};
 pub use status::{ChildRequest, ThreadStatus};
@@ -74,6 +76,7 @@ pub struct Store {
     sending: HashMap<ThreadRef, Vec<SendingMessage>>,
     streams: HashMap<EnvironmentId, live::Stream>,
     lanes: lanes::Lanes,
+    saved: saved::Saved,
 }
 
 /// Adds the store and follows every environment that connects.
@@ -94,12 +97,20 @@ pub(crate) fn next_revision() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
+/// What a machine is called, or was when it was last connected.
+pub fn machine_label<'a>(app: &'a App, environment: &str) -> Option<&'a str> {
+    let connected = app.environments.get(environment).map(|it| it.label.as_str());
+    let known = || app.try_get::<Store>()?.shell(environment).map(|shell| shell.label.as_str());
+    connected.or_else(known).filter(|label| !label.is_empty())
+}
+
 impl Store {
     pub fn shell(&self, environment: &str) -> Option<&Shell> {
         self.environments.get(environment)
     }
 
-    /// Every environment heard from since the app started, by id.
+    /// Every environment with something to show, by id: heard from since the app started, or saved
+    /// by [`keep_on_disk`].
     pub fn shells(&self) -> impl Iterator<Item = (&EnvironmentId, &Shell)> {
         self.environments.iter()
     }

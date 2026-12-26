@@ -151,6 +151,13 @@ pub fn allowed<'a>(app: &'a App, environment: &'a str) -> impl Iterator<Item = &
     all.filter(move |provider| is_allowed(app, environment, &provider.driver))
 }
 
+/// Whether the welcome page sets this agent up. A second account of one it knows is set up in
+/// Settings.
+pub fn guides(app: &App, environment: &str, instance: &str) -> bool {
+    let first_class = group(allowed(app, environment), None).first_class;
+    first_class.iter().any(|agent| agent.instance_id == instance)
+}
+
 /// Whether the policy holds Codex in the mode it is in.
 pub fn mode_is_locked(app: &App, environment: &str, driver: &str) -> bool {
     let fields =

@@ -61,9 +61,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, key: &FileKey, file: &OpenFile, text: &
     if let Some(size) = cx.layout(&body_key(key)) {
         editor = editor.width(Some(size[2])).height(size[3]);
     }
-    let marked = file.marked.map(|line| (line, line));
-    let marked = marked.or(text.commenting.as_ref().map(|it| it.lines));
-    if let Some((start, end)) = marked {
+    if let Some((start, end)) = file.marked_lines() {
         let bytes = text::line_bytes(&text.edit.text, start, end);
         let fill = LineFill::new(bytes.start, bytes.end).bg(c.row_selected).radius(0.0);
         editor = editor.line_fill(fill).line_fills_include_gutter(true);

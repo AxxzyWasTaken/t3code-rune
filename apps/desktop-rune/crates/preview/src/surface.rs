@@ -10,7 +10,7 @@ use t3_ui::{Icon, icon};
 
 use crate::live::{self, Live};
 use crate::sessions::Session;
-use crate::state::{browser, browser_mut};
+use crate::state::{self, browser, browser_mut};
 use crate::stream::{PointerPhase, Size};
 use crate::{annotate, keyboard, overlays, toolbar};
 
@@ -162,8 +162,7 @@ pub fn view(app: &App, live: &Live, tab: &Session) -> El {
         .label(tab.title().or(tab.url()).unwrap_or("Browser").to_owned())
         .focusable(true)
         .on_layout_tx(|app: &mut App, [_, _, width, height], tx| {
-            let browser = browser_mut(app);
-            (browser.room, browser.scale) = ([width, height], tx.scale());
+            state::measured(app, [width, height], tx.scale());
             live::fit(app, tx);
         });
     if let Some(painter) = live.painter.as_ref().filter(|_| live.drawn) {

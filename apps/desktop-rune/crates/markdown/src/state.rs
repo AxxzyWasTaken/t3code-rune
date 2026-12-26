@@ -181,6 +181,7 @@ pub fn piece(parts: &[Part], wanted: usize) -> Option<&Piece> {
             }
             Part::Details(details) => walk(&details.body, left),
             Part::Alert(alert) => walk(&alert.body, left),
+            Part::Attached(_) => None,
         })
     }
     walk(parts, &mut { wanted })

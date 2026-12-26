@@ -82,9 +82,12 @@ pub fn on_navigate(app: &mut App, tx: &mut Tx, route: &Route) {
     }
     let known = next.as_ref().and_then(|thread| app.get::<Store>().thread(thread));
     let settled = known.is_some_and(|thread| thread.is_settled());
+    // A visit does not reach a machine that is away, and is made up for when it is back.
+    let visited = known
+        .filter(|_| next.as_ref().is_some_and(|it| app.environments.contains_key(&it.environment)));
     let open = Open {
         present: known.is_some(),
-        visited: known.and_then(|thread| thread.latest_run_completed_at),
+        visited: visited.and_then(|thread| thread.latest_run_completed_at),
         thread: next.clone(),
     };
     let present = open.present;
@@ -122,7 +125,11 @@ pub fn follow_open_thread(app: &mut App, tx: &mut Tx, environment: &str) {
     let Some(shell) = store.thread(&thread) else { return };
     let (completed, unread) = (shell.latest_run_completed_at, shell.is_unread());
     let open = &mut app.get_mut::<Sidebar>().open;
-    (open.present, open.visited) = (true, completed);
+    open.present = true;
+    if !app.environments.contains_key(environment) {
+        return;
+    }
+    app.get_mut::<Sidebar>().open.visited = completed;
     // Marking it unread by hand changes no run, so that stays.
     if unread && visited != completed {
         visit(app, tx, &thread, false, None, quiet);
@@ -150,5 +157,30 @@ pub fn move_by(app: &mut App, tx: &mut Tx, forward: bool) {
 pub fn jump(app: &mut App, tx: &mut Tx, index: usize) {
     if let Some(thread) = state::list(app).threads().nth(index) {
         app.emit(tx, Navigate(Route::Thread(thread.clone())));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use t3_store::fixtures;
+
+    #[test]
+    fn a_thread_read_while_its_machine_is_away_is_still_to_be_marked_read() {
+        let folder = std::env::temp_dir().join(format!("t3-navigate-{}", t3_store::new_id()));
+        let (mut app, mut tx) = (App::default(), Tx::default());
+        t3_store::register(&mut app);
+        t3_prefs::register_in(&mut app, &folder);
+        fixtures::fill(&mut app);
+        let sidebar = Sidebar::load(&app);
+        app.insert(sidebar);
+        let thread =
+            ThreadRef { environment: fixtures::ENVIRONMENT.into(), thread: "unread".into() };
+        on_navigate(&mut app, &mut tx, &Route::Thread(thread));
+        follow_open_thread(&mut app, &mut tx, fixtures::ENVIRONMENT);
+        let open = &app.get::<Sidebar>().open;
+        assert!(open.present && open.visited.is_none());
+        drop(app);
+        let _ = std::fs::remove_dir_all(folder);
     }
 }

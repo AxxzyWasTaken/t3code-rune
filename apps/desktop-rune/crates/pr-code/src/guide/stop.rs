@@ -11,7 +11,7 @@ use crate::act::{self, Place};
 use crate::model::{Excerpt, ExcerptSide, Guide, Note, Stop, StopFile};
 use crate::state::{Key, PrCode, Review, find, find_mut};
 use crate::tab::annotated;
-use crate::threads::Bodies;
+use crate::threads::{self, Bodies};
 use crate::{ShowCode, handoff};
 
 /// From here the notes stand beside the stop.
@@ -41,7 +41,7 @@ pub fn view(
     let notes_beside = width >= NOTES_BESIDE && !stop.notes.is_empty();
     let has = |words: &str| !words.trim().is_empty();
     let summary = has(&stop.summary)
-        .then(|| prose(app, cx, &format!("guide-{at}-summary"), &stop.summary).max_w(760.0));
+        .then(|| prose(app, cx, key, &format!("guide-{at}-summary"), &stop.summary).max_w(760.0));
     let title = col()
         .w_full()
         .gap(8.0)
@@ -67,7 +67,7 @@ pub fn view(
                     .min_w(0.0)
                     .gap(4.0)
                     .child(text(label).font(font::BODY_MEDIUM).color(c.text))
-                    .child(prose(app, cx, &format!("guide-{at}-attention"), &attention.note)),
+                    .child(prose(app, cx, key, &format!("guide-{at}-attention"), &attention.note)),
             )
     });
     let excerpts: Vec<El> = stop
@@ -76,7 +76,7 @@ pub fn view(
         .enumerate()
         .map(|(index, excerpt)| excerpt_box(app, key, review, index, excerpt))
         .collect();
-    let notes = (!stop.notes.is_empty()).then(|| notes(app, cx, at, &stop.notes));
+    let notes = (!stop.notes.is_empty()).then(|| notes(app, cx, key, at, &stop.notes));
     let (below, beside) = if notes_beside { (None, notes) } else { (notes, None) };
     let article = col()
         .key(format!("guide-stop-{at}"))
@@ -101,8 +101,8 @@ pub fn view(
         .children(beside.map(|notes| el().w(NOTES).child(notes)))
 }
 
-fn prose(app: &App, cx: &mut Cx<App>, key: &str, words: &str) -> El {
-    el().w_full().child(t3_markdown::markdown(app, cx, key, words, false, None))
+fn prose(app: &App, cx: &mut Cx<App>, key: &Key, id: &str, words: &str) -> El {
+    el().w_full().child(threads::prose(app, cx, key, id, words, false))
 }
 
 fn head(app: &App, key: &Key, at: usize, count: usize, list: Option<El>) -> El {
@@ -311,7 +311,7 @@ fn bullet(app: &App, letter: &str) -> El {
         .child(text(letter.to_owned()).font(font::MICRO).color(ink))
 }
 
-fn notes(app: &App, cx: &mut Cx<App>, at: usize, notes: &[Note]) -> El {
+fn notes(app: &App, cx: &mut Cx<App>, key: &Key, at: usize, notes: &[Note]) -> El {
     let c = &app.colors;
     let head = row()
         .w_full()
@@ -326,7 +326,7 @@ fn notes(app: &App, cx: &mut Cx<App>, at: usize, notes: &[Note]) -> El {
         .map(|(index, note)| {
             let file = note.path.rsplit('/').next().unwrap_or(&note.path);
             let body = (!note.body.trim().is_empty())
-                .then(|| prose(app, cx, &format!("guide-{at}-note-{index}"), &note.body));
+                .then(|| prose(app, cx, key, &format!("guide-{at}-note-{index}"), &note.body));
             let line = row()
                 .w_full()
                 .flex_wrap()
@@ -454,7 +454,7 @@ fn questions(app: &App, cx: &mut Cx<App>, key: &Key, at: usize, stop: &Stop) -> 
         .enumerate()
         .map(|(index, question)| {
             if !agent {
-                return prose(app, cx, &format!("guide-{at}-question-{index}"), question)
+                return prose(app, cx, key, &format!("guide-{at}-question-{index}"), question)
                     .max_w(760.0);
             }
             let (owner, asked) = (key.clone(), question.clone());

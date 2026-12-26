@@ -5,6 +5,10 @@ use crate::{App, Route, ThreadRef};
 #[derive(Default)]
 pub struct SideThread(pub Option<ThreadRef>);
 
+/// The conversation a page shows, as the bots page does.
+#[derive(Default)]
+pub struct PageThread(pub Option<ThreadRef>);
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ChatPane {
     Main,
@@ -34,6 +38,7 @@ impl ChatPane {
             Self::Side => app.try_get::<SideThread>()?.0.as_ref(),
             Self::Main => match &app.route {
                 Route::Thread(thread) => Some(thread),
+                Route::Page(_) => app.try_get::<PageThread>()?.0.as_ref(),
                 _ => None,
             },
         }

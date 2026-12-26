@@ -615,7 +615,9 @@ pub fn say(app: &mut App, tx: &mut Tx, chat: &ThreadRef, words: String) {
     send_message(app, tx, chat, message, move |app, tx, result| {
         let Err(error) = result else { return };
         // What was written is not lost: it waits in the chat's message box.
-        state(app).drafts.entry(to).or_insert(words);
+        if t3_composer::is_empty(app, &to) {
+            t3_composer::set_text(app, tx, &to, &words);
+        }
         copy::say_failed(app, tx, "Couldn't send your reply", &error);
     });
 }

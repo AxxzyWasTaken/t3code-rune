@@ -14,16 +14,17 @@ use serde_json::Value;
 use t3_backend::ConnectionKind;
 use t3_core::{App, EnvironmentId, intent};
 use t3_prefs::server::{self, ServerConfigChanged};
-use t3_prefs::ui_state;
 
 pub use offer::{Offer, offer};
 #[doc(hidden)]
 pub use run::pretend;
-pub use run::{Progress, Stage, is_running, progress, update};
+pub use run::{
+    HandedOff, Moved, Progress, Stage, UpdateMoved, handed_off, is_running, progress, resume,
+    update, update_quietly,
+};
 pub use version::app_version;
 pub use view::{action, banner, line, pill, update_all};
 
-const DISMISSED: &str = "serverUpdates.dismissed";
 const TIMEOUT: Duration = Duration::from_secs(12);
 
 struct Servers {
@@ -35,8 +36,6 @@ struct Servers {
     runs: HashMap<EnvironmentId, run::Run>,
     /// What a finished update left a server on, until its own config says so.
     updated: HashMap<EnvironmentId, String>,
-    /// Notices that were put away, by server and the two versions.
-    dismissed: HashSet<String>,
     next_run: u64,
 }
 
@@ -53,7 +52,6 @@ pub fn register_as(app: &mut App, version: &str) {
         asking: HashSet::new(),
         runs: HashMap::new(),
         updated: HashMap::new(),
-        dismissed: ui_state::get(app, DISMISSED).unwrap_or_default(),
         next_run: 0,
     });
     app.on::<ServerConfigChanged>(|app, tx, changed| {
@@ -81,6 +79,16 @@ fn servers(app: &App) -> Option<&Servers> {
 pub struct Behind {
     pub server: String,
     pub app: String,
+}
+
+/// The version servers are updated to.
+pub fn target(app: &App) -> &str {
+    servers(app).map_or("", |known| &known.target)
+}
+
+/// Whether a server has said what version it is. It stays known while the server is away.
+pub fn has_version(app: &App, environment: &str) -> bool {
+    version_of(app, environment).is_some()
 }
 
 /// `None` for a server that is up to date, has not said, or that this app brings along and
@@ -112,7 +120,8 @@ fn all_behind(app: &App) -> Vec<(EnvironmentId, Behind)> {
     all
 }
 
-fn label(app: &App, environment: &str) -> String {
+/// The name of a server, with or without a connection to it.
+pub fn label(app: &App, environment: &str) -> String {
     // An update keeps the name it began with, also while its server is away.
     if let Some(run) = servers(app).and_then(|known| known.runs.get(environment)) {
         return run.label.clone();

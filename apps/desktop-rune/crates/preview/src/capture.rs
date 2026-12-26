@@ -8,7 +8,6 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use rune::Tx;
-use rune::image::CropRect;
 use t3_core::{App, ThreadRef, intent};
 use t3_prefs::{client, now_ms, t};
 use t3_ui::{Toast, toast};
@@ -61,28 +60,31 @@ pub fn save_screenshot(
     let Some(frame) = frame else {
         return failed(app, tx, "Unable to capture screenshot", "The page has not been drawn yet.");
     };
-    save_png(app, frame, None, move |app, tx, saved| {
-        let current = browser(app);
-        if current.shown.as_ref() != Some(&thread)
-            || current.tab().is_none_or(|it| it.tab_id != tab)
-        {
-            return;
-        }
-        match saved {
-            Ok(path) => {
-                let title = t(app, "Screenshot saved", &[]);
-                offer(app, tx, thread, title, path);
+    save_png(
+        app,
+        move || frames::png(frame),
+        move |app, tx, saved| {
+            let current = browser(app);
+            if current.shown.as_ref() != Some(&thread)
+                || current.tab().is_none_or(|it| it.tab_id != tab)
+            {
+                return;
             }
-            Err(why) => failed(app, tx, "Unable to capture screenshot", &why.to_string()),
-        }
-    });
+            match saved {
+                Ok(path) => {
+                    let title = t(app, "Screenshot saved", &[]);
+                    offer(app, tx, thread, title, path);
+                }
+                Err(why) => failed(app, tx, "Unable to capture screenshot", &why.to_string()),
+            }
+        },
+    );
 }
 
-/// Writes a frame, or a part of it, to a file on another thread.
+/// Makes a PNG and writes it to a file, both on another thread.
 pub fn save_png(
     app: &App,
-    frame: Arc<[u8]>,
-    part: Option<CropRect>,
+    make: impl FnOnce() -> std::result::Result<Vec<u8>, String> + Send + 'static,
     then: impl FnOnce(&mut App, &mut Tx, Result<PathBuf>) + Send + 'static,
 ) {
     let Some(handle) = app.handle.clone() else {
@@ -90,7 +92,7 @@ pub fn save_png(
     };
     let path = folder().join(format!("screenshot-{}.png", t3_store::new_id()));
     std::thread::spawn(move || {
-        let saved = frames::png(frame, part).map_err(Error::other).and_then(|png| {
+        let saved = make().map_err(Error::other).and_then(|png| {
             std::fs::create_dir_all(folder())?;
             std::fs::write(&path, png)?;
             Ok(path)

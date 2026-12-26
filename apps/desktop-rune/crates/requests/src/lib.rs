@@ -3,6 +3,7 @@
 mod answer;
 mod approval;
 mod approval_text;
+mod children;
 mod link;
 mod machines;
 pub mod pasted;
@@ -10,6 +11,7 @@ mod question;
 mod secret;
 mod send;
 mod state;
+mod words;
 
 use std::sync::Arc;
 
@@ -21,9 +23,13 @@ use t3_ui::{motion, separator};
 use state::Requests;
 
 pub use approval_text::spelled_out;
+pub use children::{WaitingChild, waiting_children};
+pub use question::{has_focus, name_folder, paste_answer, type_answer};
+pub use words::{Voice, answer_text, answering, focus_answer, lend_voice, write_answer};
 
 pub fn register(app: &mut App) {
     app.insert(Requests::default());
+    app.on(words::accepted);
     app.on::<ShellChanged>(|app, _, changed| state::shell_changed(app, &changed.0));
     app.on::<DetailChanged>(|app, tx, changed| {
         state::animate_news(app, tx, &changed.0);

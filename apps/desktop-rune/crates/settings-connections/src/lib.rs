@@ -40,6 +40,9 @@ pub fn environment_label<'a>(app: &'a App, environment: &str) -> &'a str {
     machine::label(app, environment)
 }
 
+/// The server answered this app's session request.
+pub struct PermissionsChanged(pub EnvironmentId);
+
 pub use access::live::{permission, set_demo_permissions};
 pub use connections::link_dialog;
 pub use connections::linked::machine_links;

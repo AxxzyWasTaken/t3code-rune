@@ -5,29 +5,34 @@
 //! view.place(el().grow(1.0).w_full(), wants_key)
 //! ```
 //!
-//! Only the Mac has one so far (WKWebView). [`supported`] is false elsewhere, and features keep
-//! what they show without it. A [`WebView`] is one page: keep it in the app's state, place it in
-//! the tree while it should show, and drop it to end the page. Rune moves, clips, fades and hides
-//! it with the element it is placed on, and draws dialogs and menus over it.
+//! The Mac has WKWebView and Windows has WebView2. [`supported`] is false elsewhere, and features
+//! keep what they show without it. A [`WebView`] is one page: keep it in the app's state, place it
+//! in the tree while it should show, and drop it to end the page. Rune moves, clips, fades and
+//! hides it with the element it is placed on, and draws dialogs and menus over it.
 
-// Only the Mac side uses all of it.
+// Each system uses a part of it, and the stand-in the least.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
+#[cfg(any(windows, test))]
+mod framed;
 mod live;
 #[cfg(target_os = "macos")]
 mod mac;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 mod pretend;
 mod rules;
 mod shortcuts;
+#[cfg(windows)]
+mod win;
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use rune::{El, KeyEvent, NativeView, Tx};
+use rune::{Color, El, KeyEvent, NativeView, Tx};
 use serde_json::{Value, json};
 use t3_core::App;
 
@@ -36,15 +41,27 @@ pub use live::{Live, Room};
 use mac as system;
 #[cfg(target_os = "macos")]
 pub use mac::clear_profile;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 use pretend as system;
-#[cfg(not(target_os = "macos"))]
-pub use pretend::pretend;
+#[cfg(not(any(target_os = "macos", windows)))]
+pub use pretend::{pretend, pretend_popup};
 pub use shortcuts::app_shortcuts;
+#[cfg(windows)]
+use win as system;
+#[cfg(windows)]
+pub use win::clear_profile;
 
 /// Whether this computer can show web pages in the app.
 pub fn supported() -> bool {
     system::supported()
+}
+
+/// Whether it can also hold [`Framed`] pages to their rules, which Windows learns from the first.
+pub fn frames_supported() -> bool {
+    #[cfg(windows)]
+    return system::frames_supported();
+    #[cfg(not(windows))]
+    supported()
 }
 
 pub enum Content {
@@ -137,14 +154,42 @@ pub enum Event {
     },
     /// The page's process ended.
     Crashed,
-    /// The page asked for another window, or for an address another app opens.
+    /// The page asked for a window without a link to it, or for an address another app opens.
     OpenElsewhere(String),
+    /// The page opened another window, which is still linked to it. Show it with
+    /// [`WebView::popup`].
+    Popup(Popup),
+    /// The page closed itself.
+    Closed,
     Downloaded(PathBuf),
     DownloadFailed(String),
     /// Whether [`WebView::find`] found anything.
     Found(bool),
     /// The PNG [`WebView::take_picture`] asked for. `None` when the page could not be drawn.
     Picture(Arc<str>, Option<Vec<u8>>),
+    /// What [`WebView::pick`] found: `tag`, `label`, `selector`, `html`, `styles` and `rect`, the
+    /// last as left, top, width and height.
+    Picked(Arc<str>, Option<Value>),
+}
+
+/// A window a page opened, waiting to be shown. It closes if nobody does.
+#[derive(Clone, Debug)]
+pub struct Popup(Arc<Waiting>);
+
+#[derive(Debug)]
+struct Waiting(u64);
+
+impl Popup {
+    fn next() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(Arc::new(Waiting(NEXT.fetch_add(1, Ordering::Relaxed))))
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        system::forget_popup(self.0);
+    }
 }
 
 /// Sends events to the app from whichever callback they arrive in.
@@ -166,6 +211,29 @@ impl WebView {
         content: Content,
         on: impl Fn(&mut App, &mut Tx, Event) + Send + Sync + 'static,
     ) -> Option<Self> {
+        Self::build(app, on, |slot, emit| {
+            #[cfg(windows)]
+            return system::Page::new(app, slot, content, emit);
+            #[cfg(not(windows))]
+            system::Page::new(slot, content, emit)
+        })
+    }
+
+    /// Shows a window that a page opened. The two can still reach each other, which is how a
+    /// sign-in reports back. `None` when it was shown before.
+    pub fn popup(
+        app: &App,
+        popup: &Popup,
+        on: impl Fn(&mut App, &mut Tx, Event) + Send + Sync + 'static,
+    ) -> Option<Self> {
+        Self::build(app, on, |slot, emit| system::Page::popup(slot, popup.0.0, emit))
+    }
+
+    fn build(
+        app: &App,
+        on: impl Fn(&mut App, &mut Tx, Event) + Send + Sync + 'static,
+        page: impl FnOnce(&NativeView, Emit) -> Option<system::Page>,
+    ) -> Option<Self> {
         let handle = app.handle.clone()?;
         let window = app.window().cloned();
         let on = Arc::new(on);
@@ -176,7 +244,7 @@ impl WebView {
             });
         });
         let slot = NativeView::new();
-        let page = system::Page::new(&slot, content, emit)?;
+        let page = page(&slot, emit)?;
         slot.set_occupied(true);
         Some(Self { slot, page, zoom: Cell::new(1.0) })
     }
@@ -193,6 +261,14 @@ impl WebView {
         } else {
             host.native_view(&self.slot)
         }
+    }
+
+    /// Tells what is behind a framed page, where that does not show through by itself.
+    pub fn set_background(&self, color: Color) {
+        #[cfg(windows)]
+        self.page.set_background(color);
+        #[cfg(not(windows))]
+        let _ = color;
     }
 
     /// Sends a message to a framed page.
@@ -248,6 +324,12 @@ impl WebView {
         self.page.take_picture(request);
     }
 
+    /// Finds the element at a point, in the page's own pixels. Answers with [`Event::Picked`].
+    pub fn pick(&self, request: Arc<str>, [x, y]: [f32; 2]) {
+        let script = include_str!("pick.js").trim_end().trim_end_matches(';');
+        self.page.evaluate(request, &format!("({script})({x}, {y})"));
+    }
+
     pub fn focus(&self) {
         self.page.focus();
     }
@@ -264,14 +346,14 @@ impl WebView {
     }
 
     /// What was asked of the page, in place of a real one.
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     #[doc(hidden)]
     pub fn asked(&self) -> Vec<String> {
         self.page.asked()
     }
 
     /// Acts as the page would.
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     #[doc(hidden)]
     pub fn act(&self, event: Event) {
         self.page.act(event);
@@ -303,7 +385,8 @@ fn shell_script(page: &Framed) -> String {
 
 /// A name in the Downloads folder nothing has yet: `report.pdf`, then `report 2.pdf`.
 pub fn free_download_path(name: &str) -> Option<PathBuf> {
-    let folder = PathBuf::from(std::env::var_os("HOME")?).join("Downloads");
+    let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    let folder = PathBuf::from(std::env::var_os(home)?).join("Downloads");
     let name = Path::new(name).file_name()?.to_string_lossy().into_owned();
     let (stem, ending) = match name.rsplit_once('.') {
         Some((stem, ending)) if !stem.is_empty() => (stem.to_owned(), format!(".{ending}")),
@@ -324,6 +407,12 @@ fn origin(url: &str) -> Option<String> {
 fn read_note(note: &str) -> Option<(String, Value)> {
     let mut note: Value = serde_json::from_str(note).ok()?;
     Some((note["kind"].as_str()?.to_owned(), note["data"].take()))
+}
+
+/// The answer to [`WebView::pick`], from the text its script gave back.
+fn picked(request: Arc<str>, answer: Option<String>) -> Event {
+    let found = answer.and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    Event::Picked(request, found.filter(Value::is_object))
 }
 
 fn selected_text(data: &Value) -> Option<&str> {

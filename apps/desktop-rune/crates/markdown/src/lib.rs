@@ -1,28 +1,34 @@
 //! Streaming chat markdown: code blocks, tables, file links, media, math and mermaid.
 
+mod attached;
 mod chips;
 mod code;
 mod document;
+mod emoji;
 mod formats;
 mod html;
 mod inline;
 mod links;
 mod media;
 mod open;
+mod page;
 mod paths;
 mod picture;
 mod plain;
+mod references;
 mod state;
 mod style;
 mod table;
 mod view;
 
-pub use media::written_out;
-pub use plain::plain_text;
+pub use attached::{Video, VideoPlayer};
+pub use media::{OpenUpload, written_out};
+pub use page::Page;
+pub use plain::{comment_preview, plain_text};
 use rune::{Cx, El, Tx};
 use state::State;
 pub use style::code_fill;
-use t3_core::intent::Navigate;
+use t3_core::intent::{Connected, Navigate};
 use t3_core::{App, Route, Slot, ThreadRef};
 use t3_thread_find::Marks;
 use view::Source;
@@ -30,6 +36,7 @@ use view::Source;
 pub fn register(app: &mut App) {
     let state = State::new(app);
     app.insert(state);
+    app.on::<Connected>(|app, _, _| media::reconnected(app));
     app.fill(Slot::Overlay("markdown"), open::overlay);
 }
 
@@ -49,15 +56,28 @@ pub fn markdown(
     view::draw(app, cx, key, text, streaming, (thread, Source::Message), None)
 }
 
-/// Markdown in a temporary panel. Keep the parsed document, but release the view with the panel.
+/// What someone wrote in a pull request or issue, as its host shows it.
+pub fn written_in(
+    app: &App,
+    cx: &mut Cx<App>,
+    key: &str,
+    text: &str,
+    thread: Option<&ThreadRef>,
+    page: &Page<'_>,
+) -> El {
+    view::draw(app, cx, key, text, false, (thread, Source::Page(page)), None)
+}
+
+/// [`written_in`] a temporary panel. Keep the parsed document, but release the view with the panel.
 pub fn preview(
     app: &App,
     cx: &mut Cx<App>,
     key: &str,
     text: &str,
     thread: Option<&ThreadRef>,
+    page: &Page<'_>,
 ) -> El {
-    view::draw(app, cx, key, text, false, (thread, Source::Preview), None)
+    view::draw(app, cx, key, text, false, (thread, Source::Preview(page)), None)
 }
 
 /// A Markdown file in full. Its links and images start at `folder`, where the file is.

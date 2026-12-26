@@ -189,6 +189,9 @@ keyed by machine.
 - [ ] Documented
 
 See `packages/client-runtime/src/state/drafts.ts` for the merge rule.
+
+Fixes #455 and acme/relay#12, thanks @priya :tada:
+The rule itself came in 9f2c4b7e1d, not in `#455 :tada:`.
 <!-- template note that nobody should see -->";
 
 fn activity() -> Value {

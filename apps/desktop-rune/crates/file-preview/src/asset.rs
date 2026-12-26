@@ -55,6 +55,13 @@ pub fn create(
 ) {
     let path = key.absolute();
     let mut resource = match purpose {
+        _ if let Some(file) = &key.attachment => json!({
+            "_tag": "attachment",
+            "attachmentId": file.id,
+            "fileName": file.name,
+            "mimeType": file.mime_type,
+            "disposition": "inline",
+        }),
         _ if t3_branch::draft(app, thread).is_some() => {
             // Absolute paths include the file revision. HTML needs a relative path for sibling assets.
             let path = if purpose == Purpose::ProjectPage { key.path.as_ref() } else { &path };

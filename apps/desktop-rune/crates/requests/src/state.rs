@@ -81,6 +81,10 @@ impl Answered {
         self.aside.push(text);
     }
 
+    pub fn is_sent(&self) -> bool {
+        self.sent.is_some()
+    }
+
     pub fn set_sent(&mut self, texts: Option<Vec<String>>) {
         self.sent = texts;
     }
@@ -143,6 +147,7 @@ pub struct Requests {
     pub linked: HashMap<EnvironmentId, Vec<EnvironmentId>>,
     /// Text boxes with more than they show.
     pub runs_over: HashSet<String>,
+    pub voice: Option<crate::words::Voice>,
     followed: HashMap<ThreadRef, Followed>,
     typing: Typing,
 }
@@ -218,14 +223,21 @@ pub fn tidy(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     state.errors.retain(|key, _| stays(key));
     state.secrets.retain(|key, _| stays(key));
     let gone: Vec<Key> = state.answered.keys().filter(|key| !stays(key)).cloned().collect();
-    let gone: Vec<Answered> = gone.iter().filter_map(|key| state.answered.remove(key)).collect();
+    let gone: Vec<(Key, Answered)> = gone
+        .into_iter()
+        .filter_map(|key| state.answered.remove(&key).map(|answered| (key, answered)))
+        .collect();
     let link_gone = state.link.take_if(|link| !stays(&link.key)).is_some();
     let words = open.is_empty().then(|| state.feedback.remove(thread)).flatten();
     let words = words.map(|edit| edit.text.trim().to_owned()).filter(|text| !text.is_empty());
     if link_gone {
         t3_ui::close(app, tx, crate::link::DIALOG);
     }
-    for text in gone.into_iter().filter_map(Answered::left_over).chain(words) {
+    for (key, answered) in &gone {
+        crate::words::settle_files(app, tx, key, answered);
+    }
+    let gone = gone.into_iter().map(|(_, answered)| answered);
+    for text in gone.filter_map(Answered::left_over).chain(words) {
         app.emit(tx, intent::InsertText { thread: thread.clone(), text });
     }
 }

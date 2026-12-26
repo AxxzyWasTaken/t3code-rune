@@ -9,21 +9,32 @@ rune = { workspace = true }
 rune-kit = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+t3-composer = { path = "../composer" }
 t3-core = { path = "../core" }
 t3-settings-appearance = { path = "../settings-appearance" }
+t3-settings-system = { path = "../settings-system" }
 t3-store = { path = "../store" }
+t3-bots = { path = "../bots" }
 t3-ui = { path = "../ui" }
 t3-prefs = { path = "../prefs" }
 t3-timeline-work = { path = "../timeline-work" }
 t3-timeline-user = { path = "../timeline-user" }
 t3-timeline-cards = { path = "../timeline-cards" }
 t3-guest-share = { path = "../guest-share" }
+t3-model-picker = { path = "../model-picker" }
+t3-settings-connections = { path = "../settings-connections" }
+t3-settings-providers = { path = "../settings-providers" }
 t3-markdown = { path = "../markdown" }
 t3-thread-find = { path = "../thread-find" }
 t3-onboarding = { path = "../onboarding" }
 
 [dev-dependencies]
+t3-branch = { path = "../branch" }
 t3-chat-pages = { path = "../chat-pages" }
+t3-queue = { path = "../queue" }
+t3-requests = { path = "../requests" }
 t3-rpc = { path = "../rpc" }
+t3-settings-general = { path = "../settings-general" }
+t3-sidebar-chrome = { path = "../sidebar-chrome" }
 t3-web-view = { path = "../web-view" }
 tungstenite = "0.30"

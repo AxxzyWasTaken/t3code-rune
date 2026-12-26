@@ -6,7 +6,7 @@ use t3_prefs::{t, tr};
 use t3_ui::{Button, ButtonKind, ButtonSize, Icon, busy_mark, font, icon};
 
 use crate::asset::Grants;
-use crate::state::{Content, Failed, FileKey, Files, OpenFile, TextFile};
+use crate::state::{Content, Failed, FileKey, Files, OpenFile};
 use crate::write;
 
 fn centered(content: El) -> El {
@@ -85,7 +85,7 @@ pub fn strip(app: &App, content: El) -> El {
 }
 
 /// The strips above a text: no write access, a changed file, a text cut short.
-pub fn strips(app: &App, key: &FileKey, file: &OpenFile, content: Option<&TextFile>) -> Vec<El> {
+pub fn strips(app: &App, key: &FileKey, file: &OpenFile) -> Vec<El> {
     let c = &app.colors;
     let grants = app.get::<Files>().grants.get(&key.environment);
     let mut strips = Vec::new();
@@ -94,7 +94,7 @@ pub fn strips(app: &App, key: &FileKey, file: &OpenFile, content: Option<&TextFi
         let message = text(t(app, message, &[])).font(font::SMALL).color(c.text_muted);
         strips.push(strip(app, row().child(message.wrap().shrink())).key("read-only"));
     }
-    let Some(content) = content else { return strips };
+    let Content::Text(content) = &file.content else { return strips };
     if content.saves.changed_on_disk() {
         strips.push(changed(app, key, content.saves.is_overwriting()).key("changed"));
     }

@@ -54,8 +54,11 @@ fn is_selected(question: &Question, draft: &Draft, option: &str) -> bool {
     offered(question, option).is_some_and(|value| draft.selected.contains(&value))
 }
 
+/// Whether files are attached to the answer of a question.
+pub type HasFiles<'a> = &'a dyn Fn(&Question) -> bool;
+
 /// What to send for one question, or none while it is unanswered.
-fn resolve(question: &Question, draft: &Draft) -> Option<Value> {
+fn resolve(question: &Question, draft: &Draft, has_files: bool) -> Option<Value> {
     // Text cannot stand in for a required number of checked options.
     let needs_picks = question.multi_select
         && question.required == Some(true)
@@ -72,6 +75,8 @@ fn resolve(question: &Question, draft: &Draft) -> Option<Value> {
     if question.required == Some(false) && question.options.is_empty() {
         return Some("".into());
     }
+    // Files alone are an answer too.
+    let typed = typed.or((has_files && takes_text(question)).then_some(""));
     let picked = &draft.selected;
     if !question.multi_select {
         return picked.first().map(String::as_str).or(typed).map(Value::from);
@@ -182,14 +187,18 @@ impl Asking {
         }
     }
 
-    pub fn answers(&self, questions: &[Question]) -> Option<Map<String, Value>> {
+    pub fn answers(
+        &self,
+        questions: &[Question],
+        has_files: HasFiles,
+    ) -> Option<Map<String, Value>> {
         let mut answers = Map::new();
         for question in questions {
             let draft = self.draft(question);
             if !draft.keys.is_empty() {
                 return None;
             }
-            match resolve(question, &draft) {
+            match resolve(question, &draft, has_files(question)) {
                 Some(answer) => {
                     answers.insert(question.id.to_string(), answer);
                 }
@@ -200,21 +209,21 @@ impl Asking {
         Some(answers)
     }
 
-    pub fn can_advance(&self, questions: &[Question]) -> bool {
+    pub fn can_advance(&self, questions: &[Question], has_files: HasFiles) -> bool {
         match self.current(questions) {
-            _ if self.is_last(questions) => self.answers(questions).is_some(),
-            Some(question) => self.answers(std::slice::from_ref(question)).is_some(),
+            _ if self.is_last(questions) => self.answers(questions, has_files).is_some(),
+            Some(question) => self.answers(std::slice::from_ref(question), has_files).is_some(),
             None => false,
         }
     }
 
-    pub fn advance(&mut self, questions: &[Question]) -> Step {
-        if questions.is_empty() || !self.can_advance(questions) {
+    pub fn advance(&mut self, questions: &[Question], has_files: HasFiles) -> Step {
+        if questions.is_empty() || !self.can_advance(questions, has_files) {
             return Step::Stay;
         }
         self.turn += 1;
         if self.is_last(questions) {
-            return self.answers(questions).map_or(Step::Stay, Step::Submit);
+            return self.answers(questions, has_files).map_or(Step::Stay, Step::Submit);
         }
         self.page = self.page(questions) + 1;
         self.backwards = false;
@@ -266,7 +275,7 @@ mod tests {
     }
 
     fn sent(asking: &Asking, question: &Question) -> Option<Value> {
-        asking.answers(std::slice::from_ref(question)).map(Value::Object)
+        asking.answers(std::slice::from_ref(question), &|_| false).map(Value::Object)
     }
 
     #[test]
@@ -358,13 +367,13 @@ mod tests {
     fn pages_wait_for_an_answer_and_remember_it() {
         let questions = [question("a", &["1", "2"]), question("b", &[])];
         let mut asking = Asking::default();
-        assert_eq!(asking.advance(&questions), Step::Stay);
+        assert_eq!(asking.advance(&questions, &|_| false), Step::Stay);
         assert!(!asking.back(&questions));
 
         asking.pick(&questions[0], &questions[0].options[1]);
-        assert_eq!(asking.advance(&questions), Step::Next);
+        assert_eq!(asking.advance(&questions, &|_| false), Step::Next);
         assert!(!asking.backwards);
-        assert_eq!(asking.advance(&questions), Step::Stay);
+        assert_eq!(asking.advance(&questions, &|_| false), Step::Stay);
 
         write(&mut asking, &questions[1], "later");
         assert!(asking.back(&questions));
@@ -372,8 +381,10 @@ mod tests {
         assert!(asking.is_selected(&questions[0], &questions[0].options[1]));
         assert_eq!(asking.unsent_text(&questions).as_deref(), Some("later"));
 
-        assert_eq!(asking.advance(&questions), Step::Next);
-        let Step::Submit(answers) = asking.advance(&questions) else { panic!("not submitted") };
+        assert_eq!(asking.advance(&questions, &|_| false), Step::Next);
+        let Step::Submit(answers) = asking.advance(&questions, &|_| false) else {
+            panic!("not submitted")
+        };
         assert_eq!(Value::Object(answers), json!({ "a": "2", "b": "later" }));
     }
 
@@ -387,11 +398,26 @@ mod tests {
         assert!(moved(&asking));
         asking.pick(&questions[0], &questions[0].options[0]);
         assert!(moved(&asking));
-        asking.advance(&questions);
+        asking.advance(&questions, &|_| false);
         assert!(moved(&asking));
         asking.back(&questions);
         assert!(moved(&asking));
         write(&mut asking, &questions[0], "x");
         assert!(moved(&asking));
+    }
+
+    #[test]
+    fn files_alone_answer_what_words_could() {
+        let asking = Asking::default();
+        let with_files = |question: &Question| {
+            asking.answers(std::slice::from_ref(question), &|_| true).map(Value::Object)
+        };
+        assert_eq!(with_files(&question("q", &["A"])), Some(json!({ "q": "" })));
+        let several = Question { multi_select: true, ..question("q", &["A"]) };
+        assert_eq!(with_files(&several), Some(json!({ "q": "" })));
+        let counted = Question { required: Some(true), min_selections: Some(1), ..several };
+        assert_eq!(with_files(&counted), None);
+        let fixed = Question { allow_custom_answer: Some(false), ..question("q", &["A"]) };
+        assert_eq!(with_files(&fixed), None);
     }
 }
