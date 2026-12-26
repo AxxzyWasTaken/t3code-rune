@@ -90,11 +90,12 @@ pub fn follow(app: &mut App, environment: &EnvironmentId) {
                 followed.scopes = Some(granted);
                 followed.failure = None;
                 if may_read {
-                    listen(app, env);
+                    listen(app, env.clone());
                 }
             }
             Err(reason) => followed.failure = Some(reason),
         }
+        app.emit(tx, crate::PermissionsChanged(env));
     });
 }
 

@@ -42,6 +42,7 @@ fn register(app: &mut App) {
     t3_ui::register(app);
     t3_backend::register(app);
     t3_server_updates::register(app);
+    t3_port_forward::register(app);
     t3_markdown::register(app);
     t3_sidebar_row::register(app);
     t3_sidebar_chrome::register(app);
@@ -111,6 +112,7 @@ fn connect(app: &mut App) {
     });
     app.on::<t3_desktop::WindowFocused>(|app, tx, _| t3_ui::refresh_page(app, tx));
     app.on::<t3_desktop::Quitting>(|app, _, _| t3_composer::save_drafts(app));
+    app.on::<t3_desktop::Quitting>(|app, _, _| t3_port_forward::stop_all(app));
     app.on::<t3_native::OpenFolder>(|app, tx, open| {
         t3_palette::open_folder(app, tx, &open.environment, open.folder.clone());
     });

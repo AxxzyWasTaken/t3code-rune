@@ -74,7 +74,7 @@ pub fn open_url(app: &mut App, tx: &mut Tx, thread: &ThreadRef, url: &str) {
     if state::supported(app, &thread.environment) {
         state::open(app, tx, thread, &url, None);
     } else {
-        t3_ui::open_link(app, tx, &url);
+        t3_port_forward::open_link(app, tx, &thread.environment, &url);
     }
 }
 

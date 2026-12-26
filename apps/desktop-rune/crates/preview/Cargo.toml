@@ -13,6 +13,7 @@ serde_json = { workspace = true }
 t3-core = { path = "../core" }
 t3-backend = { path = "../backend" }
 t3-cloud = { path = "../cloud" }
+t3-port-forward = { path = "../port-forward" }
 t3-store = { path = "../store" }
 t3-ui = { path = "../ui" }
 t3-prefs = { path = "../prefs" }

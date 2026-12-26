@@ -408,6 +408,10 @@ fn places(app: &App, items: &mut Vec<Item>) {
         let to = Route::Page("issues");
         items.push(go("issues", t("Open issues"), Icon::CircleDot, &terms, to));
     }
+    if crate::ports::is_offered(app) {
+        let terms = ["forward port", "port forwarding", "forwarded ports", "ports", "tunnel"];
+        items.push(page("port-forwards", t("Forwarded ports"), Icon::Cable, &terms, Page::Ports));
+    }
     let terms = ["mcp", "connector", "another app", "outside agents", "server address"];
     let title = t("Use T3 Code Rune in another app (MCP)");
     items.push(act("use-in-another-app", title, Icon::Plug, &terms, |app, tx| {

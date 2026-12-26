@@ -66,7 +66,7 @@ pub fn web(app: &mut App, tx: &mut Tx, thread: Option<&ThreadRef>, url: &str) {
         None if in_app(url) && settings(app).browser_link_target == BrowserLinkTarget::App => {
             show(app, tx, thread, Panel::Browser { url: Some(url.to_owned()) });
         }
-        None => t3_ui::open_link(app, tx, url),
+        None => t3_port_forward::open_link(app, tx, &environment, url),
     }
 }
 
@@ -157,6 +157,7 @@ fn reveal_file(app: &App, thread: &ThreadRef, path: &str) {
 }
 
 fn web_items(app: &App, thread: Option<ThreadRef>, url: String, menu: Menu) -> Menu {
+    let environment = thread.as_ref().map(|thread| thread.environment.clone());
     let menu = match thread.filter(|_| in_app(&url)) {
         Some(thread) => {
             let url = url.clone();
@@ -171,11 +172,12 @@ fn web_items(app: &App, thread: Option<ThreadRef>, url: String, menu: Menu) -> M
         None => menu,
     };
     let outside = url.clone();
-    menu.item(
-        MenuItem::new(t!(app, "Open in system browser"))
-            .icon(Icon::ExternalLink)
-            .on_select(move |app, tx| t3_ui::open_link(app, tx, &outside)),
-    )
+    menu.item(MenuItem::new(t!(app, "Open in system browser")).icon(Icon::ExternalLink).on_select(
+        move |app, tx| match &environment {
+            Some(environment) => t3_port_forward::open_link(app, tx, environment, &outside),
+            None => t3_ui::open_link(app, tx, &outside),
+        },
+    ))
     .item(
         MenuItem::new(t!(app, "Copy Link"))
             .icon(Icon::Copy)

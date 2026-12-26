@@ -8,13 +8,14 @@ use crate::add_project::{self as add, Source};
 use crate::item::{Group, Item, Lead, Row, rows as grouped};
 use crate::rank::Query;
 use crate::state::{Page, Purpose, palette, place};
-use crate::{bots, browse, content, files, new_thread as start, search, snoozes};
+use crate::{bots, browse, content, files, new_thread as start, ports, search, snoozes};
 
 /// A page was opened: ask for what it needs beyond what was typed.
 pub fn arrive(app: &mut App) {
     match palette(app).page().clone() {
         Page::Root => bots::follow(app),
         Page::Sources(environment) => add::discover(app, &environment),
+        Page::Ports => ports::follow(app),
         _ => {}
     }
 }
@@ -31,6 +32,8 @@ pub fn rows(app: &App) -> Vec<Row> {
         Page::Themes => list(app, typed, crate::themes::themes(app)),
         Page::Appearance => list(app, typed, crate::themes::appearance(app)),
         Page::Snooze(thread) => list(app, typed, snooze_rows(app, thread)),
+        Page::Ports => ports::rows(app, &state.servers, typed),
+        Page::Port(forward) => list(app, typed, ports::actions(app, forward)),
         Page::Environments => list(app, typed, add::environments(app)),
         Page::Sources(environment) => list(app, typed, add::sources(app, environment)),
         Page::Folder(environment, purpose) => browse::rows(app, environment, purpose, typed),
@@ -161,6 +164,7 @@ pub fn icon(page: &Page) -> Icon {
         Page::Themes => Icon::Palette,
         Page::Appearance => Icon::Monitor,
         Page::Snooze(_) => Icon::Clock,
+        Page::Ports | Page::Port(_) => Icon::Cable,
         Page::Environments | Page::Sources(_) => Icon::FolderPlus,
         Page::Folder(_, Purpose::AddProject) => Icon::FolderPlus,
         Page::Folder(..) => Icon::Folder,
