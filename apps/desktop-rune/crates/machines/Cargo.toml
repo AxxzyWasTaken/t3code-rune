@@ -18,4 +18,3 @@ t3-cloud = { path = "../cloud" }
 t3-server-updates = { path = "../server-updates" }
 t3-sidebar-chrome = { path = "../sidebar-chrome" }
 t3-settings-connections = { path = "../settings-connections" }
-ureq = { version = "3", features = ["json"] }

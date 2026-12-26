@@ -4,6 +4,7 @@ mod message;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::io::Read;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use rune::Tx;
@@ -21,7 +22,7 @@ pub struct Language {
     pub code: &'static str,
     /// Its own name for itself.
     pub name: &'static str,
-    catalog: &'static str,
+    catalog: &'static [u8],
 }
 
 macro_rules! languages {
@@ -29,15 +30,14 @@ macro_rules! languages {
         &[$(Language {
             code: $code,
             name: $name,
-            catalog: include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"), "/../../../web/src/i18n/translations/", $code, ".json"
-            )),
+            catalog: include_bytes!(concat!(env!("OUT_DIR"), "/", $code, ".deflate")),
         },)+]
     };
 }
 
 /// The choices for the `language` setting, beside `"system"`. English is first.
-pub const LANGUAGES: &[Language] = languages![
+// A const embeds the full set of catalogs again in the settings crate.
+pub static LANGUAGES: &[Language] = languages![
     "en" "English",
     "de" "Deutsch",
     "es" "Español",
@@ -111,30 +111,43 @@ struct Loaded {
 }
 
 struct Catalog {
-    by_key: HashMap<&'static str, &'static RawValue>,
+    by_key: HashMap<Box<str>, Box<RawValue>>,
     /// Shape of the English text to its key and variable names, for text whose exact key is not
     /// known: it has a context the caller left out, or has elements in it.
-    by_shape: HashMap<String, (&'static str, Vec<String>)>,
+    by_shape: HashMap<String, (Box<str>, Vec<String>)>,
+}
+
+impl Language {
+    fn messages(&self) -> HashMap<Box<str>, Box<RawValue>> {
+        let mut data = Vec::new();
+        flate2::read::DeflateDecoder::new(self.catalog)
+            .read_to_end(&mut data)
+            .expect("embedded translations");
+        serde_json::from_slice(&data).expect("translation catalog")
+    }
 }
 
 impl Catalog {
     fn load(language: &Language) -> Self {
-        let read = |text| serde_json::from_str::<HashMap<&str, &RawValue>>(text);
-        let english = read(LANGUAGES[0].catalog).unwrap_or_default();
+        let english = LANGUAGES[0].messages();
         let shapes = english.into_iter().filter_map(|(key, raw)| {
             let tree = message::from_catalog(&serde_json::from_str(raw.get()).ok()?);
             let (shape, names) = message::shape(&tree);
             Some((shape, (key, names.into_iter().map(str::to_owned).collect())))
         });
-        let mut by_shape = HashMap::<_, (&str, Vec<String>)>::new();
+        let mut by_shape = HashMap::<_, (Box<str>, Vec<String>)>::new();
         for (shape, entry) in shapes {
             // Any of several contexts will do, but always the same one.
-            let kept = by_shape.entry(shape).or_insert_with(|| entry.clone());
-            if entry.0 < kept.0 {
-                *kept = entry;
-            }
+            by_shape
+                .entry(shape)
+                .and_modify(|kept| {
+                    if entry.0 < kept.0 {
+                        *kept = entry.clone();
+                    }
+                })
+                .or_insert(entry);
         }
-        Self { by_key: read(language.catalog).unwrap_or_default(), by_shape }
+        Self { by_key: language.messages(), by_shape }
     }
 
     fn find(&self, english: &Tree, context: Option<&str>) -> Option<Tree> {
@@ -258,6 +271,10 @@ impl Translator {
     }
 
     fn text(&self, context: Option<&str>, source: &str, args: &[(&str, Arg)]) -> String {
+        // Plain English labels need neither the shared message cache nor a parsed tree.
+        if self.language.catalog.is_none() && !source.contains(['{', '}']) {
+            return source.to_owned();
+        }
         let mut out = String::with_capacity(source.len());
         self.language.render(&self.language.message(source, context), args, &mut out);
         out

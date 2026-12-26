@@ -8,7 +8,7 @@ use crate::matcher::{decompose, is_mark, plain};
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Field {
     chars: Vec<char>,
-    /// The bytes of the original text each character came from.
+    /// Byte ranges in non-ASCII text. In ASCII, character offsets are already byte offsets.
     source: Vec<Range<usize>>,
     /// Runs of letters and digits, cut again at camelCase and where digits begin or end.
     words: Vec<Range<usize>>,
@@ -85,7 +85,11 @@ impl Field {
                 _ => words.push(at..at + 1),
             }
         }
-        let (chars, source) = letters.into_iter().map(|(c, source, _)| (c, source)).unzip();
+        let (chars, source) = if text.is_ascii() {
+            (letters.iter().map(|(c, ..)| *c).collect(), Vec::new())
+        } else {
+            letters.into_iter().map(|(c, source, _)| (c, source)).unzip()
+        };
         Self { chars, source, words }
     }
 
@@ -95,6 +99,9 @@ impl Field {
 
     /// Bytes of the original text.
     pub fn source(&self, chars: &Range<usize>) -> Range<usize> {
+        if self.source.is_empty() {
+            return chars.clone();
+        }
         self.source[chars.start].start..self.source[chars.end - 1].end
     }
 
@@ -110,7 +117,9 @@ impl Field {
 
     fn every<'a>(&'a self, phrase: &'a [char]) -> impl Iterator<Item = Range<usize>> + 'a {
         let last = (self.chars.len() + 1).saturating_sub(phrase.len().max(1));
-        let hit = move |at: &usize| self.chars[*at..*at + phrase.len()] == *phrase;
+        let hit = move |at: &usize| {
+            self.chars[*at] == phrase[0] && self.chars[*at..*at + phrase.len()] == *phrase
+        };
         let starts = 0..if phrase.is_empty() { 0 } else { last };
         starts.filter(hit).map(move |at| at..at + phrase.len())
     }
@@ -132,11 +141,14 @@ impl Field {
             }
         };
         for at in self.every(token) {
-            let word = self.words.iter().find(|word| word.contains(&at.start));
             if self.edge(at.start) {
+                if self.edge(at.end) {
+                    return Some((WHOLE, at));
+                }
+                let word = self.words.iter().find(|word| word.contains(&at.start));
                 let length = word.map_or(at.len(), |word| (word.end - at.start).max(at.len()));
                 let part = 0.7 + 0.2 * at.len() as f32 / length as f32;
-                offer(if self.edge(at.end) { WHOLE } else { part }, at);
+                offer(part, at);
             } else if loose.inside && token.len() >= 4 {
                 offer(0.3, at);
             }

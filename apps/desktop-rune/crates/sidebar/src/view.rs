@@ -69,10 +69,10 @@ fn body(app: &App) -> El {
         .key("sidebar-rows")
         .w_full()
         .growth(GrowthSpec::default())
-        .virtual_rows(
+        .virtual_rows_key_with(
             count,
             estimate,
-            move |_: &App, index| keys.rows[index].key.clone().into(),
+            move |_: &App, index, emit| emit(&keys.rows[index].key),
             move |app: &App, index| list_row(app, &list, index),
         )
         .virtual_rows_version(version);
@@ -81,11 +81,13 @@ fn body(app: &App) -> El {
         .focusable(true)
         .on_key(on_key)
         .label(t(app, "Threads", &[]));
-    let quiet = drag::active(app).is_none() && settled_only;
-    match nothing_in_projects(app, true).filter(|_| quiet) {
-        Some(note) => col().w_full().grow(1.0).min_h(0.0).child(note.grow(0.0)).child(rows),
-        None => rows,
+    if settled_only
+        && drag::active(app).is_none()
+        && let Some(note) = nothing_in_projects(app, true)
+    {
+        return col().w_full().grow(1.0).min_h(0.0).child(note.grow(0.0)).child(rows);
     }
+    rows
 }
 
 fn viewport(content: El) -> El {
@@ -312,30 +314,26 @@ fn on_key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
 /// Moves the keyboard's place in the list. With Shift, threads on the way are selected.
 fn step(app: &mut App, tx: &mut Tx, key: &Key, selecting: bool) {
     let list = state::list(app);
-    let stops: Vec<&Row> = list.rows.iter().filter(|row| focus_key(row).is_some()).collect();
-    if stops.is_empty() {
-        return;
-    }
     let at = match &app.get::<Sidebar>().cursor {
-        Some(key) => stops.iter().position(|row| row.key == *key),
-        None => open_thread_of(app).and_then(|open| {
-            stops
-                .iter()
-                .position(|row| matches!(&row.kind, Kind::Thread { thread, .. } if thread == open))
-        }),
+        Some(key) => list.position(key),
+        None => open_thread_of(app).and_then(|thread| list.thread_position(thread)),
     };
-    let next = match (key, at) {
-        (Key::Home, _) | (Key::Down, None) => 0,
-        (Key::End, _) | (Key::Up, None) => stops.len() - 1,
-        (Key::Down, Some(at)) => (at + 1).min(stops.len() - 1),
-        (_, Some(at)) => at.saturating_sub(1),
-        (_, None) => 0,
-    };
-    let row = stops[next];
+    let Some((row, focus)) = next_focus(&list.rows, at, key) else { return };
     if selecting && let Kind::Thread { thread, .. } = &row.kind {
         select::extend(app, tx, thread);
     }
     app.get_mut::<Sidebar>().cursor = Some(row.key.clone());
     tx.scroll_into_view_in(LIST, row.key.clone());
-    tx.focus_when_shown(focus_key(row).unwrap_or_default(), true);
+    tx.focus_when_shown(focus, true);
+}
+
+fn next_focus<'a>(rows: &'a [Row], at: Option<usize>, key: &Key) -> Option<(&'a Row, String)> {
+    let stop = |row: &'a Row| Some((row, focus_key(row)?));
+    match (key, at) {
+        (Key::Home, _) | (Key::Down, None) => rows.iter().find_map(stop),
+        (Key::End, _) | (Key::Up, None) => rows.iter().rev().find_map(stop),
+        (Key::Down, Some(i)) => rows[i + 1..].iter().find_map(stop).or_else(|| stop(&rows[i])),
+        (Key::Up, Some(i)) => rows[..i].iter().rev().find_map(stop).or_else(|| stop(&rows[i])),
+        _ => None,
+    }
 }

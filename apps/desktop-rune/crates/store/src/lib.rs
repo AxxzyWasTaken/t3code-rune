@@ -174,7 +174,39 @@ impl Store {
 
     /// An open thread. None unless [`open_thread`] was called for it.
     pub fn detail(&self, thread: &ThreadRef) -> Option<&ThreadDetail> {
-        self.details.get(thread).filter(|open| open.is_viewed()).map(|open| &open.detail)
+        let open = self.details.get(thread).filter(|open| open.is_viewed())?;
+        Some(&open.detail)
+    }
+
+    /// Only the timeline may draw provisional rows. Commands, requests and
+    /// history pagination must always read the authoritative detail.
+    pub fn timeline(&self, thread: &ThreadRef) -> Option<&ThreadDetail> {
+        let open = self.details.get(thread).filter(|open| open.is_viewed())?;
+        Some(open.preview.as_deref().unwrap_or(&open.detail))
+    }
+
+    pub fn has_preview(&self, thread: &ThreadRef) -> bool {
+        self.details.get(thread).is_some_and(|open| open.preview.is_some())
+    }
+
+    /// Supply only the initial read-only view. A live reply always wins the race.
+    pub fn preview(&mut self, thread: &ThreadRef, detail: ThreadDetail) -> bool {
+        let Some(last) = detail.items().next_back() else { return false };
+        if let Some(open) = self.details.get_mut(thread)
+            && open.is_viewed()
+            && matches!(open.detail.state, DetailState::Loading | DetailState::Stale)
+            && open.detail.items().next_back().is_none_or(|held| {
+                last.ordinal > held.ordinal
+                    || (last.id == held.id
+                        && (last.updated_at > held.updated_at
+                            || last.updated_at == held.updated_at && last.text() != held.text()))
+            })
+            && detail.thread.id == thread.thread
+        {
+            open.preview = Some(Box::new(detail));
+            return true;
+        }
+        false
     }
 
     /// Whether opening a thread shows its conversation at once, from memory.

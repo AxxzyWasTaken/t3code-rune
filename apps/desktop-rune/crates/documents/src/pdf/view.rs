@@ -129,8 +129,21 @@ fn pages(app: &App, id: Id, doc: &Document, density: f32) -> El {
         .label(t(app, "PDF pages", &[]))
         .fill(app.colors.canvas)
         .on_mount(move |app: &mut App, tx| {
-            if let Some(doc) = state::pdf(app, id) {
+            if let Some(doc) = state::pdf_mut(app, id) {
+                doc.views += 1;
                 tx.scroll_to_instant(scroller(id), doc.offset[0], doc.offset[1]);
+                doc.fetch();
+            }
+        })
+        .on_unmount(move |app: &mut App, _| {
+            if let Some(doc) = state::pdf_mut(app, id) {
+                doc.views = doc.views.saturating_sub(1);
+                if doc.views == 0 {
+                    // Preserve zoom, search and position, but release the rendered pages.
+                    doc.worker.draw(Vec::new());
+                    doc.drawn.clear();
+                    doc.version += 1;
+                }
             }
         })
         .on_scroll_offset_state(move |app: &mut App, pos: ScrollPos, tx| {

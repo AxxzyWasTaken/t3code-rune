@@ -20,6 +20,8 @@ type Update<T> = Result<Vec<T>, Result<(), RpcError>>;
 
 /// Closed threads kept in memory, so going back to one is instant.
 const KEEP_CLOSED: usize = 32;
+// A handful of command logs can dwarf dozens of ordinary chats.
+const CLOSED_BUDGET: usize = 8 * 1024 * 1024;
 const RETRY: Duration = Duration::from_secs(2);
 
 pub(crate) struct Stream {
@@ -31,9 +33,12 @@ pub(crate) struct Stream {
 #[derive(Default)]
 pub(crate) struct Open {
     pub detail: ThreadDetail,
+    /// Local startup rows are never merged with live history or treated as a server snapshot.
+    pub preview: Option<Box<ThreadDetail>>,
     /// How many views have it open.
     views: usize,
     closed_at: u64,
+    closed_bytes: usize,
     /// Already asked again after a refusal.
     retried: bool,
     stream: Option<Stream>,
@@ -111,13 +116,13 @@ pub(crate) fn connected(app: &mut App, environment: &EnvironmentId) {
     let shell = app.get_mut::<Store>().environments.entry(environment.clone()).or_default();
     shell.label = label.unwrap_or_default();
     saved::connected(app, environment);
-    follow_shell(app, environment);
     let open = app.get::<Store>().details.iter();
     let viewed =
         open.filter(|(thread, open)| thread.environment == *environment && open.is_viewed());
     for thread in viewed.map(|(thread, _)| thread.clone()).collect::<Vec<_>>() {
         follow_detail(app, &thread);
     }
+    follow_shell(app, environment);
 }
 
 pub(crate) fn disconnected(app: &mut App, environment: &EnvironmentId) {
@@ -242,23 +247,46 @@ pub fn close_thread(app: &mut App, thread: &ThreadRef) {
     if open.views > 0 {
         return;
     }
+    open.preview = None;
     open.stream = None;
     open.closed_at = next_revision();
-    let closed = store.details.iter().filter(|(_, open)| !open.is_viewed());
-    let mut closed: Vec<_> = closed.map(|(id, open)| (open.closed_at, id.clone())).collect();
-    closed.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-    for (_, id) in closed.iter().skip(KEEP_CLOSED) {
-        store.details.remove(id);
-    }
     saved::save_now(app, &Key::Thread(thread.clone()));
+    trim_closed(app.get_mut::<Store>(), thread);
+}
+
+// A history page or full tool result can arrive after the last view closes.
+fn trim_closed(store: &mut Store, thread: &ThreadRef) {
+    let Some(open) = store.details.get_mut(thread).filter(|open| !open.is_viewed()) else {
+        return;
+    };
+    if !open.detail.is_loaded() {
+        store.details.remove(thread);
+        return;
+    }
+    open.closed_bytes = open.detail.cache_bytes();
+    let closed = store.details.iter().filter(|(_, open)| !open.is_viewed());
+    let mut closed: Vec<_> =
+        closed.map(|(id, open)| (open.closed_at, open.closed_bytes, id.clone())).collect();
+    closed.sort_unstable_by_key(|(at, ..)| std::cmp::Reverse(*at));
+    let mut remaining = CLOSED_BUDGET;
+    let mut kept = 0;
+    for (_, bytes, id) in closed {
+        if kept < KEEP_CLOSED && bytes <= remaining {
+            remaining -= bytes;
+            kept += 1;
+        } else {
+            store.details.remove(&id);
+        }
+    }
 }
 
 fn follow_detail(app: &mut App, thread: &ThreadRef) {
     let Some(open) = app.get::<Store>().details.get(thread) else { return };
-    let payload = detail::subscribe_payload(&thread.thread, !open.detail.unbounded);
+    let payload = detail::subscribe_payload(&thread.thread, &open.detail);
+    let requested_log = open.detail.event_log.clone().filter(|_| !open.detail.unbounded);
     let id = thread.clone();
     let on = move |app: &mut App, tx: &mut Tx, generation: u64, update: Update<DetailEvent>| {
-        on_detail(app, tx, &id, generation, update);
+        on_detail(app, tx, &id, generation, update, requested_log.as_ref());
     };
     let method = "orchestration.subscribeThread";
     let stream = follow(app, &thread.environment, method, payload, DetailEvent::read, on);
@@ -275,6 +303,7 @@ fn on_detail(
     thread: &ThreadRef,
     generation: u64,
     update: Update<DetailEvent>,
+    requested_log: Option<&Id>,
 ) {
     let store = app.get_mut::<Store>();
     let shell = store.environments.get(&thread.environment);
@@ -286,7 +315,21 @@ fn on_detail(
     match update {
         Ok(events) => {
             open.retried = false;
-            if events.into_iter().any(|event| open.detail.apply(event) == Applied::Resync) {
+            let resync = events.into_iter().any(|event| {
+                // Even a large gap that needs a new snapshot can end with a
+                // bare marker when the event log has not changed.
+                let event = match event {
+                    DetailEvent::Synchronized(None) => {
+                        DetailEvent::Synchronized(requested_log.cloned())
+                    }
+                    other => other,
+                };
+                open.detail.apply(event) == Applied::Resync
+            });
+            if open.detail.state == DetailState::Live {
+                open.preview = None;
+            }
+            if resync {
                 follow_detail(app, thread);
             }
             saved::save_later(app, Key::Thread(thread.clone()));
@@ -295,9 +338,11 @@ fn on_detail(
         // The server may have created the thread between refusing it and now.
         Err(Err(_)) if exists && !open.retried => {
             open.retried = true;
+            open.detail.event_log = None;
             follow_detail(app, thread);
         }
         Err(Err(error)) => {
+            open.preview = None;
             open.detail.state = DetailState::Failed(error.to_string());
             open.detail.revision = next_revision();
         }
@@ -350,7 +395,8 @@ pub fn load_older(app: &mut App, thread: &ThreadRef) {
     std::thread::spawn(move || {
         let page = fetch_history(&url, headers, &cursor);
         handle.update(move |app: &mut App, tx: &mut Tx| {
-            let Some(open) = app.get_mut::<Store>().details.get_mut(&thread) else { return };
+            let store = app.get_mut::<Store>();
+            let Some(open) = store.details.get_mut(&thread) else { return };
             let detail = &mut open.detail;
             // A new snapshot may have moved the window meanwhile.
             let still_wanted = detail.cursor() == Some(&cursor);
@@ -363,6 +409,7 @@ pub fn load_older(app: &mut App, thread: &ThreadRef) {
                 }
             }
             detail.revision = next_revision();
+            trim_closed(store, &thread);
             app.emit(tx, DetailChanged(thread));
         });
     });
@@ -420,12 +467,14 @@ pub fn load_item(app: &mut App, thread: &ThreadRef, item: &str) {
         payload,
         read,
         move |app, tx, reply| {
-            let Some(open) = app.get_mut::<Store>().details.get_mut(&target) else { return };
+            let store = app.get_mut::<Store>();
+            let Some(open) = store.details.get_mut(&target) else { return };
             open.detail.loading_items.remove(&requested);
             if let Ok(Some(item)) = reply {
                 open.detail.fill_item(item);
             }
             open.detail.revision = next_revision();
+            trim_closed(store, &target);
             saved::save_later(app, Key::Thread(target.clone()));
             app.emit(tx, DetailChanged(target));
         },

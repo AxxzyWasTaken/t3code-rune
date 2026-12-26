@@ -74,12 +74,18 @@ pub(crate) fn conversation(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> E
         .child(el().w_full().h(FIND_BAR));
     let notice = agent_notice::notice(app, cx, thread);
     let list = list(app, cx, thread, &laid, lane, size.unwrap_or_default());
-    el().key(frame(app, thread))
+    let conversation = el()
+        .key(frame(app, thread))
         .w_full()
         .h_full()
         .child(col().w_full().h_full().child(find_room).child(notice).child(list))
         .children(minimap)
-        .children(jump_button(app, thread))
+        .children(jump_button(app, thread));
+    if app.get::<Store>().has_preview(thread) {
+        conversation.inert().instant_changes()
+    } else {
+        conversation
+    }
 }
 
 /// The most the chat takes of the window's width.

@@ -1,6 +1,7 @@
 //! Open files: decoding away from the UI thread, and keeping what was decoded.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
@@ -11,7 +12,8 @@ use crate::{chrome, notebook, office, pdf, table};
 
 /// Files kept decoded. Going back and forth between a few files stays instant.
 const KEPT: usize = 8;
-const KEPT_BYTES: usize = 512 << 20;
+/// Source bytes of hidden documents. Decoded tables and page data can be much larger.
+const KEPT_BYTES: usize = 64 << 20;
 const MEGABYTE: usize = 1 << 20;
 
 pub(crate) const TOO_LARGE: &str = "This file is too large to preview.";
@@ -119,6 +121,7 @@ struct Opening {
 #[derive(Default)]
 pub(crate) struct Docs {
     entries: Vec<Entry>,
+    mounted: HashMap<Id, usize>,
     opening: RefCell<Vec<Opening>>,
     clock: Cell<u64>,
     ids: Cell<Id>,
@@ -150,20 +153,40 @@ impl Docs {
     }
 
     fn trim(&mut self) {
-        let mut newest: Vec<_> =
-            self.entries.iter().map(|entry| (entry.used.get(), entry.size())).collect();
-        newest.sort_unstable_by(|a, b| b.cmp(a));
-        let mut bytes = 0;
-        let kept = newest.iter().take(KEPT).take_while(|(_, size)| {
-            bytes += size;
-            bytes <= KEPT_BYTES
+        self.entries.sort_unstable_by_key(|entry| std::cmp::Reverse(entry.used.get()));
+        let mut room = KEPT_BYTES;
+        let mut slots = KEPT;
+        self.entries.retain(|entry| {
+            if self.mounted.contains_key(&entry.id) {
+                return true;
+            }
+            let bytes = entry.size();
+            if slots == 0 || bytes > room {
+                return false;
+            }
+            room -= bytes;
+            slots -= 1;
+            true
         });
-        // The file on screen stays however large it is.
-        let kept = kept.count().max(1);
-        if let Some(&(oldest, _)) = newest.get(kept - 1) {
-            self.entries.retain(|entry| entry.used.get() >= oldest);
-        }
     }
+}
+
+fn track_view(page: El, id: Id) -> El {
+    // The same key spans loading and display, including when decoding finishes offscreen.
+    page.key(format!("document-{id}"))
+        .on_mount(move |app: &mut App, _| {
+            *app.get_mut::<Docs>().mounted.entry(id).or_default() += 1;
+        })
+        .on_unmount(move |app: &mut App, _| {
+            let docs = app.get_mut::<Docs>();
+            if let Some(count) = docs.mounted.get_mut(&id) {
+                *count -= 1;
+                if *count == 0 {
+                    docs.mounted.remove(&id);
+                    docs.trim();
+                }
+            }
+        })
 }
 
 pub(crate) fn docs(app: &App) -> &Docs {
@@ -176,7 +199,7 @@ pub(crate) fn view(app: &App, cx: &mut Cx<App>, path: &str, bytes: &Arc<[u8]>) -
     docs.clock.set(now);
     if let Some(entry) = docs.entries.iter().find(|entry| entry.holds(path, bytes)) {
         entry.used.set(now);
-        return show(app, cx, entry);
+        return track_view(show(app, cx, entry), entry.id);
     }
     let Some(kind) = Kind::of(path) else {
         return chrome::failure(app, BROKEN);
@@ -185,8 +208,9 @@ pub(crate) fn view(app: &App, cx: &mut Cx<App>, path: &str, bytes: &Arc<[u8]>) -
         .opening
         .borrow()
         .iter()
-        .any(|it| it.path == path && (Arc::ptr_eq(&it.bytes, bytes) || *it.bytes == **bytes));
-    if !known {
+        .find(|it| it.path == path && (Arc::ptr_eq(&it.bytes, bytes) || *it.bytes == **bytes))
+        .map(|it| it.id);
+    let id = known.unwrap_or_else(|| {
         let id = docs.ids.get() + 1;
         docs.ids.set(id);
         docs.opening.borrow_mut().push(Opening {
@@ -196,8 +220,9 @@ pub(crate) fn view(app: &App, cx: &mut Cx<App>, path: &str, bytes: &Arc<[u8]>) -
             bytes: bytes.clone(),
         });
         decode(app, id, kind, bytes.clone(), path, String::new());
-    }
-    chrome::loading(app)
+        id
+    });
+    track_view(chrome::loading(app), id)
 }
 
 fn show(app: &App, cx: &mut Cx<App>, entry: &Entry) -> El {

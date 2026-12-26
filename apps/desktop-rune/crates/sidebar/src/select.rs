@@ -6,6 +6,7 @@ use rune::Tx;
 use t3_core::{App, ThreadRef};
 use t3_store::Store;
 
+use crate::list::Kind;
 use crate::navigate::open_thread_of;
 use crate::state::{self, Sidebar};
 
@@ -25,10 +26,13 @@ impl Selection {
 /// The selected threads as the list orders them.
 pub fn selected(app: &App) -> Vec<ThreadRef> {
     let selection = &app.get::<Sidebar>().selection;
+    if selection.threads.is_empty() {
+        return Vec::new();
+    }
     let shown = state::list(app);
     let mut threads: Vec<ThreadRef> =
         shown.threads().filter(|thread| selection.contains(thread)).cloned().collect();
-    let folded = selection.threads.iter().filter(|thread| !threads.contains(thread));
+    let folded = selection.threads.iter().filter(|thread| shown.thread_position(thread).is_none());
     let mut folded: Vec<ThreadRef> = folded.cloned().collect();
     folded.sort_unstable();
     threads.append(&mut folded);
@@ -51,18 +55,18 @@ pub fn toggle(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
 
 pub fn extend(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     let list = state::list(app);
-    let threads: Vec<&ThreadRef> = list.threads().collect();
-    let anchor =
-        app.get::<Sidebar>().selection.anchor.clone().or_else(|| open_thread_of(app).cloned());
-    let place = |of: &ThreadRef| threads.iter().position(|thread| *thread == of);
-    let Some(to) = place(thread) else {
-        return;
-    };
-    let from = anchor.as_ref().and_then(place).unwrap_or(to);
-    let range = threads[from.min(to)..=from.max(to)].iter().map(|thread| (*thread).clone());
+    let Some(to) = list.thread_position(thread) else { return };
+    let anchor = app.get::<Sidebar>().selection.anchor.as_ref().or_else(|| open_thread_of(app));
+    let (from, anchor) =
+        anchor.and_then(|id| Some((list.thread_position(id)?, id))).unwrap_or((to, thread));
+    let range = list.rows[from.min(to)..=from.max(to)].iter().filter_map(|row| match &row.kind {
+        Kind::Thread { thread, .. } => Some(thread.clone()),
+        _ => None,
+    });
+    let anchor = anchor.clone();
     let selection = &mut app.get_mut::<Sidebar>().selection;
     selection.threads = range.collect();
-    selection.anchor = Some(threads[from].clone());
+    selection.anchor = Some(anchor);
     tx.focus(state::LIST, false);
 }
 

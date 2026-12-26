@@ -169,6 +169,10 @@ impl Default for Doc {
 }
 
 impl Doc {
+    pub fn source_bytes(&self) -> usize {
+        self.raw.capacity()
+    }
+
     /// Takes the message as it is now. `stamp` changes when `rules` do. Returns whether anything
     /// changed.
     pub fn update(&mut self, text: &str, streaming: bool, rules: &Rules<'_>, stamp: u64) -> bool {

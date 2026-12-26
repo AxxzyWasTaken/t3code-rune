@@ -64,6 +64,10 @@ pub struct Timeline {
     pub open: Option<ThreadRef>,
     pub memories: HashMap<ThreadRef, Memory>,
     pub goal: Option<Goal>,
+    /// The rows on screen predate the server's synchronization marker.
+    pub catching_up: bool,
+    /// A catch-up commit lands even an answer that is still streaming.
+    pub snap_revision: Option<u64>,
     /// The end is out of sight.
     pub far: bool,
     pub near_top: bool,
@@ -106,6 +110,8 @@ impl Timeline {
         self.visible = 0..0;
         self.whole = 0..0;
         self.arrived.clear();
+        self.catching_up = false;
+        self.snap_revision = None;
         self.marked = None;
         self.pointed = None;
         self.far = false;
@@ -184,8 +190,8 @@ fn parent(app: &App, thread: &ThreadRef, own: &Thread) -> Option<Lead> {
 /// thread has arrived.
 pub fn laid(app: &App, thread: &ThreadRef) -> Option<Rc<Laid>> {
     let store = app.get::<Store>();
-    let detail = store.detail(thread)?;
-    let sending: Vec<_> = store.sending(thread).cloned().collect();
+    let detail = store.timeline(thread)?;
+    let sending: Vec<_> = store.sending(thread).collect();
     if !detail.is_loaded() && sending.is_empty() {
         return None;
     }
@@ -200,7 +206,7 @@ pub fn laid(app: &App, thread: &ThreadRef) -> Option<Rc<Laid>> {
     let setup = t3_timeline_cards::setup(app, thread);
     let mut seen = Seen {
         thread: thread.clone(),
-        detail: detail.revision,
+        detail: detail.timeline_revision(),
         shell: shell.map(|thread| thread.revision),
         toggles: timeline.toggles,
         tools,
@@ -234,8 +240,16 @@ pub fn laid(app: &App, thread: &ThreadRef) -> Option<Rc<Laid>> {
     } else {
         parent(app, thread, shell.map_or(&detail.thread, |thread| thread))
     };
+    // Fingerprinting and grouping need the same items. Resolve each row only once.
+    let mut items = Vec::with_capacity(detail.rows().len());
+    for row in detail.rows() {
+        if let Some(item) = detail.item(&row.item) {
+            items.push((item, row.visibility));
+        }
+    }
     let mut print = DefaultHasher::new();
-    derive::fingerprint(detail.items(), &detail.runs, &detail.attempts).hash(&mut print);
+    derive::fingerprint(items.iter().map(|(item, _)| *item), &detail.runs, &detail.attempts)
+        .hash(&mut print);
     (detail.rows_revision, detail.nodes.len(), working, since, &live_agents).hash(&mut print);
     for request in detail.requests.iter().filter(|request| pending.contains(&request.id)) {
         request.id.hash(&mut print);
@@ -259,11 +273,7 @@ pub fn laid(app: &App, thread: &ThreadRef) -> Option<Rc<Laid>> {
     let toggled = timeline.memories.get(thread).map(|memory| &memory.toggled);
     let none = HashSet::new();
     let input = Input {
-        items: detail
-            .rows()
-            .iter()
-            .filter_map(|row| Some((detail.item(&row.item)?, row.visibility)))
-            .collect(),
+        items,
         runs: &detail.runs,
         attempts: &detail.attempts,
         nodes: &detail.nodes,
@@ -286,7 +296,7 @@ pub fn laid(app: &App, thread: &ThreadRef) -> Option<Rc<Laid>> {
 
 /// The person's messages and the last thing the agent said to each.
 fn turns(app: &App, thread: &ThreadRef, rows: &[Row]) -> Vec<Turn> {
-    let detail = app.get::<Store>().detail(thread);
+    let detail = app.get::<Store>().timeline(thread);
     let speaks = |id: &Id| {
         let item = detail.and_then(|detail| detail.item(id));
         item.is_some_and(|item| {

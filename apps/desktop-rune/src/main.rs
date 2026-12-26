@@ -3,6 +3,8 @@
 // Without this, Windows opens a console window next to the app.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod resume;
+
 use rune::{AppSpec, Cx, El, KeyEvent, Spring, SpringPair, Transition, Tx, col, el, row};
 use t3_core::{App, Route, Slot};
 use t3_prefs::t;
@@ -16,12 +18,12 @@ fn main() {
         on_key: Some(t3_desktop::keep_from_menu),
         ..AppSpec::new("T3 Code Rune", (width, height), App::default, view)
     };
-    let app = t3_desktop::configure(rune::App::new(spec)).on_key_capture(
-        |app: &mut App, key: &KeyEvent, tx: &mut Tx| {
+    let app = rune::App::new(spec).font_smoothing(t3_ui::font::smoothing(true));
+    let app =
+        t3_desktop::configure(app).on_key_capture(|app: &mut App, key: &KeyEvent, tx: &mut Tx| {
             (!t3_palette::is_open(app) && t3_wrapped::on_key(app, key, tx))
                 || app.on_key.is_some_and(|f| f(app, key, tx))
-        },
-    );
+        });
     let app = app.on_quit_request(t3_file_preview::before_quit);
     let app = t3_popout::configure(app.on_ime(t3_terminal::on_ime));
     let app = t3_native::configure(t3_notify::configure(app));
@@ -31,6 +33,7 @@ fn main() {
         app.handle = Some(handle);
         register(&mut app);
         connect(&mut app);
+        resume::start(&mut app);
         app
     })
     .run();
@@ -40,6 +43,8 @@ fn main() {
 fn register(app: &mut App) {
     t3_store::register(app);
     t3_prefs::register(app);
+    // The sidebar opens the last thread during registration, including offline.
+    t3_store::keep_on_disk(app, t3_prefs::state_dir().join("rune-threads"));
     t3_ui::register(app);
     t3_backend::register(app);
     t3_server_updates::register(app);
@@ -103,7 +108,6 @@ fn register(app: &mut App) {
 
 /// Wiring between features that do not know each other.
 fn connect(app: &mut App) {
-    t3_store::keep_on_disk(app, t3_prefs::state_dir().join("rune-threads"));
     app.on::<t3_desktop::Quitting>(|app, _, _| t3_store::flush(app));
     app.on::<t3_backend::Removed>(|app, tx, removed| {
         t3_store::forget_environment(app, tx, &removed.0);
@@ -182,7 +186,7 @@ fn modal(app: &App, cx: &mut Cx<App>) -> El {
 
 fn thread(app: &App, cx: &mut Cx<App>) -> El {
     if t3_onboarding::shows_home(app) {
-        return t3_onboarding::home(app, cx);
+        return resume::view(app, cx).unwrap_or_else(|| t3_onboarding::home(app, cx));
     }
     if let Some(elsewhere) = t3_popout::elsewhere(app) {
         return elsewhere;

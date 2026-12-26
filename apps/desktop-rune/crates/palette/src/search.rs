@@ -12,7 +12,7 @@ use t3_ui::Icon;
 
 use crate::item::{Group, Item, Lead, Pin, Row, Under, rows};
 use crate::rank::{Field, Folded, Match, Query, class, match_fields, match_terms};
-use crate::state::{palette, palette_mut, refresh, settled};
+use crate::state::{palette, palette_mut, settled};
 use crate::threads::{Hint, MessageHit, rank_messages};
 use crate::{actions, new_thread as start};
 
@@ -36,16 +36,26 @@ pub fn page(app: &App, typed: &str) -> Vec<Row> {
             Group::new("recent", t(app, "Recent Threads", &[]), recent(app)),
         ]);
     }
-    let mut found = search(app, &query, false);
+    // The initial command list, file searches and action-only queries never need this index.
+    palette(app).index.borrow_mut().update(app.get::<Store>());
+    let projects = start::projects_by_use(app);
+    let mut found = search(app, &query, &projects, false);
     if !found.iter().any(|(strong, ..)| *strong) {
-        found = search(app, &query, true);
+        found = search(app, &query, &projects, true);
     }
-    rows(found.into_iter().map(|(_, _, group)| group).collect())
+    let mut local = rows(found.into_iter().map(|(_, _, group)| group).collect());
+    append_messages(app, &query, &mut local);
+    local
 }
 
 type Ranked = (bool, u8, Group);
 
-fn search(app: &App, query: &Query, typos: bool) -> Vec<Ranked> {
+fn search(
+    app: &App,
+    query: &Query,
+    ordered: &[(EnvironmentId, Arc<Project>)],
+    typos: bool,
+) -> Vec<Ranked> {
     let label = |text| t(app, text, &[]);
     let mut groups: Vec<Ranked> = Vec::new();
     let mut add = |key, text, found: Vec<(Match, Item)>, limit: usize| {
@@ -55,12 +65,9 @@ fn search(app: &App, query: &Query, typos: bool) -> Vec<Ranked> {
         groups.push((strong, class(best), Group::new(key, label(text), items)));
     };
 
-    let hits = palette(app).index.search(app, query, typos);
-    let any_threads = hits.iter().any(|hit| !hit.found.context_only);
-    let shown: Vec<ThreadRef> = hits.iter().take(THREADS).map(|hit| hit.thread.clone()).collect();
+    let (hits, any_threads) = palette(app).index.borrow().search(app, query, typos, THREADS);
     let threads: Vec<_> = hits
         .into_iter()
-        .take(THREADS)
         .filter_map(|mut hit| {
             hit.found.quality = hit.found.quality.min(1.49);
             let mut item = thread(app, &hit.thread, "thread", hit.hint, Some(&query.text))?;
@@ -70,16 +77,13 @@ fn search(app: &App, query: &Query, typos: bool) -> Vec<Ranked> {
         .collect();
 
     add("actions", "Actions", filter(query, actions::all(app), typos), usize::MAX);
-    add("suggestions", "Suggestions", suggestions(app, query), FEW);
+    add("suggestions", "Suggestions", suggestions(app, query, ordered), FEW);
     add("threads", "Threads", threads, THREADS);
     let limit = if any_threads { FEW } else { THREADS };
-    add("projects", "Projects", projects(app, query, typos), limit);
+    add("projects", "Projects", projects(app, query, ordered, typos), limit);
     add("settings", "Settings", settings(app, query, typos), limit);
 
-    // Messages come last: they load after the rest, and must not push rows away under the pointer.
     groups.sort_by_key(|(_, class, _)| std::cmp::Reverse(*class));
-    let messages = messages(app, query, &shown);
-    groups.push((false, 0, Group::new("messages", label("In messages"), messages)));
     groups
 }
 
@@ -138,14 +142,18 @@ fn recent(app: &App) -> Vec<Item> {
     let threads = app.get::<Store>().threads().filter(|(environment, thread)| {
         open.is_none_or(|open| open.environment != **environment || open.thread != thread.id)
     });
-    let mut threads: Vec<_> = threads
-        .map(|(environment, thread)| {
-            let opened = thread.opens.as_ref().map_or(0, |opens| opens.opened_at as i64);
-            (thread.active_at().0.max(opened), environment, thread)
-        })
-        .collect();
-    threads.sort_by_key(|(at, ..)| std::cmp::Reverse(*at));
-    let refs = threads.into_iter().take(RECENT).map(|(_, environment, thread)| ThreadRef {
+    // Keep just the rows we can show. Equal dates retain their original order.
+    let mut newest = Vec::with_capacity(RECENT);
+    for (environment, thread) in threads {
+        let opened = thread.opens.as_ref().map_or(0, |opens| opens.opened_at as i64);
+        let at = thread.active_at().0.max(opened);
+        let index = newest.partition_point(|(other, _, _)| *other >= at);
+        if index < RECENT {
+            newest.truncate(RECENT - 1);
+            newest.insert(index, (at, environment, thread));
+        }
+    }
+    let refs = newest.into_iter().map(|(_, environment, thread)| ThreadRef {
         environment: environment.clone(),
         thread: thread.id.clone(),
     });
@@ -197,15 +205,23 @@ pub fn project(
     item
 }
 
-fn projects(app: &App, query: &Query, typos: bool) -> Vec<(Match, Item)> {
-    let projects = start::projects_by_use(app);
+fn projects(
+    app: &App,
+    query: &Query,
+    projects: &[(EnvironmentId, Arc<Project>)],
+    typos: bool,
+) -> Vec<(Match, Item)> {
     let row = |(home, it): &(_, _)| project(app, home, it, "project", start::open_project);
     filter(query, projects.iter().map(row).collect(), typos)
 }
 
 /// Choices that can be run directly without opening their submenu.
-fn suggestions(app: &App, query: &Query) -> Vec<(Match, Item)> {
-    let items = start::projects_by_use(app).into_iter().filter_map(|(environment, it)| {
+fn suggestions(
+    app: &App,
+    query: &Query,
+    projects: &[(EnvironmentId, Arc<Project>)],
+) -> Vec<(Match, Item)> {
+    let items = projects.iter().filter_map(|(environment, it)| {
         let title = t(app, "New thread in {project}", &[("project", (&it.title).into())]);
         let name = title.find(&it.title)?;
         let found = match_fields(query, &[Field::new(&Folded::new(&title), 1.0)], false)?;
@@ -215,7 +231,7 @@ fn suggestions(app: &App, query: &Query) -> Vec<(Match, Item)> {
         if !named || !asked {
             return None;
         }
-        let mut item = project(app, &environment, &it, "new-in", start::new_thread);
+        let mut item = project(app, environment, it, "new-in", start::new_thread);
         (item.title, item.marks, item.pin) = (title, found.marks.clone(), None);
         Some((found, item))
     });
@@ -270,11 +286,23 @@ fn settings(app: &App, query: &Query, typos: bool) -> Vec<(Match, Item)> {
     found.into_iter().map(|(_, found, item)| (found, item)).collect()
 }
 
-fn messages(app: &App, query: &Query, listed: &[ThreadRef]) -> Vec<Item> {
+/// Server replies can only change the last group. Keep every local row where it is.
+fn append_messages(app: &App, query: &Query, local: &mut Vec<Row>) {
+    if palette(app).messages.is_empty() {
+        return;
+    }
+    let listed: Vec<_> = local
+        .iter()
+        .filter_map(|row| {
+            let Row::Item(item) = row else { return None };
+            let Under::Thread { thread, .. } = &item.under else { return None };
+            Some(thread)
+        })
+        .collect();
     let hits = palette(app).messages.iter().filter_map(|hit| {
         let marks = query.marks_in(&hit.snippet);
         // Hits of the words before stay until the new ones come, where they still fit.
-        if marks.is_empty() || listed.contains(&hit.thread) && !query.is_phrase_in(&hit.snippet) {
+        if marks.is_empty() || listed.contains(&&hit.thread) && !query.is_phrase_in(&hit.snippet) {
             return None;
         }
         let row = app.get::<Store>().thread(&hit.thread)?;
@@ -298,7 +326,8 @@ fn messages(app: &App, query: &Query, listed: &[ThreadRef]) -> Vec<Item> {
         };
         Some(item)
     });
-    hits.take(MESSAGES).collect()
+    let items = hits.take(MESSAGES).collect();
+    local.extend(rows(vec![Group::new("messages", t(app, "In messages", &[]), items)]));
 }
 
 /// Asks every machine for messages with the typed words, once typing pauses.
@@ -347,7 +376,10 @@ fn heard(app: &mut App, environment: &EnvironmentId, answer: Option<Value>) {
     messages.extend(matches.into_iter().flatten().filter_map(|found| message(environment, &found)));
     rank_messages(app, &query, &mut messages);
     palette_mut(app).messages = messages;
-    refresh(app, false);
+    let mut local: Vec<_> =
+        palette(app).rows.iter().take_while(|row| row.key() != "group:messages").cloned().collect();
+    append_messages(app, &query, &mut local);
+    palette_mut(app).show_rows(local, false);
 }
 
 fn message(environment: &EnvironmentId, found: &Value) -> Option<MessageHit> {

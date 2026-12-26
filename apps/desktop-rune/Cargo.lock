@@ -4121,7 +4121,6 @@ dependencies = [
  "t3-sidebar-chrome",
  "t3-store",
  "t3-ui",
- "ureq",
 ]
 
 [[package]]
@@ -4364,6 +4363,7 @@ dependencies = [
 name = "t3-prefs"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "rune",
  "rune-i18n",
  "rune-kit",
@@ -5056,6 +5056,8 @@ dependencies = [
  "rune",
  "rune-kit",
  "rune-notify",
+ "rusqlite",
+ "serde_json",
  "t3-attachments",
  "t3-backend",
  "t3-bots",

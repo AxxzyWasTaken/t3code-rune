@@ -31,7 +31,7 @@ pub struct Input<'a> {
     pub runs: &'a [Run],
     pub attempts: &'a [Attempt],
     pub nodes: &'a [Node],
-    pub sending: &'a [SendingMessage],
+    pub sending: &'a [&'a SendingMessage],
     /// Subagents still at work, by their own id.
     pub live_agents: HashSet<&'a str>,
     /// Requests waiting for the user.
@@ -284,12 +284,16 @@ fn last_boundary(entries: &[Entry]) -> Option<usize> {
 
 pub fn derive(input: &Input) -> Vec<Row> {
     let entries = entry::collect(input);
-    let entries = visible(entries, input);
-    let is_waiting_steer = |entry: &Entry| entry.is_steer() && entry.item.status == Status::Pending;
-    let unsettled = Facts::read(input, &entries).unsettled.cloned();
-    let (steers, entries): (Vec<_>, Vec<_>) = entries
-        .into_iter()
-        .partition(|entry| is_waiting_steer(entry) && entry.run() == unsettled.as_ref());
+    let mut entries = visible(entries, input);
+    // Only a pending steer can move to the end. Reuse the entry buffer either way.
+    let waiting = |entry: &Entry| entry.is_steer() && entry.item.status == Status::Pending;
+    let mut steers = Vec::new();
+    if let Some(first) = entries.iter().position(waiting) {
+        let unsettled = Facts::read(input, &entries).unsettled;
+        steers.extend(
+            entries.extract_if(first.., |entry| waiting(entry) && entry.run() == unsettled),
+        );
+    }
     setup::place(input, walk::rows(input, &entries, &steers))
 }
 
@@ -317,13 +321,19 @@ pub fn with_notes(rows: Vec<Row>, notes: &[t3_bots::Note]) -> Vec<Row> {
 
 /// Leaves out what the settings hide, and replies that say nothing beside one that does.
 fn visible<'a>(entries: Vec<Entry<'a>>, input: &Input<'a>) -> Vec<Entry<'a>> {
-    let speaks = |entry: &&Entry| entry.kind == Kind::Assistant && !entry.is_blank();
-    let spoken: HashSet<_> = entries.iter().filter(speaks).filter_map(Entry::run).collect();
+    // Most histories have no empty replies, so build the run index only if one needs it.
+    let blank = |entry: &Entry| {
+        entry.kind == Kind::Assistant && !entry.item.is_streaming() && entry.is_blank()
+    };
+    let mut spoken = HashSet::new();
+    if entries.iter().any(blank) {
+        let speaks = |entry: &&Entry| entry.kind == Kind::Assistant && !entry.is_blank();
+        spoken.extend(entries.iter().filter(speaks).filter_map(Entry::run));
+    } else if input.tools == ToolCallVisibility::ShowAll {
+        return entries;
+    }
     let says_nothing = |entry: &Entry| {
-        entry.kind == Kind::Assistant
-            && !entry.item.is_streaming()
-            && entry.is_blank()
-            && entry.run().is_some_and(|run| spoken.contains(run))
+        !spoken.is_empty() && blank(entry) && entry.run().is_some_and(|run| spoken.contains(run))
     };
     if input.tools != ToolCallVisibility::Zen {
         let shown = |entry: &Entry| !says_nothing(entry) && !entry.hidden_by(input.tools);
@@ -355,8 +365,8 @@ fn visible<'a>(entries: Vec<Entry<'a>>, input: &Input<'a>) -> Vec<Entry<'a>> {
     entries.into_iter().enumerate().filter_map(shown).collect()
 }
 
-/// Changes only when something the rows depend on does, so streamed text costs a scan, not a
-/// derivation.
+/// Check for changes that affect grouping after a new snapshot or event. Plain text appends
+/// have already been handled by the store's timeline revision.
 pub fn fingerprint<'a>(
     items: impl Iterator<Item = &'a Arc<Item>>,
     runs: &[Run],
@@ -367,14 +377,14 @@ pub fn fingerprint<'a>(
         item.status.hash(&mut hash);
         match &item.body {
             ItemBody::AssistantMessage(message) => {
-                let blank = message.text.bytes().all(|byte| byte.is_ascii_whitespace());
+                let blank = message.text.trim_start().is_empty();
                 (message.streaming, blank, &message.phase).hash(&mut hash);
                 if !message.streaming {
                     item.updated_at.hash(&mut hash);
                 }
             }
             ItemBody::Reasoning(thought) => {
-                let blank = thought.text.bytes().all(|byte| byte.is_ascii_whitespace());
+                let blank = thought.text.trim_start().is_empty();
                 (thought.streaming, blank).hash(&mut hash);
             }
             ItemBody::UserInputRequest(ask) => ask.question_answer.is_some().hash(&mut hash),

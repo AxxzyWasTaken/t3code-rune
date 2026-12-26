@@ -127,10 +127,11 @@ fn show_picture(
 }
 
 fn close(app: &mut App, tx: &mut Tx) {
-    if let Some(open) = app.get_mut::<Viewer>().0.take()
-        && let Some(player) = open.player.into_inner()
-    {
-        player.pause();
+    if let Some(open) = app.get_mut::<Viewer>().0.take() {
+        media::release_original(app, &open.items[open.index].source);
+        if let Some(player) = open.player.into_inner() {
+            player.pause();
+        }
     }
     media::changed(app);
     tx.animated();
@@ -143,12 +144,14 @@ fn step(app: &mut App, tx: &mut Tx, by: isize) {
     if open.items.len() < 2 {
         return;
     }
+    let previous = open.items[open.index].source.clone();
     let count = open.items.len() as isize;
     open.index = (open.index as isize + by).rem_euclid(count) as usize;
     open.zoom = Zoom::default();
     if let Some(player) = open.player.take() {
         player.pause();
     }
+    media::release_original(app, &previous);
     media::changed(app);
     // At once, so the picture left behind does not fly home.
     tx.instant();

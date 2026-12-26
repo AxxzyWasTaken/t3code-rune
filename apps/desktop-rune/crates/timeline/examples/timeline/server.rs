@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tungstenite::{Message, WebSocket};
 
 const NOW: &str = "2026-12-25T09:41:05.215Z";
-const ITEMS: usize = 5000;
+pub const ITEMS: usize = 5000;
 const PAGE: usize = 200;
 
 pub const WORDS: [&str; 12] = [
@@ -97,6 +97,11 @@ fn follow(socket: &mut WebSocket<TcpStream>, request: &Value, thread: &str) {
             "createdAt": NOW, "updatedAt": NOW },
         "runs": runs, "messages": [], "turnItems": [], "visibleTurnItems": rows,
         "updatedAt": NOW } }));
+    if std::env::var("MEASURE").as_deref() == Ok("append") {
+        // The benchmark supplies its own deltas after the snapshot.
+        let _ = socket.read();
+        return;
+    }
     let grows = std::env::var("GROW").is_ok();
     let mut offset = 0;
     for at in 0.. {

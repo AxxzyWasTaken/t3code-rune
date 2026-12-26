@@ -29,6 +29,11 @@ use state::Sidebar;
 
 pub fn register(app: &mut App) {
     let sidebar = Sidebar::load(app);
+    // Reserve one view so the first connection subscribes to the saved conversation
+    // immediately. Navigation takes over the view or releases it.
+    if let Some(thread) = &sidebar.reopen {
+        t3_store::open_thread(app, thread);
+    }
     app.insert(sidebar);
     app.insert(t3_sidebar_row::WatchWithBot(t3_bots::watch_item));
     app.fill(Slot::Sidebar, view::sidebar);
@@ -66,6 +71,11 @@ pub fn register(app: &mut App) {
     app.command("thread.jump.7", |app, tx| navigate::jump(app, tx, 6));
     app.command("thread.jump.8", |app, tx| navigate::jump(app, tx, 7));
     app.command("thread.jump.9", |app, tx| navigate::jump(app, tx, 8));
+}
+
+/// The last conversation, until the sidebar confirms it or the user goes elsewhere.
+pub fn reopening(app: &App) -> Option<&ThreadRef> {
+    app.get::<Sidebar>().reopen.as_ref()
 }
 
 /// The threads with a visible row, top to bottom.

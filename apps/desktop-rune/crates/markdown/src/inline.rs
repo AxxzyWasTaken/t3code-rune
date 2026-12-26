@@ -4,6 +4,7 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use t3_core::ThreadRef;
 use t3_core::intent::PictureSource;
@@ -49,7 +50,7 @@ pub struct Found {
     pub threads: Vec<(ThreadLink, Option<(ThreadRef, String)>)>,
     pub images: Vec<String>,
     /// Pictures that are links themselves, by their source.
-    pub image_links: HashMap<String, String>,
+    pub image_links: Rc<HashMap<String, String>>,
     pub hosts: Vec<String>,
     /// Where `#12` and the like lead, which show without the icon of their site.
     pub references: HashSet<String>,
@@ -476,7 +477,8 @@ impl Writer<'_, '_> {
     fn link(&mut self, words: &str, href: &str, out: &mut String) {
         if let Some((source, alt)) = only_image(words) {
             let placed = self.placed(&self.on_page(&source)).into_owned();
-            self.found.image_links.insert(placed, self.on_page(href).into_owned());
+            let link = self.on_page(href).into_owned();
+            Rc::make_mut(&mut self.found.image_links).insert(placed, link);
             return self.image(&alt, &source, out);
         }
         let href = &*self.on_page(href);

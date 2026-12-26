@@ -1,7 +1,23 @@
 //! Text sizes and families: the system's own face, such as SF Pro on macOS, and JetBrains Mono for
 //! code.
 
-use rune::{TextStyle, Tx};
+use rune::{FontSmoothing, TextStyle, Tx};
+
+/// Draw from outlines both at rest and while a popup or zoom is moving.
+pub const fn smoothing(thin_on_mac: bool) -> FontSmoothing {
+    if cfg!(target_os = "windows") {
+        // Rune detects the monitor's subpixel order and falls back to grayscale in layers.
+        FontSmoothing::WindfoilRgb
+    } else if cfg!(target_os = "linux") {
+        // Light vertical hinting keeps small labels readable at fractional scales.
+        FontSmoothing::HintedGpu
+    } else if cfg!(target_os = "macos") && !thin_on_mac {
+        FontSmoothing::On
+    } else {
+        // Preserve the lighter weight of the Mac's existing thin-text preference.
+        FontSmoothing::WindfoilChromium
+    }
+}
 
 /// Dialog and empty state titles.
 pub const TITLE: TextStyle = TextStyle::new(17.0, 600.0).lh(24.0);

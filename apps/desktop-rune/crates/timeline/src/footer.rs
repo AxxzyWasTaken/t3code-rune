@@ -37,7 +37,7 @@ fn text_of(app: &App, thread: &ThreadRef, item: &str) -> String {
 
 pub fn footer(app: &App, thread: &ThreadRef, of: &Row, item: &Item, shown: Shown) -> El {
     let c = &app.colors;
-    let detail = app.get::<Store>().detail(thread);
+    let detail = app.get::<Store>().timeline(thread);
     let has_text = item.text().is_some_and(|text| !text.trim().is_empty());
     let action = |icon, label: &str, key: &str| {
         Button::icon(icon, t(app, label, &[]))

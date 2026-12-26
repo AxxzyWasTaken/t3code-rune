@@ -42,7 +42,14 @@ fn answer(socket: &mut WebSocket<TcpStream>, request: &Value, show: &str) {
             },
         }))),
         "orchestration.subscribeThread" => {
-            let mut items: Vec<_> = items().into_iter().filter(|it| wanted(it, show)).collect();
+            let mut items: Vec<_> = if show == "bulk" {
+                (0..1000).map(|at| item(
+                    &format!("step-{at}"), "command_execution", "completed",
+                    json!({ "ordinal": at, "input": format!("bun test src/search/{at}.test.ts"), "output": "Passed", "exitCode": 0 }),
+                )).collect()
+            } else {
+                items().into_iter().filter(|it| wanted(it, show)).collect()
+            };
             // As the server does: an edit's text only comes when asked for.
             for item in items.iter_mut().filter(|item| item["status"] != "failed") {
                 item.as_object_mut().expect("an object").remove("diffStr");

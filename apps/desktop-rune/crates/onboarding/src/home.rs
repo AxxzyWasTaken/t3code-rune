@@ -32,6 +32,11 @@ pub fn shows(app: &App) -> bool {
 /// The home page while there are no projects.
 pub fn page(app: &App, _: &mut Cx<App>) -> El {
     let c = &app.colors;
+    if connection::inline(app)
+        && let Some(progress) = connection::content(app)
+    {
+        return progress;
+    }
     if app.environments.is_empty() {
         return col().w_full().h_full().fill(c.canvas).children(unreachable(app));
     }

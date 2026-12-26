@@ -65,6 +65,7 @@ records! {
     /// A thread as its sidebar row knows it. [`crate::ThreadDetail::thread`] uses the same type,
     /// but there the server leaves the run fields (`status`, `latest_*`, `active_run_id`,
     /// `pending_*`, `activity_*`, `item_count`) out: read those from [`crate::Store::thread`].
+    /// Keep large, uncommon records out of the inline size paid by every sidebar entry.
     pub struct Thread {
         pub id: Id,
         pub project_id: Id,
@@ -79,21 +80,21 @@ records! {
         pub branch: Option<String>,
         /// Set when the thread works in its own worktree instead of the project folder.
         pub worktree_path: Option<String>,
-        pub linked_pull_request: Option<LinkedPullRequest>,
+        pub linked_pull_request: Option<Box<LinkedPullRequest>>,
         /// None from a server that has not said; an empty list means there are none.
         pub pull_requests: Option<Vec<PullRequestLink>>,
         /// Found from the branch rather than linked.
-        pub branch_pull_request: Option<LinkedPullRequest>,
+        pub branch_pull_request: Option<Box<LinkedPullRequest>>,
         pub issues: Vec<IssueLink>,
         pub lineage: Lineage,
-        pub forked_from: Option<ForkPoint>,
+        pub forked_from: Option<Box<ForkPoint>>,
         pub active_provider_thread_id: Option<Id>,
         pub history_origin: Value,
-        pub link_origin: Option<LinkOrigin>,
-        pub delegated_from: Option<ThreadReference>,
-        pub workflow_run: Option<Value>,
+        pub link_origin: Option<Box<LinkOrigin>>,
+        pub delegated_from: Option<Box<ThreadReference>>,
+        pub workflow_run: Option<Box<Value>>,
         /// Set while the thread moves to another environment.
-        pub handoff: Option<Handoff>,
+        pub handoff: Option<Box<Handoff>>,
         pub latest_run_id: Option<Id>,
         pub latest_run_requested_at: Option<Timestamp>,
         pub latest_run_started_at: Option<Timestamp>,
@@ -117,7 +118,7 @@ records! {
         /// `t3_workspace_missing` when the worktree is gone.
         pub last_error_code: Option<Id>,
         pub usage_limit_reset_at: Option<Timestamp>,
-        pub pending_runtime_request: Option<PendingRequest>,
+        pub pending_runtime_request: Option<Box<PendingRequest>>,
         pub pending_guest_message_count: u32,
         pub latest_visible_message: Option<VisibleMessage>,
         pub latest_user_message_at: Option<Timestamp>,
@@ -129,7 +130,7 @@ records! {
         pub background_work_refused: bool,
         pub running_subagent_count: Option<u32>,
         pub provider_instance_history: Vec<Id>,
-        pub goal: Option<Goal>,
+        pub goal: Option<Box<Goal>>,
         pub item_count: u64,
         pub visible_item_count: u64,
         pub created_at: Timestamp,
@@ -155,7 +156,7 @@ records! {
         pub last_visited_at: Option<Timestamp>,
         /// How often it was opened, for ranking search results.
         pub opens: Option<Opens>,
-        pub title_regeneration: Option<TitleRegeneration>,
+        pub title_regeneration: Option<Box<TitleRegeneration>>,
         pub last_title_regeneration: Value,
         pub deleted_at: Option<Timestamp>,
         /// Only in thread detail.

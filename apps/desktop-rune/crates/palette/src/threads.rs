@@ -26,6 +26,7 @@ struct Entry {
 
 #[derive(Default)]
 pub struct Index {
+    shells: Vec<(EnvironmentId, u64)>,
     entries: HashMap<ThreadRef, Entry>,
     projects: HashMap<(EnvironmentId, Id), (u64, Folded)>,
 }
@@ -90,7 +91,6 @@ pub fn usage(thread: &Thread, now: Timestamp) -> f32 {
 }
 
 fn picked(thread: &Thread, typed: &str, now: Timestamp) -> (f64, f64) {
-    let typed: String = typed.to_lowercase().chars().take(PICK_LENGTH).collect();
     let (mut exact, mut near) = (0.0_f64, 0.0_f64);
     for pick in thread.opens.iter().flat_map(|opens| &opens.picks) {
         if now.0 as f64 - pick.at > PICKS_COUNT {
@@ -101,7 +101,7 @@ fn picked(thread: &Thread, typed: &str, now: Timestamp) -> (f64, f64) {
             exact = exact.max(pick.at);
         }
         let long = before.chars().count().min(typed.chars().count()) >= 3;
-        if before == typed || long && (before.starts_with(&typed) || typed.starts_with(&before)) {
+        if before == typed || long && (before.starts_with(typed) || typed.starts_with(&before)) {
             near = near.max(pick.at);
         }
     }
@@ -127,6 +127,11 @@ fn entry(thread: &Thread) -> Entry {
 impl Index {
     /// Brings the prepared words up to date. Cheap when nothing changed.
     pub fn update(&mut self, store: &Store) {
+        let revisions = store.shells().map(|(id, shell)| (id.clone(), shell.revision()));
+        if self.shells.iter().cloned().eq(revisions) {
+            return;
+        }
+        self.shells = store.shells().map(|(id, shell)| (id.clone(), shell.revision())).collect();
         let mut seen = 0;
         for (environment, thread) in store.threads() {
             let key = ThreadRef { environment: environment.clone(), thread: thread.id.clone() };
@@ -140,16 +145,23 @@ impl Index {
                 store.thread(key).is_some_and(|thread| thread.is_listed() && !thread.is_archived())
             });
         }
+        let mut project_count = 0;
         for (environment, project) in store.projects() {
+            project_count += 1;
             let key = (environment.clone(), project.id.clone());
             if self.projects.get(&key).is_none_or(|(held, _)| *held != project.revision) {
                 self.projects.insert(key, (project.revision, Folded::new(&project.title)));
             }
         }
+        if project_count != self.projects.len() {
+            self.projects.retain(|(environment, id), _| {
+                store.project(environment, id).is_some_and(|project| project.archived_at.is_none())
+            });
+        }
     }
 
-    /// Every thread that matches, best first.
-    pub fn search(&self, app: &App, query: &Query, typos: bool) -> Vec<Hit> {
+    /// The best results, and whether any thread matched beyond its project or machine name.
+    pub fn search(&self, app: &App, query: &Query, typos: bool, limit: usize) -> (Vec<Hit>, bool) {
         let store = app.get::<Store>();
         let now = Timestamp::now();
         let several = app.environments.len() > 1;
@@ -160,7 +172,9 @@ impl Index {
             .map(|(id, environment)| (id, Folded::new(&environment.label)))
             .collect();
         let none = Folded::default();
-        let mut hits = Vec::new();
+        let mut hits: Vec<Hit> = Vec::with_capacity(limit);
+        let mut any_threads = false;
+        let typed: String = query.text.to_lowercase().chars().take(PICK_LENGTH).collect();
         let bots = t3_bots::chat_threads(app);
         for (environment, thread) in store.threads() {
             let key = ThreadRef { environment: environment.clone(), thread: thread.id.clone() };
@@ -179,8 +193,9 @@ impl Index {
                 Field::context(machines.get(environment).unwrap_or(&none), 0.25),
             ];
             let Some(found) = match_fields(query, &fields, typos) else { continue };
+            any_threads |= !found.context_only;
             let usage = usage(thread, now);
-            let (exact_pick, pick) = picked(thread, &query.text, now);
+            let (exact_pick, pick) = picked(thread, &typed, now);
             let order = Order {
                 class: class(found.quality).min(2),
                 exact_pick,
@@ -190,11 +205,17 @@ impl Index {
                 settled: thread.is_settled(),
                 usage,
             };
+            let at = hits.partition_point(|hit| hit.order.compare(&order).is_le());
+            if at >= limit {
+                continue;
+            }
+            if hits.len() == limit {
+                hits.pop();
+            }
             let hint = found.elsewhere.first().and_then(|field| hint(thread, *field));
-            hits.push(Hit { thread: key, found, hint, order });
+            hits.insert(at, Hit { thread: key, found, hint, order });
         }
-        hits.sort_by(|a, b| a.order.compare(&b.order));
-        hits
+        (hits, any_threads)
     }
 }
 
@@ -243,4 +264,30 @@ pub fn rank_messages(app: &App, query: &Query, hits: &mut Vec<MessageHit>) {
         let steps = |value: f32| (value * 1000.0) as i64;
         std::cmp::Reverse((tier, steps(hit.quality), steps(weight), hit.at))
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_limited_search_keeps_the_best_hits_and_forgets_removed_projects() {
+        let mut app = App::default();
+        t3_store::register(&mut app);
+        t3_bots::register(&mut app);
+        t3_store::fixtures::fill(&mut app);
+        let mut index = Index::default();
+        index.update(app.get::<Store>());
+        let query = Query::new("atlas");
+        let (all, direct) = index.search(&app, &query, false, 100);
+        let (shown, any) = index.search(&app, &query, false, 3);
+        assert!(all.len() > 3);
+        assert_eq!(direct, any);
+        assert_eq!(shown.len(), 3);
+        for (hit, expected) in shown.iter().zip(&all) {
+            assert_eq!(hit.thread, expected.thread);
+        }
+        index.update(&Store::default());
+        assert!(index.entries.is_empty() && index.projects.is_empty());
+    }
 }

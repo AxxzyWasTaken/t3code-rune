@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use rune::{FontSmoothing, Tx};
+use rune::Tx;
 use t3_core::App;
 use t3_prefs::client::{self, ClientSettings, ClientSettingsChanged};
 use t3_prefs::ui_state;
@@ -23,12 +23,13 @@ struct Fonts {
 
 pub(crate) fn register(app: &mut App) {
     app.insert(Fonts::default());
-    app.on::<ClientSettingsChanged>(|app, tx, changed| {
+    app.on_per_window::<ClientSettingsChanged>(|app, tx, changed| {
         let now = client::settings(app);
-        let look = |s: &ClientSettings| {
-            (s.font_family_sans.clone(), s.font_family_code.clone(), s.font_smoothing)
-        };
-        if look(now) != look(&changed.before) {
+        let before = &changed.before;
+        if now.font_family_sans != before.font_family_sans
+            || now.font_family_code != before.font_family_code
+            || now.font_smoothing != before.font_smoothing
+        {
             apply(app, tx);
         }
     });
@@ -40,11 +41,7 @@ pub(crate) fn register(app: &mut App) {
 fn apply(app: &App, tx: &mut Tx) {
     let settings = client::settings(app);
     t3_ui::font::apply(tx, Some(&settings.font_family_sans), Some(&settings.font_family_code));
-    if cfg!(target_os = "macos") {
-        // The setting asks for the thinner text of browsers, which is smoothing turned off.
-        let thin = settings.font_smoothing;
-        tx.set_font_smoothing(if thin { FontSmoothing::Off } else { FontSmoothing::On });
-    }
+    tx.set_font_smoothing(t3_ui::font::smoothing(settings.font_smoothing));
 }
 
 pub(crate) fn installed(app: &App) -> Option<&Installed> {

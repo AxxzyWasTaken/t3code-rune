@@ -116,31 +116,35 @@ pub struct Hit {
     score: f64,
     settled: bool,
     pull: f64,
+    active: Timestamp,
 }
 
 /// Threads whose names match, best first.
-pub(crate) fn rank<'a>(
+pub(crate) fn rank<'a, I: Iterator<Item = (ThreadRef, &'a Arc<Thread>, &'a Names)>>(
     typed: &Typed,
-    threads: impl Iterator<Item = (ThreadRef, &'a Arc<Thread>, &'a Names)> + Clone,
+    threads: impl Fn() -> I,
     now: Timestamp,
 ) -> Vec<Hit> {
     let pass = |typo: bool| -> Vec<Hit> {
         let hit = |(id, thread, names): (ThreadRef, &'a Arc<Thread>, &'a Names)| {
             score(typed, id, thread, names, typo, now)
         };
-        threads.clone().filter_map(hit).collect()
+        threads().filter_map(hit).collect()
     };
     let mut hits = pass(false);
     if !typed.exact && !hits.iter().any(|hit| hit.linked || hit.class > 0) {
         hits = pass(true);
     }
-    hits.sort_by(|a, b| {
+    // Break ties on the hits instead of sorting the entire workspace before matching.
+    hits.sort_unstable_by(|a, b| {
         let key = |hit: &Hit| (hit.linked, hit.class.min(2), hit.whole_words);
         key(b)
             .cmp(&key(a))
             .then(b.score.total_cmp(&a.score))
             .then(a.settled.cmp(&b.settled))
             .then(b.pull.total_cmp(&a.pull))
+            .then(b.active.cmp(&a.active))
+            .then_with(|| a.thread.cmp(&b.thread))
     });
     hits
 }
@@ -171,6 +175,7 @@ fn score(
         score: f64::from(found.quality) * pull.min(2.5),
         settled: thread.is_settled(),
         pull,
+        active: thread.active_at(),
     })
 }
 
@@ -271,6 +276,13 @@ fn words(typed: &Typed, names: &Names, typo: bool) -> Option<Match> {
 
 /// Whether the query is the name of a pull request or issue linked to the thread.
 fn names_link(query: &str, thread: &Thread) -> bool {
+    if thread.linked_pull_request.is_none()
+        && thread.branch_pull_request.is_none()
+        && thread.pull_requests.as_ref().is_none_or(Vec::is_empty)
+        && thread.issues.is_empty()
+    {
+        return false;
+    }
     let bare = without_kind(query);
     let number = bare.trim_start_matches('#').parse::<u64>().ok();
     let scoped = query
@@ -294,10 +306,11 @@ fn names_link(query: &str, thread: &Thread) -> bool {
 }
 
 fn names_thread(query: &str, id: &Id) -> bool {
+    if query.len() < 8 {
+        return false;
+    }
     let id = id.to_lowercase();
-    query.len() >= 8
-        && (id.starts_with(query)
-            || query.contains(|c: char| c.is_ascii_digit()) && id.contains(query))
+    id.starts_with(query) || query.contains(|c: char| c.is_ascii_digit()) && id.contains(query)
 }
 
 /// How likely the thread is wanted at all: recent, often opened, pinned.
@@ -347,10 +360,12 @@ mod tests {
             .map(|value| Arc::new(Thread::deserialize(value.clone()).unwrap()))
             .collect();
         let names: Vec<_> = threads.iter().map(|t| Names::new(t, "atlas", None)).collect();
-        let rows = threads.iter().zip(&names).map(|(thread, names)| {
-            let id = ThreadRef { environment: "local".into(), thread: thread.id.clone() };
-            (id, thread, names)
-        });
+        let rows = || {
+            threads.iter().zip(&names).map(|(thread, names)| {
+                let id = ThreadRef { environment: "local".into(), thread: thread.id.clone() };
+                (id, thread, names)
+            })
+        };
         let hits = rank(&Typed::new(query), rows, now);
         hits.into_iter().map(|hit| hit.thread.thread.to_string()).collect()
     }

@@ -300,7 +300,7 @@ impl View<'_> {
         let app = self.app;
         let entry = &self.machine.entry;
         acting(entry)?;
-        if !app.get::<Machines>().grants(&entry.environment).operate {
+        if !crate::live::grants(app, &entry.environment).operate {
             return None;
         }
         let label = format!("{}, {}", fix.label, fix.subject);

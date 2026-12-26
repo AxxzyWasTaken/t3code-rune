@@ -240,7 +240,7 @@ pub fn is_shown(store: &Store, thread: &t3_store::Thread) -> bool {
     {
         return false;
     }
-    let continued = thread.handoff.as_ref().and_then(t3_machines::continues_at);
+    let continued = thread.handoff.as_deref().and_then(t3_machines::continues_at);
     continued.is_none_or(|there| store.thread(&there).is_none())
 }
 

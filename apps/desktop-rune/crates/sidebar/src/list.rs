@@ -94,7 +94,8 @@ pub struct Folder {
     pub key: String,
     pub label: String,
     pub pinned: bool,
-    pub members: Vec<ThreadRef>,
+    /// Used by the status dot and count while this folder is closed.
+    pub hidden: Vec<ThreadRef>,
     pub open: bool,
 }
 
@@ -139,7 +140,7 @@ pub struct List {
     /// Changes with the row keys and their order.
     pub version: u64,
     index: HashMap<String, usize>,
-    /// Sections in shown order, collapsed groups included, for planning a drop.
+    /// Pinned and active threads, collapsed groups included, for planning a drop.
     order: HashMap<Section, Vec<ThreadRef>>,
     /// The key each thread sorts by now, saved or implied.
     pub pin_keys: HashMap<ThreadRef, String>,
@@ -157,6 +158,14 @@ impl List {
         self.index.get(key).copied()
     }
 
+    pub fn thread_position(&self, thread: &ThreadRef) -> Option<usize> {
+        [false, true].into_iter().find_map(|settled| {
+            let i = self.position(&thread_key(thread, settled))?;
+            matches!(&self.rows[i].kind, Kind::Thread { thread: id, .. } if id == thread)
+                .then_some(i)
+        })
+    }
+
     /// Threads with a visible row, top to bottom.
     pub fn threads(&self) -> impl DoubleEndedIterator<Item = &ThreadRef> {
         self.rows.iter().filter_map(|row| match &row.kind {
@@ -172,7 +181,10 @@ impl List {
     /// Every thread is behind the settled shelf.
     pub fn is_all_settled(&self) -> bool {
         !self.in_folders
-            && self.order.iter().all(|(at, threads)| *at == Section::Settled || threads.is_empty())
+            && matches!(
+                self.rows.first().map(|row| &row.kind),
+                Some(Kind::Shelf { section: Section::Settled, .. })
+            )
     }
 
     pub fn is_empty(&self) -> bool {
@@ -203,19 +215,29 @@ pub fn folder_key(folder: &str) -> String {
     format!("folder:{folder}")
 }
 
-pub fn arrange(input: Input) -> List {
+pub fn arrange(mut input: Input) -> List {
     let mut list = List { in_folders: input.folders.is_some(), ..List::default() };
-    let mut sections = split(&input, &mut list);
-    let totals = group_totals(&input.entries);
+    let entries = std::mem::take(&mut input.entries);
+    let totals = if list.in_folders { HashMap::new() } else { group_totals(&entries) };
+    let mut hidden = HashMap::new();
+    for section in [Section::Working, Section::Snoozed, Section::Settled] {
+        if !input.toggled.contains(&shelf_key(section)) {
+            hidden.insert(section, 0);
+        }
+    }
+    let mut sections = split(entries, &input, &mut list, &mut hidden);
     if let Some((lift, place)) = &input.drag {
         lift_and_place(&mut sections, lift, *place);
     }
-    for section in Section::ALL {
+    for section in [Section::Pinned, Section::Active] {
+        if list.in_folders && section == Section::Active {
+            continue;
+        }
         let threads = sections[&section].iter().flat_map(|unit| &unit.entries);
         list.order.insert(section, threads.map(|entry| entry.thread.clone()).collect());
     }
     let mut writer = Writer { input: &input, totals, rows: Vec::new() };
-    writer.write(&sections);
+    writer.write(&sections, &hidden);
     list.rows = writer.rows;
     let mut hasher = DefaultHasher::new();
     for (index, row) in list.rows.iter().enumerate() {
@@ -257,15 +279,30 @@ fn own_section(entry: &Entry, input: &Input) -> Section {
 
 type Sections = HashMap<Section, Vec<Unit>>;
 
-fn split(input: &Input, list: &mut List) -> Sections {
+fn split(
+    entries: Vec<Entry>,
+    input: &Input,
+    list: &mut List,
+    hidden: &mut HashMap<Section, usize>,
+) -> Sections {
     let mut sections: HashMap<Section, Vec<Entry>> = HashMap::new();
     let mut pinned_groups = HashSet::new();
-    for entry in &input.entries {
-        let section = own_section(entry, input);
-        if section == Section::Pinned {
-            pinned_groups.extend(group_of(entry, input));
+    for entry in entries {
+        let section = own_section(&entry, input);
+        // A closed shelf only draws its count and the open thread. Keep dragged rows
+        // available too, since they may move into a different section before the drop.
+        if section.is_shelf()
+            && let Some(count) = hidden.get_mut(&section)
+            && input.open_thread != Some(&entry.thread)
+            && !input.drag.is_some_and(|(lift, _)| lift.threads.contains(&entry.thread))
+        {
+            *count += 1;
+            continue;
         }
-        sections.entry(section).or_default().push(entry.clone());
+        if section == Section::Pinned {
+            pinned_groups.extend(group_of(&entry, input));
+        }
+        sections.entry(section).or_default().push(entry);
     }
     let mut take = |section| sections.remove(&section).unwrap_or_default();
     let (joining, active): (Vec<_>, Vec<_>) = take(Section::Active)
@@ -274,12 +311,12 @@ fn split(input: &Input, list: &mut List) -> Sections {
     let (mut pinned, mut working) = (take(Section::Pinned), take(Section::Working));
     let (mut snoozed, mut settled) = (take(Section::Snoozed), take(Section::Settled));
 
-    list.active_keys = active_keys(&active, input);
+    // Folder rows sort by the last user message, never by a manual order key.
     let mut active: Vec<Entry> = active;
-    active.sort_by(|a, b| {
-        let key = |entry: &Entry| list.active_keys.get(&entry.thread);
-        key(a).cmp(&key(b)).then_with(|| a.thread.cmp(&b.thread))
-    });
+    if !list.in_folders {
+        list.active_keys = active_keys(&active, input);
+        active.sort_by_cached_key(|entry| (&list.active_keys[&entry.thread], entry.thread.clone()));
+    }
     let keys = pinned.iter().filter_map(|entry| {
         Some((entry.thread.clone(), entry.shell.pin_order_key.as_ref()?.to_string()))
     });
@@ -304,9 +341,15 @@ fn split(input: &Input, list: &mut List) -> Sections {
         let at = |entry: &Entry| entry.shell.settled_at.unwrap_or_else(|| entry.shell.active_at());
         at(b).cmp(&at(a)).then_with(|| a.thread.cmp(&b.thread))
     });
+    // A folder has no manual sort or thread groups, so it needs no unit per thread.
+    let active = if list.in_folders {
+        vec![Unit { group: None, entries: active }]
+    } else {
+        units(active, input, true)
+    };
     HashMap::from([
         (Section::Pinned, units(pinned, input, false)),
-        (Section::Active, units(active, input, true)),
+        (Section::Active, active),
         (Section::Working, units(working, input, true)),
         (Section::Snoozed, units(snoozed, input, true)),
         (Section::Settled, units(settled, input, false)),
@@ -433,13 +476,13 @@ struct Writer<'a> {
 }
 
 impl Writer<'_> {
-    fn write(&mut self, sections: &Sections) {
+    fn write(&mut self, sections: &Sections, hidden: &HashMap<Section, usize>) {
         let dragging = self.input.drag.is_some();
         for section in Section::ALL {
             let units = &sections[&section];
-            let count = units.iter().map(|unit| unit.entries.len()).sum::<usize>();
             if section.is_shelf() {
-                self.shelf(section, units, count);
+                let shown = units.iter().map(|unit| unit.entries.len()).sum::<usize>();
+                self.shelf(section, units, shown + hidden.get(&section).copied().unwrap_or(0));
                 continue;
             }
             if dragging {
@@ -545,33 +588,34 @@ impl Writer<'_> {
     }
 
     fn folders(&mut self, folders: &[FolderInput], units: &[Unit]) {
-        let mut entries: Vec<&Entry> = units.iter().flat_map(|unit| &unit.entries).collect();
-        entries.sort_by_key(|entry| {
-            let at = entry.shell.latest_user_message_at.unwrap_or(entry.shell.created_at);
-            (std::cmp::Reverse(at), entry.thread.clone())
-        });
+        let entries = units.iter().flat_map(|unit| &unit.entries);
         let mut folder_of = HashMap::new();
         for (index, folder) in folders.iter().enumerate() {
-            folder_of.extend(folder.projects.iter().map(|project| (project.clone(), index)));
+            folder_of.extend(folder.projects.iter().map(|(env, id)| ((env, id), index)));
         }
         let mut members: Vec<Vec<&Entry>> = folders.iter().map(|_| Vec::new()).collect();
         for entry in entries {
-            let project = (entry.thread.environment.clone(), entry.shell.project_id.clone());
+            let project = (&entry.thread.environment, &entry.shell.project_id);
             if let Some(&folder) = folder_of.get(&project) {
                 members[folder].push(entry);
             }
         }
-        for (folder, members) in folders.iter().zip(members) {
+        for (folder, mut members) in folders.iter().zip(members) {
             if members.is_empty() && !folder.keep_empty {
                 continue;
             }
             let key = folder_key(&folder.key);
             let open = !self.is_toggled(&key);
+            let hidden = if open {
+                Vec::new()
+            } else {
+                members.iter().map(|entry| entry.thread.clone()).collect()
+            };
             let kind = Kind::Folder(Folder {
                 key: folder.key.clone(),
                 label: folder.label.clone(),
                 pinned: folder.pinned,
-                members: members.iter().map(|entry| entry.thread.clone()).collect(),
+                hidden,
                 open,
             });
             self.push(key, kind);
@@ -579,10 +623,22 @@ impl Writer<'_> {
             let limit = if !open {
                 0
             } else if all {
-                usize::MAX
+                members.len()
             } else {
-                FOLDER_PREVIEW
+                FOLDER_PREVIEW.min(members.len())
             };
+            // Only the preview needs to be in order. A selected thread beyond it
+            // always appears at the end, even in a collapsed folder.
+            let latest = |a: &&Entry, b: &&Entry| {
+                let at = |entry: &Entry| {
+                    entry.shell.latest_user_message_at.unwrap_or(entry.shell.created_at)
+                };
+                at(b).cmp(&at(a)).then_with(|| a.thread.cmp(&b.thread))
+            };
+            if limit > 0 && limit < members.len() {
+                members.select_nth_unstable_by(limit, latest);
+            }
+            members[..limit].sort_unstable_by(latest);
             for (index, entry) in members.iter().enumerate() {
                 if index < limit || self.is_open_thread(entry) {
                     self.thread(entry, Section::Active, None);

@@ -188,7 +188,7 @@ pub fn draw(
             state.media.want_icon(host);
         }
     }
-    let choices = message.choices.borrow().clone();
+    let choices = Rc::clone(state.choices(key));
     let arrived = state.media.arrived.get();
     let words = Words::new(app);
     let version = hash((message.id, choices.revision, prefs.word_wrap, arrived, &words, page));
@@ -354,7 +354,7 @@ impl Painter<'_> {
         let (diagrams, diffs, tables) = (look.clone(), look.clone(), look.clone());
         let (follow, menu) = (look.clone(), look.clone());
         let (pictures, frames) = (look.clone(), look.clone());
-        let image_links = Rc::new(self.doc.found.image_links.clone());
+        let image_links = Rc::clone(&self.doc.found.image_links);
         dress(markdown.dialect(self.dialect), look)
             .on_inline_text_key(version)
             .stable_block_paths(true)

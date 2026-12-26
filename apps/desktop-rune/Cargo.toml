@@ -12,6 +12,8 @@ path = "src/main.rs"
 rune = { workspace = true }
 rune-kit = { workspace = true }
 rune-notify = { workspace = true }
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde_json = { workspace = true }
 t3-core = { path = "crates/core" }
 t3-store = { path = "crates/store" }
 t3-prefs = { path = "crates/prefs" }
@@ -91,9 +93,14 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 
 [profile.release]
+opt-level = "s"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# Keep the renderer, text shaping and codecs optimized for speed.
+[profile.release.package."*"]
+opt-level = 3
 
 [profile.dev]
 debug = "line-tables-only"

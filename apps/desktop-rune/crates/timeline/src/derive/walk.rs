@@ -37,16 +37,16 @@ pub fn rows(input: &Input, entries: &[Entry], steers: &[Entry]) -> Vec<Row> {
     };
     walk.fold(&turns);
     walk.list_agents(&turns);
-    walk.run(steers);
-
-    let answers: HashSet<&Id> = turns
-        .iter()
-        .filter(|turn| !turn.is_active(&walk.facts))
-        .filter_map(|turn| turn.terminal(entries))
-        .filter(|at| !entries[*at].item.is_streaming())
-        .map(|at| entries[at].id())
-        .collect();
-    place_footers(walk.rows, &answers)
+    // Turns already know their entries by index. Mark answers before walking the rows
+    // instead of hashing each message id and then looking it up again.
+    let mut answers = vec![false; entries.len()];
+    for turn in turns.iter().filter(|turn| !turn.is_active(&walk.facts)) {
+        if let Some(at) = turn.terminal(entries) {
+            answers[at] = !entries[at].item.is_streaming();
+        }
+    }
+    walk.run(steers, &answers);
+    place_footers(walk.rows)
 }
 
 fn toggle(prefix: &str, id: &str) -> Key {
@@ -198,7 +198,7 @@ impl<'i, 'a> Walk<'i, 'a> {
         start..end
     }
 
-    fn run(&mut self, steers: &[Entry]) {
+    fn run(&mut self, steers: &[Entry], answers: &[bool]) {
         let (input, entries) = (self.input, self.entries);
         let compactions = Compactions::read(self);
         let tail = self.live_tail();
@@ -235,7 +235,8 @@ impl<'i, 'a> Walk<'i, 'a> {
                 }
                 Kind::Assistant => {
                     let item = entry.id().clone();
-                    self.push(item.clone(), entry, RowKind::Assistant { item, footer: false });
+                    let footer = answers[at - 1];
+                    self.push(item.clone(), entry, RowKind::Assistant { item, footer });
                 }
                 Kind::Work if entry.is_compaction() => self.push_compaction(entry, &compactions),
                 Kind::Work => {
@@ -500,39 +501,41 @@ impl<'a> Compactions<'a> {
     }
 }
 
-/// Gives each finished answer its footer, below any work of its run that trails it.
-fn place_footers(rows: Vec<Row>, answers: &HashSet<&Id>) -> Vec<Row> {
-    let mut placed: Vec<Row> = Vec::with_capacity(rows.len() + answers.len());
+/// A finished answer normally carries its own footer. Only trailing work needs a separate row.
+fn place_footers(rows: Vec<Row>) -> Vec<Row> {
+    let trails = |answer: &Row, next: &Row| {
+        answer.run.is_some()
+            && next.run == answer.run
+            && matches!(
+                next.kind,
+                RowKind::Group { .. } | RowKind::Work { .. } | RowKind::Card { .. }
+            )
+    };
+    let moves = |pair: &[Row]| {
+        matches!(pair[0].kind, RowKind::Assistant { footer: true, .. })
+            && trails(&pair[0], &pair[1])
+    };
+    if !rows.windows(2).any(moves) {
+        return rows;
+    }
+    let mut placed = Vec::with_capacity(rows.len() + 1);
     let mut rows = rows.into_iter().peekable();
     while let Some(mut row) = rows.next() {
-        let answer = match &row.kind {
-            RowKind::Assistant { item, .. } if answers.contains(item) => item.clone(),
-            _ => {
-                placed.push(row);
-                continue;
-            }
-        };
-        let run = row.run.clone();
-        let trails = |next: &Row| {
-            run.is_some()
-                && next.run == run
-                && matches!(
-                    next.kind,
-                    RowKind::Group { .. } | RowKind::Work { .. } | RowKind::Card { .. }
-                )
-        };
-        let below = rows.peek().is_some_and(trails);
-        let at = row.at;
-        if let RowKind::Assistant { footer, .. } = &mut row.kind {
-            *footer = !below;
-        }
-        placed.push(row);
-        if below {
-            while let Some(next) = rows.next_if(trails) {
+        if let RowKind::Assistant { item, footer: true } = &row.kind
+            && rows.peek().is_some_and(|next| trails(&row, next))
+        {
+            let item = item.clone();
+            row.kind = RowKind::Assistant { item: item.clone(), footer: false };
+            let key = toggle("assistant-meta", &item);
+            let footer =
+                Row { key, run: row.run.clone(), at: row.at, kind: RowKind::Footer { item } };
+            placed.push(row);
+            while let Some(next) = rows.next_if(|next| trails(&footer, next)) {
                 placed.push(next);
             }
-            let key = toggle("assistant-meta", &answer);
-            placed.push(Row { key, run, at, kind: RowKind::Footer { item: answer } });
+            placed.push(footer);
+        } else {
+            placed.push(row);
         }
     }
     placed

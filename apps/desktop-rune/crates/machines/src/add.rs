@@ -26,7 +26,7 @@ pub fn can_add(app: &App) -> bool {
     primary_environment(app).is_some_and(|id| {
         has_setting(app, &id, HOSTS)
             && machines.is_connected(&id)
-            && machines.grants(&id).change_settings
+            && crate::live::grants(app, &id).change_settings
     })
 }
 

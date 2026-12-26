@@ -85,6 +85,22 @@ pub fn is_at_end(app: &App) -> bool {
     !ChatPane::Main.get::<state::Timeline>(app).far
 }
 
+/// Whether a tail-only preview can be shown without displacing the intended reading position.
+pub fn follows_end(app: &App, thread: &ThreadRef) -> bool {
+    let timeline = ChatPane::Main.get::<state::Timeline>(app);
+    if timeline.open.as_ref() != Some(thread)
+        || timeline.far
+        || matches!(timeline.goal, Some(state::Goal::Item(_)))
+    {
+        return false;
+    }
+    match timeline.memories.get(thread).and_then(|memory| memory.place.as_ref()) {
+        Some(state::Place::End) => true,
+        Some(state::Place::Row { .. }) => false,
+        None => !t3_prefs::client::settings(app).open_threads_at_last_user_message,
+    }
+}
+
 fn showing(app: &App, thread: &ThreadRef) -> Option<ChatPane> {
     let pane = ChatPane::of(app, thread);
     (pane.get::<state::Timeline>(app).open.as_ref() == Some(thread)).then_some(pane)

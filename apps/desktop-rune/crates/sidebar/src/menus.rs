@@ -172,7 +172,7 @@ pub fn new_thread_in_group(app: &App, group: &t3_store::ThreadGroup) -> MenuItem
             if thread.group.as_ref()?.id != group.id
                 || !seen.insert((environment, &thread.project_id))
                 || !machines.is_connected(environment)
-                || !machines.grants(environment).operate
+                || !t3_machines::live::grants(app, environment).operate
                 || !server::settings(app, environment).thread_groups_enabled
             {
                 return None;

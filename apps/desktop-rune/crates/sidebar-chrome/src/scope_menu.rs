@@ -1,6 +1,11 @@
 //! The menu that narrows the sidebar to some projects or environments.
 
-use rune::{Color, El, Key, KeyEvent, PointerPress, ScrollSpec, TextEdit, Tx, col, el, row, text};
+use std::rc::Rc;
+
+use rune::{
+    Color, El, GrowthSpec, Key, KeyEvent, PointerPress, ScrollSpec, TextEdit, Tx, col, el, row,
+    text,
+};
 use t3_core::{App, EnvironmentId};
 use t3_prefs::{keys, server, t};
 use t3_store::{ProjectChange, quiet, update_project};
@@ -14,6 +19,8 @@ use crate::scope::{self, EnvironmentName, OpenProjectSettings, Scope};
 
 const MENU: &str = "sidebar-scope";
 const BUTTON: &str = "sidebar-scope-button";
+const LIST: &str = "sidebar-scope-list";
+const ROW_HEIGHT: f32 = 32.0;
 const FIELD: &str = "sidebar-scope-search";
 
 #[derive(Default)]
@@ -51,16 +58,19 @@ pub fn group_icon(app: &App, group: &ProjectGroup, size: f32) -> El {
 enum Item {
     Add,
     All,
-    Group(String),
+    Group(usize),
 }
 
 fn items(app: &App, scope: &Scope) -> Vec<Item> {
     let menu = app.get::<Menu>();
     let query = menu.search.text.trim().to_lowercase();
-    let named = |key: &&String| {
-        scope.groups.iter().any(|g| g.key == **key && g.title.to_lowercase().contains(&query))
-    };
-    let groups = menu.order.iter().filter(named).cloned().map(Item::Group);
+    let by_key: std::collections::HashMap<_, _> =
+        scope.groups.iter().enumerate().map(|(index, group)| (&group.key, index)).collect();
+    let groups = menu.order.iter().filter_map(|key| {
+        let &index = by_key.get(key)?;
+        (query.is_empty() || scope.groups[index].title.to_lowercase().contains(&query))
+            .then_some(Item::Group(index))
+    });
     let fixed = if query.is_empty() { vec![Item::Add, Item::All] } else { Vec::new() };
     fixed.into_iter().chain(groups).collect()
 }
@@ -84,6 +94,10 @@ fn show(app: &mut App, tx: &mut Tx) {
     });
     open(app, tx, MENU);
     tx.focus(FIELD, false);
+    if let Some(at) = chosen {
+        let key = &app.get::<Menu>().order[at];
+        tx.scroll_into_view_in(LIST, format!("scope-{key}"));
+    }
 }
 
 /// `None` while there is nothing to choose between.
@@ -144,20 +158,23 @@ pub fn button(app: &App) -> Option<El> {
     Popover::new(MENU).label(t(app, "Projects", &[])).padding(0.0).width(288.0).build_beside(
         app,
         BUTTON,
-        || content(app, &scope, &environments),
+        || content(app, scope, environments),
     );
     Some(button)
 }
 
-fn content(app: &App, scope: &Scope, environments: &[EnvironmentName]) -> El {
+fn content(app: &App, scope: Rc<Scope>, environments: Vec<EnvironmentName>) -> El {
     let c = &app.colors;
     let menu = app.get::<Menu>();
-    let items = items(app, scope);
+    let items = Rc::new(items(app, &scope));
+    let filter = environments.len() > 1 || !scope.hidden_environments.is_empty();
+    let filter = filter.then(|| environment_filter(app, &scope, &environments));
     let field = search_input(&menu.search, t(app, "Search projects...", &[]), FieldSize::Md)
         .label(t(app, "Search projects", &[]))
         .plain()
         .autofocus()
         .on_edit(|app: &mut App| &mut app.get_mut::<Menu>().search)
+        .on_change(|_: &mut App, tx: &mut Tx| tx.scroll_to_instant(LIST, 0.0, 0.0))
         .on_key_preview(on_key)
         .build(&app.kit)
         .key(FIELD);
@@ -166,21 +183,24 @@ fn content(app: &App, scope: &Scope, environments: &[EnvironmentName]) -> El {
         row().w_full().h(64.0).center().child(text(none).font(font::ROW).color(c.text_muted))
     } else {
         let at = menu.at(items.len());
-        let rows = items
-            .iter()
-            .enumerate()
-            .map(|(index, item)| line(app, scope, environments, item, index, index == at));
+        let keys = items.clone();
+        let keyed = scope.clone();
+        let rows = col().w_full().growth(GrowthSpec::default()).virtual_rows(
+            items.len(),
+            ROW_HEIGHT,
+            move |_: &App, i| line_key(&keyed, &keys[i]).into(),
+            move |app: &App, i| line(app, &scope, &environments, &items[i], i, i == at),
+        );
         col()
             .w_full()
-            .key("sidebar-scope-list")
+            .key(LIST)
             .max_h(320.0)
             .padding(4.0)
             .role("listbox")
             .label(t(app, "Projects", &[]))
             .scroll(ScrollSpec::default())
-            .children(rows)
+            .child(rows)
     };
-    let filter = environments.len() > 1 || !scope.hidden_environments.is_empty();
     col()
         .w_full()
         .child(
@@ -192,12 +212,12 @@ fn content(app: &App, scope: &Scope, environments: &[EnvironmentName]) -> El {
                 .child(field.w_full()),
         )
         .child(list)
-        .children(filter.then(|| environment_filter(app, scope, environments)))
+        .children(filter)
 }
 
 fn line(
     app: &App,
-    scope: &Scope,
+    scope: &Rc<Scope>,
     environments: &[EnvironmentName],
     item: &Item,
     index: usize,
@@ -205,7 +225,7 @@ fn line(
 ) -> El {
     let c = &app.colors;
     let group = match item {
-        Item::Group(key) => scope.groups.iter().find(|group| group.key == *key),
+        Item::Group(index) => Some(&scope.groups[*index]),
         _ => None,
     };
     let (mark, label, on) = match (item, group) {
@@ -232,10 +252,11 @@ fn line(
             .child(icon(Icon::Check, 8.0).color(Color::WHITE))
     });
     let press = item.clone();
+    let shown = scope.clone();
     let mut line = row()
-        .key(line_key(item))
+        .key(line_key(scope, item))
         .w_full()
-        .h(32.0)
+        .h(ROW_HEIGHT)
         .pl(8.0)
         .pr(4.0)
         .gap(8.0)
@@ -252,7 +273,7 @@ fn line(
         })
         .on_press(move |app: &mut App, tx: &mut Tx| {
             let several = tx.mods().shift;
-            choose(app, tx, &press, several);
+            choose(app, tx, &shown, &press, several);
         })
         .child(el().size(16.0, 16.0).child(mark).children(check))
         .child(text(label).font(font::ROW).color(c.text).truncate().shrink());
@@ -269,11 +290,11 @@ fn line(
         })
 }
 
-fn line_key(item: &Item) -> String {
+fn line_key(scope: &Scope, item: &Item) -> String {
     match item {
         Item::Add => "scope-add".into(),
         Item::All => "scope-all".into(),
-        Item::Group(key) => format!("scope-{key}"),
+        Item::Group(index) => format!("scope-{}", scope.groups[*index].key),
     }
 }
 
@@ -462,7 +483,7 @@ fn on_key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
     let items = items(app, &scope);
     let at = app.get::<Menu>().at(items.len());
     let group = match items.get(at) {
-        Some(Item::Group(key)) => scope.groups.iter().find(|group| group.key == *key),
+        Some(Item::Group(index)) => Some(&scope.groups[*index]),
         _ => None,
     };
     if let Some(group) = group
@@ -476,11 +497,11 @@ fn on_key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
             let count = items.len();
             let next = if event.key == Key::Down { at + 1 } else { at + count - 1 } % count;
             app.get_mut::<Menu>().move_to(next);
-            tx.scroll_into_view(line_key(&items[next]));
+            tx.scroll_into_view_in(LIST, line_key(&scope, &items[next]));
             true
         }
         Key::Enter if !items.is_empty() => {
-            choose(app, tx, &items[at], event.mods.shift);
+            choose(app, tx, &scope, &items[at], event.mods.shift);
             true
         }
         Key::Function(10) if event.mods.shift && group.is_some() => {
@@ -492,10 +513,15 @@ fn on_key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 /// Shift adds to what is chosen and keeps the menu open.
-fn choose(app: &mut App, tx: &mut Tx, item: &Item, several: bool) {
+fn choose(app: &mut App, tx: &mut Tx, shown: &Scope, item: &Item, several: bool) {
     match item {
-        Item::Group(key) if several => return scope::toggle_scope(app, tx, key),
-        Item::Group(key) => scope::set_scope(app, tx, vec![key.clone()]),
+        Item::Group(index) => {
+            let key = &shown.groups[*index].key;
+            if several {
+                return scope::toggle_scope(app, tx, key);
+            }
+            scope::set_scope(app, tx, vec![key.clone()]);
+        }
         Item::All => scope::clear_scope(app, tx),
         Item::Add => {}
     }

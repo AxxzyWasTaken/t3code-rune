@@ -34,7 +34,7 @@ use t3_core::{App, EnvironmentId, Route, Slot, ThreadRef, intent};
 pub use guests::{Note, NotesChanged, here, note_row, notes};
 pub use list::section as sidebar_section;
 pub use started_by::{started_by_mark, started_by_tag};
-pub use t3_pets::{portrait, sheet_png as sheet};
+pub use t3_pets::{portrait, sheet_bytes as sheet};
 
 use data::BotRef;
 

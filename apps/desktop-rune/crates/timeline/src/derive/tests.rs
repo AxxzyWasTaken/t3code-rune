@@ -188,6 +188,14 @@ fn a_turn_of_only_an_answer_has_nothing_to_fold() {
 }
 
 #[test]
+fn only_a_reply_in_the_same_run_suppresses_an_empty_response() {
+    let mut it = Script::default();
+    it.run("a", Status::Completed).ask("q").say("empty", " ");
+    it.run("b", Status::Completed).ask("again").say("blank", "").say("answer", "Yes.");
+    assert_eq!(it.shown(), ["user:q", "say:empty+footer", "user:again", "say:answer+footer"]);
+}
+
+#[test]
 fn live_work_is_one_row() {
     let mut it = Script::default();
     it.run("a", Status::Running)
@@ -321,8 +329,11 @@ fn a_superseded_attempt_folds_on_its_own() {
         .collect();
     let mut it = Script { attempts, ..Script::default() };
     it.run("a", Status::Running).ask("q");
+    it.nodes.push(Node { id: "child".into(), root_node_id: "node-0".into(), ..Node::default() });
+    it.node = Some("child");
+    it.command("one", "completed");
     it.node = Some("node-0");
-    it.command("one", "completed").command("two", "cancelled");
+    it.command("two", "cancelled");
     it.node = Some("node-1");
     it.steer("s", "completed").command("three", "running");
     assert_eq!(it.shown(), ["user:q", "working", "attempt", "user:s", "live(three)"]);

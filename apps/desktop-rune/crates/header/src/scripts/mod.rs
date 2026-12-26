@@ -8,7 +8,7 @@ mod save;
 use std::collections::HashMap;
 
 use rune::{El, Tx, row};
-use serde_json::{Value, json};
+use serde_json::json;
 use t3_core::{App, EnvironmentId, ThreadRef};
 use t3_prefs::{keys, t, ui_state};
 use t3_store::{Id, Project, ProjectScript, ScriptIcon};
@@ -24,12 +24,12 @@ type ProjectKey = (EnvironmentId, Id);
 pub struct Scripts {
     /// What each project's `t3.json` offers.
     files: HashMap<ProjectKey, Vec<FileScript>>,
-    terminals: run::Terminals,
+    /// The terminal each script was last run in.
+    ran_in: HashMap<(ThreadRef, Id), Id>,
     editor: Option<editor::Editor>,
 }
 
 pub fn register(app: &mut App) {
-    run::register(app);
     editor::register(app);
     app.on::<keys::RunScript>(|app, tx, wanted| {
         let Some(thread) = current(app).cloned() else { return };
@@ -216,8 +216,4 @@ fn load_file(app: &mut App, environment: &EnvironmentId, project: &Project) {
             tx.animated();
         }
     });
-}
-
-fn text_of<'a>(value: &'a Value, name: &str) -> &'a str {
-    value[name].as_str().unwrap_or_default()
 }

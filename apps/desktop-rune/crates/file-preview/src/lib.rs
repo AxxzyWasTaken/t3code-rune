@@ -161,6 +161,7 @@ fn page(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: FileKey) -> El {
         None => states::loading(app),
     };
     let (shown, of) = (key.clone(), thread.clone());
+    let hidden = key.clone();
     let content = col()
         .key(key.id())
         .grow(1.0)
@@ -169,7 +170,9 @@ fn page(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: FileKey) -> El {
         .transition(Transition::none())
         .on_mount(move |app: &mut App, tx: &mut Tx| {
             // A file that comes back into view may have changed since it was read.
-            let file = app.get_mut::<Files>().file_mut(&shown);
+            let files = app.get_mut::<Files>();
+            *files.mounted.entry(shown.clone()).or_default() += 1;
+            let file = files.file_mut(&shown);
             if let Some(file) = file.filter(|file| !file.loading) {
                 file.outdate(&shown);
             }
@@ -177,6 +180,7 @@ fn page(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: FileKey) -> El {
                 t3_files::follow(app, tx, &of, &shown.path);
             }
         })
+        .on_unmount(move |app: &mut App, _| app.get_mut::<Files>().unmount(&hidden))
         .child(content);
     // Outside the file's own key, so it holds still from one file to the next.
     let tree = explorer::beside(app, cx, thread, &key);

@@ -35,7 +35,7 @@ mod zoom;
 mod tests;
 
 use rune::{Cx, El};
-use t3_core::intent::{Connected, OpenPicture};
+use t3_core::intent::{Connected, Navigate, OpenPicture};
 use t3_core::{App, Slot, ThreadRef};
 use t3_store::DetailChanged;
 
@@ -61,6 +61,11 @@ pub fn register(app: &mut App) {
     app.on::<Connected>(|app, _, Connected(environment)| media::reconnected(app, environment));
     app.on::<OpenPicture>(viewer::open_picture);
     app.on::<t3_markdown::OpenUpload>(viewer::open_upload);
+    app.on::<Navigate>(|app, _, Navigate(route)| {
+        if !route.is_modal() {
+            media::trim_idle(app);
+        }
+    });
     app.on::<DetailChanged>(|app, tx, DetailChanged(thread)| {
         actions::settle(app, tx, Some(thread));
     });

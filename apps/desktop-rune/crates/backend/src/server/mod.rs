@@ -26,7 +26,7 @@ const LAST_RESTART: Duration = Duration::from_secs(10);
 /// Restarts without an answer before the user hears about it.
 const QUIET_RESTARTS: u32 = 3;
 const READY_LIMIT: Duration = Duration::from_secs(180);
-const READY_POLL: Duration = Duration::from_millis(100);
+const READY_POLL: Duration = Duration::from_millis(20);
 const STOP_GRACE: Duration = Duration::from_secs(5);
 const KILL_GRACE: Duration = Duration::from_secs(2);
 const DRAIN: Duration = Duration::from_secs(1);
@@ -523,7 +523,13 @@ impl Worker {
                     slow = true;
                     let _ = events.send(Event::Slow(run));
                 }
-                std::thread::sleep(READY_POLL);
+                // Keep the normal launch responsive, then back off during long migrations.
+                let delay = if start.elapsed() < Duration::from_secs(3) {
+                    READY_POLL
+                } else {
+                    Duration::from_millis(100)
+                };
+                std::thread::sleep(delay);
             }
         });
     }

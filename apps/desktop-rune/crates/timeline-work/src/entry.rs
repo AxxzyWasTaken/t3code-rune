@@ -59,9 +59,9 @@ impl<'a> Entry<'a> {
     }
 
     /// Whether it is something the agent did, rather than news about the thread.
-    pub fn is_tool(&self) -> bool {
+    fn is_tool(item: &Item) -> bool {
         matches!(
-            self.item.body,
+            item.body,
             ItemBody::CommandExecution(_)
                 | ItemBody::FileChange(_)
                 | ItemBody::FileSearch(_)
@@ -79,10 +79,10 @@ impl<'a> Entry<'a> {
     }
 
     /// Whether a group shows it. Thoughts without words and tools that never began are left out.
-    pub fn is_visible(&self) -> bool {
-        match &self.item.body {
+    pub fn is_visible(item: &Item) -> bool {
+        match &item.body {
             ItemBody::Reasoning(body) => !body.text.trim().is_empty() || body.text_omitted,
-            _ => !self.is_tool() || self.progress != Progress::Idle,
+            _ => item.status != Status::Idle || !Self::is_tool(item),
         }
     }
 
@@ -123,7 +123,7 @@ impl<'a> Entry<'a> {
                     action_icon(self.action).unwrap_or(Icon::Wrench)
                 }
             }
-            _ if self.is_tool() => action_icon(self.action).unwrap_or(Icon::Zap),
+            _ if Self::is_tool(self.item) => action_icon(self.action).unwrap_or(Icon::Zap),
             _ => Icon::Check,
         }
     }

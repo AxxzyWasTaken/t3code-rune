@@ -1,4 +1,4 @@
-//! Times whole frames without a window: while a reply streams in, and while the thread scrolls.
+//! Times streaming text updates or whole frames without a window.
 
 use std::time::{Duration, Instant};
 
@@ -17,6 +17,9 @@ pub fn run(size: (f32, f32), setup: fn(&mut App), view: fn(&App, &mut Cx<App>) -
         app
     });
     let mut runtime = app.headless_runtime(size, Env::new(true, 1.0));
+    if std::env::var("MEASURE").as_deref() == Ok("append") {
+        return measure_appends(&mut runtime);
+    }
     // The thread arrives over a socket, then has to settle.
     for _ in 0..120 {
         runtime.frame(1.0 / 60.0);
@@ -48,4 +51,46 @@ fn measure(
     times.sort_unstable_by(f64::total_cmp);
     let at = |part: f64| times[((times.len() - 1) as f64 * part) as usize];
     println!("{what}: p50 {:.2} ms, p95 {:.2} ms, worst {:.2} ms", at(0.5), at(0.95), at(1.0));
+}
+
+fn measure_appends(runtime: &mut Runtime<App>) {
+    use crate::server::ITEMS;
+    use t3_core::Route;
+    use t3_store::{Store, fixtures};
+
+    const WARMUP: usize = 20;
+    const SAMPLES: usize = 500;
+    const CHUNK: &str = " x";
+
+    assert!(std::env::var("SHOW").as_deref() == Ok("bulk"), "use SHOW=bulk with MEASURE=append");
+    let start = Instant::now();
+    let thread = loop {
+        assert!(start.elapsed() < Duration::from_secs(30), "timed out loading the bulk thread");
+        runtime.frame(1.0 / 60.0);
+        if let Route::Thread(thread) = &runtime.state.route
+            && let Some(detail) = runtime.state.get::<Store>().detail(thread)
+            && detail.rows().len() == ITEMS
+        {
+            break thread.clone();
+        }
+        std::thread::sleep(Duration::from_millis(16));
+    };
+    let mut times = Vec::with_capacity(SAMPLES);
+    for index in 0..WARMUP + SAMPLES {
+        let mut tx = rune::Tx::default();
+        let start = Instant::now();
+        fixtures::stream_text(&mut runtime.state, &mut tx, &thread, CHUNK);
+        if index >= WARMUP {
+            times.push(start.elapsed());
+        }
+    }
+    let detail = runtime.state.get::<Store>().detail(&thread).unwrap();
+    let reply = detail.item("writing").unwrap().text().unwrap();
+    assert_eq!(reply.len(), (WARMUP + SAMPLES) * CHUNK.len());
+    times.sort_unstable();
+    println!(
+        "{ITEMS} items, {SAMPLES} appends ({WARMUP} warm-ups): median {:?}, p95 {:?}",
+        times[SAMPLES / 2],
+        times[SAMPLES * 95 / 100]
+    );
 }

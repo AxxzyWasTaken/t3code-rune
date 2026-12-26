@@ -136,7 +136,7 @@ impl Thread {
         request.is_some_and(|request| request.kind == RequestKind::UserInput)
     }
 
-    fn needs_user_action(&self) -> bool {
+    pub(crate) fn needs_user_action(&self) -> bool {
         self.pending_background_tasks.iter().any(|task| task.needs_user_action == Some(true))
     }
 

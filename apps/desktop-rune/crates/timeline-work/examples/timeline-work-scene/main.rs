@@ -2,7 +2,7 @@
 //! held back parts load through the real calls.
 //!
 //! `cargo run -p t3-timeline-work --example timeline-work-scene -- --settle --snap out.png`
-//! `SHOW=rows|group|live` picks what is drawn, and `T3_MODE=light` draws it on the light theme.
+//! `SHOW=rows|group|live|bulk` picks what is drawn, and `T3_MODE=light` draws it on the light theme.
 
 mod server;
 
@@ -26,6 +26,10 @@ fn main() {
 }
 
 fn setup(app: &mut App) {
+    setup_scene(app, std::env::var("SHOW").unwrap_or_else(|_| "rows".into()));
+}
+
+fn setup_scene(app: &mut App, show: String) {
     t3_store::register(app);
     let state = std::env::temp_dir().join(format!("t3-timeline-work-{}", std::process::id()));
     t3_prefs::register_in(app, &state);
@@ -39,7 +43,6 @@ fn setup(app: &mut App) {
     }
     // The fixture thread, whose items the server's snapshot replaces.
     let thread = fixtures::fill(app).long;
-    let show = std::env::var("SHOW").unwrap_or_else(|_| "rows".into());
     app.insert(Scene { thread: thread.clone(), show: show.clone(), asked: None });
     app.on::<OpenPanel>(|app, _, open| {
         app.get_mut::<Scene>().asked = Some(format!("{:?}", open.panel));
@@ -87,4 +90,60 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
     let page = col().w_full().items_center().padding(24.0).child(column);
     let scroller = col().key("page").w_full().h_full().scroll(ScrollSpec::default());
     scroller.child(page).scroll_bar(&app.kit)
+}
+
+#[test]
+fn long_tool_groups_scroll_to_the_last_command_without_mounting_every_row() {
+    use rune::{AppSpec, Env};
+    use std::time::{Duration, Instant};
+
+    let size = (860.0, 900.0);
+    let scene = rune::App::new(AppSpec::new("Tools", size, App::default, view));
+    let handle = scene.handle();
+    let mut rt = scene.headless_runtime(size, Env::default());
+    rt.state.handle = Some(handle);
+    setup_scene(&mut rt.state, "bulk".into());
+    let first = "work/fixtures/long/step-0-group-line";
+    let start = Instant::now();
+    while rt.find(first).is_none() {
+        assert!(start.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(5));
+        rt.frame(0.016);
+    }
+    let start = Instant::now();
+    rt.click(first);
+    let click = start.elapsed();
+    rt.settle_all();
+    rt.frame(0.016);
+    let mounted = rt
+        .elements()
+        .iter()
+        .filter(|el| {
+            el.key
+                .as_ref()
+                .is_some_and(|k| k.starts_with("work/fixtures/long/step-") && k.ends_with("-line"))
+        })
+        .count();
+    let nodes = rt.stats.layout_nodes;
+    let mut samples = Vec::new();
+    for _ in 0..20 {
+        let start = Instant::now();
+        rt.update(|_, _| {});
+        rt.frame(0.016);
+        samples.push(start.elapsed());
+    }
+    samples.sort_unstable();
+    println!(
+        "click {click:?}, {mounted} lines, {nodes} layout nodes, median redraw {:?}",
+        samples[10]
+    );
+    assert!(rt.find("work/fixtures/long/step-0-line").is_some());
+    rt.wheel(400.0, 200.0, -100_000.0);
+    rt.settle_all();
+    rt.frame(0.016);
+    rt.click("work/fixtures/long/step-999-line");
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(rt.find("work/fixtures/long/step-999-inside").is_some());
+    assert!(mounted < 100);
 }

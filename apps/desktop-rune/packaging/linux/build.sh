@@ -70,7 +70,9 @@ if command -v appimagetool > /dev/null; then
   ln -s "$ID.png" "$APP/.DirIcon"
   # No version in the name: an update replaces the file under the name it has.
   FILES+=("$OUT/t3-code-rune-$LINUX_ARCH.AppImage")
-  ARCH=$LINUX_ARCH appimagetool "$APP" "${FILES[1]}"
+  ARCH=$LINUX_ARCH appimagetool --comp zstd \
+    --mksquashfs-opt -b --mksquashfs-opt 1M \
+    --mksquashfs-opt -Xcompression-level --mksquashfs-opt 19 "$APP" "${FILES[1]}"
 else
   echo "appimagetool not found, no AppImage was built" >&2
 fi

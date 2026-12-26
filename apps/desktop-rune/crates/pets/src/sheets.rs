@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use rune::{El, Pixels, PixelsWrap, el};
+use rune::{El, ImageLimits, Pixels, PixelsWrap, el, raster_rgba_contain};
 use serde_json::json;
 use t3_core::{App, EnvironmentId};
 
@@ -16,6 +16,8 @@ pub const FRAME: f64 = 0.14;
 const COLUMNS: usize = 8;
 const FRAMES: usize = 4;
 const CELL: u32 = 192;
+const WIDTH: u32 = COLUMNS as u32 * CELL;
+const BUNDLED_HEIGHT: u32 = STATES.len().div_ceil(2) as u32 * CELL;
 
 const STATES: [&str; 13] = [
     "idle",
@@ -52,7 +54,7 @@ macro_rules! sheet {
             env!("CARGO_MANIFEST_DIR"),
             "/../../../web/public/bots/pets/",
             $name,
-            ".png"
+            ".webp"
         ))
     };
 }
@@ -81,17 +83,22 @@ fn species(pet: &str) -> Option<&'static Species> {
     SPECIES.iter().find(|species| species.id == pet)
 }
 
-/// A built-in pet's sheet, as a PNG.
-pub fn sheet_png(pet: &str) -> Option<&'static [u8]> {
+/// A built-in pet's sheet, encoded as lossless WebP.
+pub fn sheet_bytes(pet: &str) -> Option<&'static [u8]> {
     species(pet).map(|species| species.sheet)
+}
+
+fn bundled_rgba(species: &Species) -> Option<Vec<u8>> {
+    let (w, h, pixels) =
+        raster_rgba_contain(species.sheet, u32::MAX, u32::MAX, ImageLimits::new()).ok()?;
+    (w == WIDTH && h == BUNDLED_HEIGHT).then_some(pixels)
 }
 
 /// A built-in pet at rest: the side of the square picture and its RGBA pixels.
 pub fn portrait(pet: &str) -> Option<(u32, Vec<u8>)> {
-    let image = rune::image::png_rgba8(sheet_png(pet)?).ok()?;
-    let across = image.width() as usize * 4;
+    let rows = bundled_rgba(species(pet)?)?;
+    let across = WIDTH as usize * 4;
     let side = CELL as usize;
-    let rows = image.into_raw();
     // Its first motion is resting, and the first frame of that is the still one.
     let pixels = rows.chunks_exact(across).take(side).flat_map(|row| &row[..side * 4]);
     Some((CELL, pixels.copied().collect()))
@@ -264,7 +271,7 @@ fn decode(bytes: &[u8]) -> Option<Pixels> {
     let image = rune::image::png_rgba8(bytes).ok()?;
     let (width, height) = (image.width(), image.height());
     // Anything else is not a sheet and would draw nonsense.
-    let fits = width == COLUMNS as u32 * CELL && height > 0 && height % CELL == 0;
+    let fits = width == WIDTH && height > 0 && height % CELL == 0;
     fits.then(|| Pixels::from_rgba(width, height, image.into_raw()))
 }
 
@@ -294,7 +301,11 @@ fn sheet(app: &mut App, id: &str, ask: impl FnOnce(&mut App)) -> Result<Option<P
 }
 
 fn bundled(app: &mut App, species: &'static Species) -> Result<Option<Pixels>, ()> {
-    sheet(app, species.id, |app| load(app, species.id.to_owned(), || decode(species.sheet)))
+    sheet(app, species.id, |app| {
+        load(app, species.id.to_owned(), || {
+            Some(Pixels::from_rgba(WIDTH, BUNDLED_HEIGHT, bundled_rgba(species)?))
+        })
+    })
 }
 
 /// A sheet its server keeps: a custom pet's, or a built-in pet's learned motions.
@@ -397,8 +408,12 @@ mod tests {
 
     #[test]
     fn bundled_sheets_hold_every_state() {
-        let cat = rune::image::png_rgba8(SPECIES[0].sheet).unwrap();
-        assert_eq!(cat.height(), STATES.len().div_ceil(2) as u32 * CELL);
+        for species in &SPECIES {
+            let info = rune::image::probe_raster(species.sheet, ImageLimits::new()).unwrap();
+            assert_eq!(info.encoded_size, [WIDTH, BUNDLED_HEIGHT], "{}", species.id);
+        }
+        let (side, portrait) = portrait("cat").unwrap();
+        assert_eq!(portrait.len(), (side * side * 4) as usize);
         assert!(decode(b"not a picture").is_none());
     }
 }
