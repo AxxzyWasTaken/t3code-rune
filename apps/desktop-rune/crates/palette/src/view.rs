@@ -43,7 +43,7 @@ fn dialog(app: &App, width: f32, height: f32) {
         .clip_rounded(16.0)
         .fill(c.overlay)
         .border(1.0, c.overlay_border)
-        .child(header(app))
+        .child(header(app, width))
         .children(note(app))
         .child(match page {
             Page::Repository(..) => empty(app),
@@ -72,7 +72,7 @@ fn arrival() -> Transition {
     Transition::asymmetric(grow, Transition::opacity()).springs(motion::OVERLAY)
 }
 
-fn header(app: &App) -> El {
+fn header(app: &App, width: f32) -> El {
     let c = &app.colors;
     let state = palette(app);
     let lead = if state.has_parent() {
@@ -87,11 +87,17 @@ fn header(app: &App) -> El {
         let mark = icon(pages::icon(state.page()), 18.0).color(c.text_muted);
         row().key("lead").size(24.0, 24.0).center().child(mark)
     };
+    let label = pages::placeholder(app);
+    let placeholder = if width < 480.0 && matches!(state.page(), Page::Root) {
+        t(app, "Search...", &[])
+    } else {
+        label.clone()
+    };
     let field = text_input(&state.input, QUERY)
         .color(c.text)
         .key(FIELD)
-        .label(pages::placeholder(app))
-        .placeholder(pages::placeholder(app), c.text_faint)
+        .label(label)
+        .placeholder(placeholder, c.text_faint)
         .caret_color(c.text)
         .single_line()
         .on_edit(|app: &mut App| &mut palette_mut(app).input)

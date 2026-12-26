@@ -13,24 +13,43 @@ pub struct Folded {
 
 impl Folded {
     pub fn new(text: &str) -> Self {
-        let mut folded = Self::default();
+        if text.is_empty() {
+            return Self::default();
+        }
+        let ascii = text.is_ascii();
+        let count = if ascii { text.len() } else { text.chars().count() };
+        let mut folded = Self {
+            chars: Vec::with_capacity(count),
+            from: if ascii { Vec::new() } else { Vec::with_capacity(count + 1) },
+            starts: Vec::with_capacity(count),
+        };
         let mut before: Option<char> = None;
         for (at, c) in text.char_indices() {
             let camel = before.is_some_and(|b| b.is_lowercase()) && c.is_uppercase();
             let start =
                 c.is_alphanumeric() && (camel || before.is_none_or(|b| !b.is_alphanumeric()));
-            for (i, lower) in c.to_lowercase().enumerate() {
-                folded.chars.push(plain(lower));
-                folded.from.push(at as u32);
-                folded.starts.push(start && i == 0);
+            if ascii {
+                folded.chars.push(c.to_ascii_lowercase());
+                folded.starts.push(start);
+            } else {
+                for (i, lower) in c.to_lowercase().enumerate() {
+                    folded.chars.push(plain(lower));
+                    folded.from.push(at as u32);
+                    folded.starts.push(start && i == 0);
+                }
             }
             before = Some(c);
         }
-        folded.from.push(text.len() as u32);
+        if !ascii {
+            folded.from.push(text.len() as u32);
+        }
         folded
     }
 
     fn original(&self, range: Range<usize>) -> Range<usize> {
+        if self.from.is_empty() {
+            return range;
+        }
         self.from[range.start] as usize..self.from[range.end] as usize
     }
 
@@ -47,7 +66,8 @@ impl Folded {
     fn find(&self, needle: &[char]) -> impl Iterator<Item = usize> {
         let last = self.chars.len().checked_sub(needle.len()).filter(|_| !needle.is_empty());
         let places = last.map_or(0..0, |last| 0..last + 1);
-        places.filter(move |&at| self.chars[at..].starts_with(needle))
+        places
+            .filter(move |&at| self.chars[at] == needle[0] && self.chars[at..].starts_with(needle))
     }
 }
 
@@ -282,7 +302,9 @@ fn joined(needle: &[char], text: &Folded) -> Option<Range<usize>> {
         }
         Some(start..at)
     };
-    text.words().find_map(|word| from(word.start))
+    text.words()
+        .filter(|word| text.chars[word.start] == needle[0])
+        .find_map(|word| from(word.start))
 }
 
 /// Whether `word`, or as much of it as was typed, differs by one wrong, missing, extra or swapped

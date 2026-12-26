@@ -54,7 +54,7 @@ impl Scope {
 
     /// The groups the sidebar is narrowed to, none when it shows all.
     pub fn selected_groups(&self) -> impl Iterator<Item = &ProjectGroup> {
-        self.pickable().filter(|group| self.selected.contains(&group.key))
+        self.pickable().filter(|group| self.selected.contains(&group.key)).take(self.selected.len())
     }
 
     /// Projects to offer: pinned first, without archived ones.
@@ -302,5 +302,55 @@ mod tests {
         };
         assert_eq!(after(&["b"]), ["both", "deleted"]);
         assert_eq!(after(&["a", "b"]), selected);
+    }
+
+    #[test]
+    fn project_menu_wraps_to_the_last_project() {
+        use rune::{Env, Key, KeyEvent, Mods, Runtime, el};
+        use std::time::Instant;
+        let mut app = App::default();
+        t3_ui::register(&mut app);
+        t3_store::register(&mut app);
+        register(&mut app);
+        crate::scope_menu::register(&mut app);
+        scope(&app);
+        let mut group = groups().remove(0);
+        group.pinned = false;
+        let projects = (0..2000).map(|i| {
+            let key = format!("project-{i}");
+            ProjectGroup { key: key.clone(), title: key, ..group.clone() }
+        });
+        let mut filter = app.get_mut::<Filter>().cache.borrow_mut();
+        filter.as_mut().unwrap().1 = Rc::new(Scope::new(projects.collect(), &[], &[]));
+        drop(filter);
+        let mut runtime = Runtime::new(
+            app,
+            |app, cx| {
+                let trigger = crate::scope_menu::button(app).unwrap_or_else(el);
+                app.compose(el().w_full().h_full().child(trigger), cx)
+            },
+            (900.0, 640.0),
+            Env::new(true, 1.0),
+        );
+        runtime.frame(0.0);
+        let start = Instant::now();
+        runtime.click("sidebar-scope-button");
+        println!("open {:?}, {} layout nodes", start.elapsed(), runtime.stats.layout_nodes);
+        runtime.settle_all();
+        runtime.frame(1.0 / 60.0);
+        assert!(runtime.find("scope-project-0").is_some());
+        assert!(runtime.find("scope-project-1999").is_none());
+        for _ in 0..2 {
+            let start = Instant::now();
+            let event = KeyEvent { key: Key::Up, mods: Mods::NONE };
+            runtime.key(event.clone());
+            runtime.key_up(event);
+            runtime.frame(1.0 / 60.0);
+            println!("move {:?}, {} layout nodes", start.elapsed(), runtime.stats.layout_nodes);
+            runtime.settle_all();
+            runtime.frame(1.0 / 60.0);
+        }
+        runtime.click("scope-project-1999");
+        assert_eq!(runtime.state.get::<Filter>().selected, ["project-1999"]);
     }
 }

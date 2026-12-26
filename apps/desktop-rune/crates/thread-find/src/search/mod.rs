@@ -144,6 +144,8 @@ struct Search {
     /// The highlight has moved, so nothing may shift under it.
     moved: bool,
     names: HashMap<ThreadRef, (u64, u64, Names)>,
+    /// First match found only by project or machine, before merging server messages.
+    context: Option<usize>,
     results: Rc<Results>,
 }
 
@@ -173,14 +175,36 @@ pub fn results(
     let allowed = store.projects().filter(|(env, project)| within(env, &project.id));
     let scope: Vec<_> = allowed.map(|(env, project)| (env.clone(), project.id.clone())).collect();
     let revisions: Vec<u64> = store.shells().map(|(_, shell)| shell.revision()).collect();
-    if search.query != query || search.scope != scope {
+    let scope_changed = search.scope != scope;
+    let reindex = scope_changed || search.revisions != revisions;
+    if search.query != query || scope_changed {
         (search.query, search.scope) = (query, scope);
         begin(app, &mut search);
-    } else if search.revisions == revisions {
+    } else if !reindex {
         return search.results.clone();
     }
-    search.revisions = revisions;
-    update(app, &mut search, true);
+    if reindex {
+        search.revisions = revisions;
+        index(app, &mut search);
+    }
+    let typed = Typed::new(&search.query);
+    let rows = || {
+        store.threads().filter_map(|(environment, thread)| {
+            let id = ThreadRef { environment: environment.clone(), thread: thread.id.clone() };
+            let names = &search.names.get(&id)?.2;
+            Some((id, thread, names))
+        })
+    };
+    let hits = if typed.is_empty() { Vec::new() } else { rank(&typed, rows, Timestamp::now()) };
+    search.context = hits.iter().position(|hit| hit.context_only);
+    let by_name = |hit: Hit| Found {
+        thread: hit.thread,
+        title: hit.title,
+        pull_request: hit.pull_request,
+        message: None,
+    };
+    let names = hits.into_iter().map(by_name).collect();
+    merge(app, &mut search, true, names);
     search.results.clone()
 }
 
@@ -285,16 +309,15 @@ fn receive(app: &App, turn: u64, environment: &EnvironmentId, reply: Result<Valu
     update(app, &mut search, locked);
 }
 
-/// Works out the list again. Shown message matches keep their places when `locked`.
-fn update(app: &App, search: &mut Search, locked: bool) {
+/// Only shell and scope changes invalidate the set of searchable threads.
+fn index(app: &App, search: &mut Search) {
     let store = app.get::<Store>();
-    let now = Timestamp::now();
     let scope: HashSet<_> = search.scope.iter().map(|(env, id)| (&**env, &**id)).collect();
     let named = app.environments.len() > 1;
     let departed = |thread: &Thread| {
         thread.handoff.as_ref().is_some_and(|handoff| &*handoff.state == "departed")
     };
-    let mut threads = HashMap::new();
+    let mut count = 0;
     for (environment, thread) in store.threads() {
         if !scope.contains(&(&**environment, &*thread.project_id)) || departed(thread) {
             continue;
@@ -306,22 +329,39 @@ fn update(app: &App, search: &mut Search, locked: bool) {
             let label = app.environments.get(environment).filter(|_| named).map(|e| &*e.label);
             let title = project.map_or("", |project| &project.title);
             let names = Names::new(thread, title, label);
-            search.names.insert(id.clone(), (revision.0, revision.1, names));
+            search.names.insert(id, (revision.0, revision.1, names));
         }
-        threads.insert(id, thread);
+        count += 1;
     }
-    search.names.retain(|id, _| threads.contains_key(id));
+    if count != search.names.len() {
+        search.names.retain(|id, _| {
+            store.thread(id).is_some_and(|thread| {
+                thread.is_listed()
+                    && !thread.is_archived()
+                    && !departed(thread)
+                    && scope.contains(&(&*id.environment, &*thread.project_id))
+            })
+        });
+    }
+}
 
-    let typed = Typed::new(&search.query);
-    let mut rows: Vec<_> = threads.iter().map(|(id, thread)| (id, *thread)).collect();
-    rows.sort_by(|a, b| b.1.active_at().cmp(&a.1.active_at()).then_with(|| a.0.cmp(b.0)));
-    let rows = rows.into_iter().map(|(id, thread)| (id.clone(), thread, &search.names[id].2));
-    let hits = if typed.is_empty() { Vec::new() } else { rank(&typed, rows, now) };
+/// A message response cannot change which titles matched. Reuse their order and marks.
+fn update(app: &App, search: &mut Search, locked: bool) {
+    let names =
+        search.results.threads.iter().filter(|row| row.message.is_none()).cloned().collect();
+    merge(app, search, locked, names);
+}
 
+fn merge(app: &App, search: &mut Search, locked: bool, mut found: Vec<Found>) {
+    let store = app.get::<Store>();
+    let now = Timestamp::now();
     let mut best: HashMap<ThreadRef, (&Match, _)> = HashMap::new();
     for found in &search.matches {
         let id = found.thread();
-        let Some(thread) = threads.get(&id) else { continue };
+        if !search.names.contains_key(&id) {
+            continue;
+        }
+        let Some(thread) = store.thread(&id) else { continue };
         let key = found.key(thread, now);
         if best.get(&id).is_none_or(|(_, held)| key > *held) {
             best.insert(id, (found, key));
@@ -331,7 +371,12 @@ fn update(app: &App, search: &mut Search, locked: bool) {
     ranked.sort_by(|(a, (_, x)), (b, (_, y))| {
         y.partial_cmp(x).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.cmp(b))
     });
-    let listed: HashSet<&ThreadRef> = hits.iter().map(|hit| &hit.thread).collect();
+    // Only message candidates need a duplicate check, even for thousands of title hits.
+    let listed: HashSet<&ThreadRef> = if best.is_empty() {
+        HashSet::new()
+    } else {
+        found.iter().map(|hit| &hit.thread).filter(|id| best.contains_key(*id)).collect()
+    };
     let can_lead = |id: &ThreadRef| {
         let open = matches!(&app.route, Route::Thread(open) if open == id);
         !open && !listed.contains(id) && best[id].0.is_strong()
@@ -355,19 +400,12 @@ fn update(app: &App, search: &mut Search, locked: bool) {
             }),
         }
     };
-    let context = hits.iter().position(|hit| hit.context_only);
+    let context = search.context;
     let lead =
         search.order.lead(&search.query).filter(|lead| context.is_some() && !listed.contains(lead));
     let messages = search.order.shown().filter(|id| !listed.contains(id) && Some(*id) != lead);
     let messages: Vec<Found> = messages.map(by_message).collect();
     let lead = lead.map(by_message);
-    let by_name = |hit: Hit| Found {
-        thread: hit.thread,
-        title: hit.title,
-        pull_request: hit.pull_request,
-        message: None,
-    };
-    let mut found: Vec<Found> = hits.into_iter().map(by_name).collect();
     if let (Some(lead), Some(at)) = (lead, context) {
         found.insert(at, lead);
     }
@@ -380,5 +418,38 @@ fn update(app: &App, search: &mut Search, locked: bool) {
     let results = Results { threads: found, progress };
     if *search.results != results {
         search.results = Rc::new(results);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn message_replies_keep_local_matches_and_respect_scope_changes() {
+        let mut app = App::default();
+        t3_store::register(&mut app);
+        register(&mut app);
+        let fixture = t3_store::fixtures::fill(&mut app);
+        let local = results(&app, "instant", |_, _| true);
+        assert!(local.threads.iter().any(|row| row.thread == fixture.long));
+        let turn = app.get::<RefCell<Search>>().borrow().turn;
+        let matches = json!({"matches": [
+            {"threadId": "long", "source": "user", "snippet": "instant duplicate"},
+            {"threadId": "asking", "source": "user", "snippet": "instant reply"}
+        ]});
+        receive(&app, turn, &fixture.long.environment, Ok(matches.clone()));
+        let combined = results(&app, "instant", |_, _| true);
+        assert_eq!(combined.threads[..local.threads.len()], local.threads);
+        assert_eq!(combined.threads.len(), local.threads.len() + 1);
+        assert_eq!(combined.threads.last().unwrap().thread, fixture.asking);
+
+        let hidden = results(&app, "instant", |_, project| project != &fixture.project);
+        assert!(hidden.threads.is_empty());
+        receive(&app, turn, &fixture.long.environment, Ok(matches));
+        assert!(
+            results(&app, "instant", |_, project| project != &fixture.project).threads.is_empty()
+        );
+        assert_eq!(results(&app, "instant", |_, _| true), local);
     }
 }

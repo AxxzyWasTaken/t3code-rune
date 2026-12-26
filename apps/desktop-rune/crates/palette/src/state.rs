@@ -1,5 +1,6 @@
 //! What the palette shows, and moving between its pages.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -70,7 +71,7 @@ pub struct Palette {
     pub turn: u64,
     /// Goes up with every page, so work that was sent ends where it began, whatever is typed since.
     pub visit: u64,
-    pub index: Index,
+    pub index: RefCell<Index>,
     pub messages: Vec<MessageHit>,
     /// Machines still looking for messages.
     pub searching: usize,
@@ -182,6 +183,9 @@ pub fn toggle(app: &mut App, tx: &mut Tx, page: Page) {
 pub fn close(app: &mut App, tx: &mut Tx) {
     let state = palette_mut(app);
     state.open = false;
+    state.rows = Vec::new();
+    state.at = None;
+    state.messages = Vec::new();
     state.turn += 1;
     state.visit += 1;
     state.searching = 0;
@@ -280,9 +284,6 @@ pub fn refresh(app: &mut App, edited: bool) {
     if !palette(app).open {
         return;
     }
-    let mut index = std::mem::take(&mut palette_mut(app).index);
-    index.update(app.get::<t3_store::Store>());
-    palette_mut(app).index = index;
     let rows = pages::rows(app);
     palette_mut(app).show_rows(rows, edited);
 }

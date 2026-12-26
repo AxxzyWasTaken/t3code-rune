@@ -18,7 +18,28 @@ struct Folded {
 
 /// Byte ranges of every match, left to right and never overlapping.
 pub fn ranges(text: &str, query: &str) -> Vec<Range<usize>> {
-    let needle: Vec<char> = fold(query.trim()).into_iter().map(|c| c.char).collect();
+    let query = query.trim();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    // A single ASCII token in ASCII text needs neither whitespace folding nor a map
+    // from normalized characters back to byte ranges.
+    if query.is_ascii() && !query.contains(char::is_whitespace) && text.is_ascii() {
+        let mut found = Vec::new();
+        let (hay, needle) = (text.as_bytes(), query.as_bytes());
+        let mut at = 0;
+        while at + needle.len() <= hay.len() {
+            let end = at + needle.len();
+            if hay[at..end].eq_ignore_ascii_case(needle) {
+                found.push(at..end);
+                at = end;
+            } else {
+                at += 1;
+            }
+        }
+        return found;
+    }
+    let needle: Vec<char> = fold(query).into_iter().map(|c| c.char).collect();
     let Some(&first) = needle.first() else { return Vec::new() };
     let hay = fold(text);
     let accented = needle.iter().any(|c| !c.is_ascii());
@@ -121,6 +142,7 @@ mod tests {
         assert_eq!(hits("İstanbul i\u{307}stanbul", "istanbul"), ["İstanbul", "i\u{307}stanbul"]);
         assert_eq!(hits("ΟΔΟΣ", "οδος"), ["ΟΔΟΣ"]);
         assert_eq!(hits("aaaa", "aa").len(), 2);
+        assert_eq!(hits("  aAaA\tAa", " aA "), ["aA", "aA", "Aa"]);
         assert!(hits("anything", "  ").is_empty());
     }
 
