@@ -17127,7 +17127,7 @@
   "aa2eaad62af67d7b": "Det läggs ändå till när det är klart.",
   "1fb72ef67210fc7b": "Ange ett namn för kontot.",
   "d9fa5c9ce5143da4": [
-    "T3 Code använder namnet ",
+    "T3 Code Rune använder namnet ",
     [
       "name"
     ],
@@ -29053,7 +29053,7 @@
     "."
   ],
   "8ab39dcbb580141d": [
-    "Hanteras av T3 Code · v",
+    "Hanteras av T3 Code Rune · v",
     [
       "version"
     ],
@@ -29091,7 +29091,7 @@
   "06356117a40f80ea": "Återanslut konto",
   "564d9e9e3de4ea8d": "Kunde inte läsa konfigurationsstatusen för Codex. Återanslut och försök igen.",
   "9a12ec418f919ea5": "Sökväg till binärfil",
-  "1e1898a41b16669f": "Vald av T3 Code.",
+  "1e1898a41b16669f": "Vald av T3 Code Rune.",
   "5154ad8f04662671": "Sökväg till Codex-binärfilen",
   "3dade534f028d632": "Kunde inte läsa sökvägen till körmiljön",
   "9fe8ab688d5a67b8": "CODEX_HOME-sökväg",

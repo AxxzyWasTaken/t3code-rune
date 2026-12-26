@@ -17126,7 +17126,7 @@
   "aa2eaad62af67d7b": "Das Hinzufügen wird trotzdem abgeschlossen.",
   "1fb72ef67210fc7b": "Gib einen Namen für dieses Konto ein.",
   "d9fa5c9ce5143da4": [
-    "T3 Code verwendet den Namen ",
+    "T3 Code Rune verwendet den Namen ",
     [
       "name"
     ],
@@ -29116,7 +29116,7 @@
     "."
   ],
   "8ab39dcbb580141d": [
-    "Verwaltet von T3 Code · v",
+    "Verwaltet von T3 Code Rune · v",
     [
       "version"
     ],
@@ -29154,7 +29154,7 @@
   "06356117a40f80ea": "Konto neu verbinden",
   "564d9e9e3de4ea8d": "Der Einrichtungsstatus von Codex konnte nicht gelesen werden. Verbinde dich neu und versuche es erneut.",
   "9a12ec418f919ea5": "Programmpfad",
-  "1e1898a41b16669f": "Von T3 Code ausgewählt.",
+  "1e1898a41b16669f": "Von T3 Code Rune ausgewählt.",
   "5154ad8f04662671": "Codex-Programmpfad",
   "3dade534f028d632": "Laufzeitpfad konnte nicht gelesen werden",
   "9fe8ab688d5a67b8": "CODEX_HOME-Pfad",

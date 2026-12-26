@@ -17137,7 +17137,7 @@
   "aa2eaad62af67d7b": "Ele ainda será adicionado quando isso terminar.",
   "1fb72ef67210fc7b": "Informe um nome para esta conta.",
   "d9fa5c9ce5143da4": [
-    "O T3 Code usa o nome ",
+    "O T3 Code Rune usa o nome ",
     [
       "name"
     ],
@@ -29062,7 +29062,7 @@
     "."
   ],
   "8ab39dcbb580141d": [
-    "Gerenciado pelo T3 Code · v",
+    "Gerenciado pelo T3 Code Rune · v",
     [
       "version"
     ],
@@ -29100,7 +29100,7 @@
   "06356117a40f80ea": "Reconectar conta",
   "564d9e9e3de4ea8d": "Não foi possível ler o status da configuração do Codex. Reconecte e tente novamente.",
   "9a12ec418f919ea5": "Caminho do binário",
-  "1e1898a41b16669f": "Selecionado pelo T3 Code.",
+  "1e1898a41b16669f": "Selecionado pelo T3 Code Rune.",
   "5154ad8f04662671": "Caminho do binário do Codex",
   "3dade534f028d632": "Não foi possível ler o caminho do runtime",
   "9fe8ab688d5a67b8": "Caminho do CODEX_HOME",

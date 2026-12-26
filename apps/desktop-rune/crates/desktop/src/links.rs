@@ -11,7 +11,7 @@ use t3_ui::{Toast, toast};
 const MAX_PROMPT: usize = 8_000;
 
 /// Not the Electron app's, so both can be installed and open at once.
-pub(crate) const fn app_id() -> &'static str {
+pub const fn app_id() -> &'static str {
     if cfg!(debug_assertions) {
         "io.github.vkpdeveloper.t3coderune.dev"
     } else {
@@ -117,7 +117,7 @@ fn visible(raw: &str) -> Result<Option<String>, Refused> {
 }
 
 /// Whether every character of a text is one a person can see.
-pub(crate) fn shows_as_written(text: &str) -> bool {
+pub fn shows_as_written(text: &str) -> bool {
     clean(text).is_ok_and(|(_, hidden)| hidden == 0)
 }
 

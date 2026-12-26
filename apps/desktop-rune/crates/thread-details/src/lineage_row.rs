@@ -2,6 +2,7 @@
 
 use rune::{El, Side, Tx, col, text};
 use t3_core::{App, Route, ThreadRef, intent};
+use t3_prefs::server::model_name;
 use t3_prefs::t;
 use t3_store::{
     Status, Store, Subagent, ThreadDetail, ThreadReference, merge_back, stop_subagent,
@@ -102,10 +103,9 @@ fn agent_row(
     key: &str,
     title: &str,
 ) -> El {
-    let is_native_claude = &*agent.origin == "provider_native" && &*agent.driver == "claudeAgent";
     let can_stop = |status| matches!(status, Status::Pending | Status::Running | Status::Waiting);
     let stop = if agent.workflow.is_some() {
-        (is_native_claude && agent.status == Status::Running).then(|| {
+        agent.can_stop_workflow().then(|| {
             let (thread, id) = (thread.clone(), agent.id.clone());
             let label = t3_prefs::t!(app, "Stop workflow {title}", title = title.to_owned());
             let tip = t(app, "Stop entire workflow", &[]);
@@ -132,7 +132,7 @@ fn agent_row(
         })
     } else {
         let is_ours = &*agent.origin == "app_owned";
-        let is_theirs = is_native_claude && agent.run_id.is_some() && can_stop(agent.status);
+        let is_theirs = agent.can_stop_native() && can_stop(agent.status);
         let runs = timing.started.is_some() && can_stop(timing.status);
         ((is_ours || is_theirs) && runs).then(|| {
             let (thread, agent) = (thread.clone(), agent.clone());
@@ -188,7 +188,11 @@ fn finished_agent_row(
     row: El,
 ) -> El {
     let preview = agent.progress.clone().filter(|_| timing.status.is_active());
-    let model = agent.executed_model.as_ref().or(agent.model.as_ref()).map(ToString::to_string);
+    let model = agent
+        .executed_model
+        .as_ref()
+        .or(agent.model.as_ref())
+        .map(|model| model_name(app, &thread.environment, &agent.provider_instance_id, model));
     let about = About {
         title: title.clone(),
         driver: agent.driver.to_string(),

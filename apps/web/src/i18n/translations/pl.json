@@ -21902,7 +21902,7 @@
   "aa2eaad62af67d7b": "Dodawanie i tak się dokończy.",
   "1fb72ef67210fc7b": "Wprowadź nazwę dla tego konta.",
   "d9fa5c9ce5143da4": [
-    "T3 Code używa nazwy ",
+    "T3 Code Rune używa nazwy ",
     [
       "name"
     ],
@@ -35398,7 +35398,7 @@
     "."
   ],
   "8ab39dcbb580141d": [
-    "Zarządzany przez T3 Code · v",
+    "Zarządzany przez T3 Code Rune · v",
     [
       "version"
     ],
@@ -35436,7 +35436,7 @@
   "06356117a40f80ea": "Połącz konto ponownie",
   "564d9e9e3de4ea8d": "Nie udało się odczytać stanu konfiguracji Codex. Połącz ponownie i spróbuj jeszcze raz.",
   "9a12ec418f919ea5": "Ścieżka pliku binarnego",
-  "1e1898a41b16669f": "Wybrany przez T3 Code.",
+  "1e1898a41b16669f": "Wybrany przez T3 Code Rune.",
   "5154ad8f04662671": "Ścieżka pliku binarnego Codex",
   "3dade534f028d632": "Nie udało się odczytać ścieżki środowiska uruchomieniowego",
   "9fe8ab688d5a67b8": "Ścieżka CODEX_HOME",

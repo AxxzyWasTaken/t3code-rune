@@ -16997,7 +16997,7 @@
   "aa2eaad62af67d7b": "L’ajout se terminera quand même.",
   "1fb72ef67210fc7b": "Saisissez un nom pour ce compte.",
   "d9fa5c9ce5143da4": [
-    "T3 Code utilise le nom ",
+    "T3 Code Rune utilise le nom ",
     [
       "name"
     ],
@@ -28906,7 +28906,7 @@
     "."
   ],
   "8ab39dcbb580141d": [
-    "Géré par T3 Code · v",
+    "Géré par T3 Code Rune · v",
     [
       "version"
     ],
@@ -28944,7 +28944,7 @@
   "06356117a40f80ea": "Reconnecter le compte",
   "564d9e9e3de4ea8d": "Impossible de lire l’état de la configuration de Codex. Reconnectez-vous et réessayez.",
   "9a12ec418f919ea5": "Chemin du binaire",
-  "1e1898a41b16669f": "Sélectionné par T3 Code.",
+  "1e1898a41b16669f": "Sélectionné par T3 Code Rune.",
   "5154ad8f04662671": "Chemin du binaire Codex",
   "3dade534f028d632": "Impossible de lire le chemin du runtime",
   "9fe8ab688d5a67b8": "Chemin CODEX_HOME",
