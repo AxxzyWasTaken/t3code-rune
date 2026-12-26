@@ -178,6 +178,8 @@ pub fn view(
         .shrink()
         .h_full()
         .scroll_x()
+        .scroll_x_wheel(true)
+        .scroll_edge_fade(12.0)
         .child(strip);
     let tree = (!key.is_host()).then(|| explorer::button(app, cx, thread));
     let buttons = row().gap(2.0).children(actions::buttons(app, key, file)).children(tree);
@@ -201,7 +203,14 @@ fn crumb(
     let crumb = el().key(format!("crumb:{path}")).max_w(160.0).px(4.0).py(2.0).radius(6.0);
     let crumb = crumb.help(tip.to_owned());
     if current {
-        return crumb.child(name.font(font::SMALL_MEDIUM).color(c.text));
+        // The toolbar takes its full width only once the file has loaded.
+        let end = file.filter(|file| !file.loading).map(|_| {
+            let scroller = crumbs_key(key);
+            el().key("path-end").on_mount(move |_: &mut App, tx: &mut Tx| {
+                tx.scroll_to_x(&*scroller, f32::MAX);
+            })
+        });
+        return crumb.child(name.font(font::SMALL_MEDIUM).color(c.text)).children(end);
     }
     let name = name.font(font::SMALL).color(c.text_muted);
     let Some(file) = file.filter(|_| !key.is_host()) else { return crumb.child(name) };

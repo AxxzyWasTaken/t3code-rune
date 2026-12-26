@@ -174,6 +174,16 @@ pub fn is_maximized(app: &App, thread: &ThreadRef) -> bool {
     tabs(app, thread).is_some_and(|tabs| tabs.open && tabs.maximized)
 }
 
+/// Opens the file the panel shows in the preferred editor. False when it shows none, or one that
+/// editor cannot open.
+pub fn open_file_in_editor(app: &mut App, tx: &mut Tx) -> bool {
+    let shown = current(app).and_then(|thread| {
+        let surface = tabs(app, &thread).filter(|tabs| tabs.open)?.active()?;
+        Some((surface.source().unwrap_or(thread), surface.file()?.to_owned()))
+    });
+    shown.is_some_and(|(thread, path)| t3_file_preview::open_in_editor(app, tx, &thread, &path))
+}
+
 /// Opens or closes the thread's panel. Its tabs stay.
 pub fn toggle(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     update(app, tx, thread, Tabs::toggle);

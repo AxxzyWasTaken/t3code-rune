@@ -88,6 +88,16 @@ pub fn reveal(app: &mut App, tx: &mut Tx, thread: &ThreadRef, path: &str, line: 
     }
 }
 
+/// Opens the file, at the line it is marked at, in the person's preferred editor. False when that
+/// editor cannot.
+pub fn open_in_editor(app: &mut App, tx: &mut Tx, thread: &ThreadRef, path: &str) -> bool {
+    let target = locate(app, thread, path).map(|key| {
+        let file = app.get::<Files>().file(&key);
+        key.target(file)
+    });
+    target.is_some_and(|target| t3_files::open_in::open_preferred(app, tx, &target))
+}
+
 /// Whether the file holds changes that are not on disk yet.
 pub fn is_pending(app: &App, thread: &ThreadRef, path: &str) -> bool {
     let key = locate(app, thread, path);

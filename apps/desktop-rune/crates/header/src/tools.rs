@@ -4,11 +4,12 @@ use std::sync::Arc;
 
 use rune::{Cx, El, Live, row};
 use t3_core::{App, ThreadRef};
-use t3_prefs::{t, t_in};
+use t3_files::open_in;
+use t3_prefs::t;
 use t3_store::{Project, ProjectScript};
 use t3_ui::{Button, ButtonKind, ButtonSize, Icon, MenuItem, Placement, icon, menu, motion};
 
-use crate::{ToolWidths, Width, open_in, scripts, shortcut};
+use crate::{ToolWidths, Width, scripts, shortcut, target};
 
 const OPEN: &str = "header-open-in";
 const SCRIPTS: &str = "header-scripts";
@@ -45,7 +46,9 @@ pub fn tools(
     // Beside the conversation, the panel's own bar has this button at the same end of the window.
     let docked = t3_right_panel::is_docked(app, cx, reference);
     let panels_width = if docked { 2.0 * BUTTON + GAP } else { 3.0 * BUTTON + 2.0 * GAP };
-    let open_in = row().pl(GAP).child(open_control(app, reference));
+    let folder = target(app, reference);
+    let open_in = folder.map(|folder| open_in::control(app, OPEN, &folder));
+    let open_in = row().pl(GAP).children(open_in);
     row()
         .key("tools")
         .gap(if width == Width::Wide { 12.0 } else { 6.0 })
@@ -121,36 +124,6 @@ pub fn button(label: String, named: bool, icon: El) -> Button {
     button.kind(ButtonKind::GhostMuted).size(ButtonSize::Compact)
 }
 
-fn open_control(app: &App, reference: &ThreadRef) -> El {
-    let editors = open_in::editors(app, &reference.environment);
-    let preferred = open_in::preferred(app, &editors);
-    let verb = "verb, opens the project in the preferred editor";
-    let label = t_in(app, verb, "Open", &[]);
-    let mark = match preferred {
-        Some(editor) => open_in::mark(app, editor, 14.0),
-        None => t3_ui::icon(open_in::FALLBACK, 14.0).color(app.colors.text_muted),
-    };
-    let tip = match preferred {
-        Some(editor) => t3_prefs::t!(app, "Open in {editor}", editor = editor.name(app)),
-        None => t(app, "No installed editors found", &[]),
-    };
-    let thread = reference.clone();
-    let main = button(label, false, mark)
-        .key("open-in")
-        .tooltip(tip)
-        .shortcut(shortcut(app, "editor.openFavorite"))
-        .disabled(preferred.is_none())
-        .on_press(move |app, tx| open_in::open_preferred(app, tx, &thread))
-        .build(app);
-    let chevron = chevron(app, t(app, "Choose editor", &[]));
-    split(
-        main,
-        menu(app, OPEN, chevron, |menu| {
-            open_in::fill(app, menu.placement(Placement::BottomEnd), reference, false)
-        }),
-    )
-}
-
 /// The panels and editors in one menu, where their buttons do not fit. In the narrowest bar it has
 /// the scripts too.
 fn more(
@@ -187,7 +160,10 @@ fn more(
             Width::Narrow => scripts::fill(app, menu, reference, project, own).separator(),
             _ => menu,
         };
-        open_in::fill(app, menu, reference, true)
+        match target(app, reference) {
+            Some(folder) => open_in::fill(app, menu, &folder, true),
+            None => menu,
+        }
     })
 }
 

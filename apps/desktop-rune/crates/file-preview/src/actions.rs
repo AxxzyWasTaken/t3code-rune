@@ -3,6 +3,7 @@
 use rune::{El, Tx};
 use t3_core::intent::{OpenPanel, Panel};
 use t3_core::{App, RpcError};
+use t3_files::open_in;
 use t3_prefs::{t, ui_state};
 use t3_ui::{ButtonSize, Icon, Toast, choose_save_path, copy_button, toast};
 
@@ -87,7 +88,9 @@ pub fn buttons(app: &App, key: &FileKey, file: Option<&OpenFile>) -> Vec<El> {
         let toggle = tool("rendered", mark, t(app, label, &[])).pressed(rendered);
         buttons.push(toggle.on_press(move |app, _| toggle_rendered(app, &of)));
     }
-    let mut buttons: Vec<El> = buttons.into_iter().map(|button| button.build(app)).collect();
+    let open_in = open_in::control(app, "file-open-in", &key.target(Some(file)));
+    let mut buttons: Vec<El> =
+        std::iter::once(open_in).chain(buttons.into_iter().map(|it| it.build(app))).collect();
     let copies = match &file.content {
         Content::Text(text) => !text.truncated && !text.edit.text.is_empty(),
         Content::Large(_) => true,

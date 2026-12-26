@@ -7,6 +7,7 @@ use std::sync::Arc;
 use rune::{Image, ImageCache, TextEdit, Tx};
 use rune_kit::{CodeLayoutHandle, ImageZoom};
 use t3_core::{App, EnvironmentId, ThreadRef};
+use t3_files::open_in::Target;
 use t3_store::{Item, ItemBody, Store};
 
 use crate::archive::{Archive, Row};
@@ -33,6 +34,12 @@ pub struct FileKey {
 impl FileKey {
     pub fn absolute(&self) -> String {
         kind::absolute(&self.cwd, &self.path)
+    }
+
+    /// The file for an editor, at the line that is marked in it.
+    pub fn target(&self, file: Option<&OpenFile>) -> Target {
+        let line = file.and_then(OpenFile::marked_lines).map(|(line, _)| line);
+        Target::file(&self.environment, self.absolute(), line)
     }
 
     pub fn is_host(&self) -> bool {
@@ -290,6 +297,15 @@ impl OpenFile {
             saving_copy: false,
             used: Cell::new(u64::MAX),
         }
+    }
+
+    /// The lines that stand out: the one the file was opened at, or those being commented on.
+    pub fn marked_lines(&self) -> Option<(u32, u32)> {
+        let marked = self.marked.or(self.reveal).map(|line| (line, line));
+        marked.or_else(|| match &self.content {
+            Content::Text(text) => Some(text.commenting.as_ref()?.lines),
+            _ => None,
+        })
     }
 
     pub fn has_draft(&self) -> bool {
