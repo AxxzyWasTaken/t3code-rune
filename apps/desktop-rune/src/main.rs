@@ -208,7 +208,7 @@ fn thread(app: &App, cx: &mut Cx<App>) -> El {
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .child(slot(Slot::Header, cx))
+        .children(t3_thread_tabs::header(app, cx))
         .child(chat)
         .child(slot(Slot::Terminal, cx));
     let column = match &thread {

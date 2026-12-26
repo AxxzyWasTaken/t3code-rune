@@ -122,7 +122,7 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], c.hairline)
         .child(text("Port the header").font(font::ROW_MEDIUM).color(c.text).truncate().shrink())
         .child(el().grow(1.0))
-        .child(control(app, cx, &thread));
+        .child(control(app, cx, &thread, false));
     let asked = t3_ui::is_open(app, "git-publish");
     col().w_full().h_full().on_mount(act).child(header).children(
         asked.then(|| {

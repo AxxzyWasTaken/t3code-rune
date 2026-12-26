@@ -13,7 +13,6 @@ const WIDTH: f32 = 280.0;
 const GAP: f32 = 12.0;
 /// As wide as the conversation gets.
 const LANE: f32 = 768.0;
-const HEADER: f32 = 52.0;
 const MENU: &str = "thread-details-menu";
 
 /// Whether the card can show without covering any of the conversation.
@@ -31,7 +30,7 @@ pub(crate) fn overlay(app: &App, cx: &mut Cx<App>) -> El {
     if !state::is_open(app, thread) {
         return layer;
     }
-    let below = cx.layout("thread-header").map_or(y + HEADER, |[_, y, _, height]| y + height);
+    let below = cx.layout("thread-header").map_or(y, |[_, y, _, height]| y + height);
     let top = below + GAP;
     let card = frame(app, cx, thread, (window.1 - top - GAP).max(0.0));
     let card =

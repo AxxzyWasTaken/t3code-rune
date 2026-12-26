@@ -5,7 +5,7 @@ use t3_core::intent::Navigate;
 use t3_core::{App, Route, RpcError, ThreadRef};
 use t3_prefs::{client, server, t, t_in};
 use t3_sidebar_row::{toggle_pinned, toggle_settled};
-use t3_store::{Store, Thread, ThreadGroup, Timestamp, new_id};
+use t3_store::{Project, Store, Thread, ThreadGroup, Timestamp, new_id};
 use t3_ui::{
     Button, Confirm, Dialog, FieldSize, Icon, Menu, MenuItem, Toast, confirm, copy, input, toast,
 };
@@ -28,7 +28,29 @@ pub fn register(app: &mut App) {
     app.command("thread.copyReference", |app, tx| on_current(app, tx, copy_link));
 }
 
-pub fn fill(app: &App, menu: Menu, reference: &ThreadRef, thread: &Thread) -> Menu {
+pub fn tab_actions(app: &App, menu: Menu, reference: &ThreadRef) -> Menu {
+    let Some((thread, project)) = thread_and_project(app, reference) else { return menu };
+    let settings = MenuItem::new(project.title.clone())
+        .lead(t3_images::project(app, &reference.environment, project, 16.0))
+        .detail(t(app, "Project settings", &[]));
+    let menu = menu.item(project_settings(reference, thread, settings)).separator();
+    fill(app, menu, reference, thread, Some(project)).separator()
+}
+
+fn project_settings(reference: &ThreadRef, thread: &Thread, item: MenuItem) -> MenuItem {
+    let (environment, project) = (reference.environment.clone(), thread.project_id.clone());
+    item.on_select(move |app, tx| {
+        t3_sidebar_chrome::open_project_settings(app, tx, &environment, &project);
+    })
+}
+
+pub fn fill(
+    app: &App,
+    menu: Menu,
+    reference: &ThreadRef,
+    thread: &Thread,
+    tab_project: Option<&Project>,
+) -> Menu {
     let say = |text: &str| t(app, text, &[]);
     let act = |run: fn(&mut App, &mut Tx, &ThreadRef)| {
         let reference = reference.clone();
@@ -52,33 +74,29 @@ pub fn fill(app: &App, menu: Menu, reference: &ThreadRef, thread: &Thread) -> Me
     let (back, pop_out) =
         if t3_popout::is_open(app, reference) { (window, None) } else { (None, window) };
 
-    menu.min_width(220.0)
-        .maybe(back)
-        .item(
-            MenuItem::new(say("Find in thread"))
-                .icon(Icon::TextSearch)
-                .shortcut(shortcut(app, "chat.find"))
-                .on_select(|app, tx| {
-                    app.run_command("chat.find", tx);
-                }),
-        )
-        .maybe(pop_out)
-        .maybe(thread.branch.as_deref().map(|branch| {
-            MenuItem::new(t(app, "New thread on {branch}", &[("branch", branch.into())]))
-                .icon(Icon::MessageSquarePlus)
-                .on_select(act(t3_composer::new_thread_on_branch))
-        }))
-        .item(pin.shortcut(shortcut(app, "thread.pin")).on_select(act(toggle_pinned)))
-        .item(settle.shortcut(shortcut(app, "thread.settle")).on_select(act(toggle_settled)))
-        .item(snooze_item(app, reference, thread))
-        .items(group_items(app, reference, thread))
-        .separator()
-        .item(
-            MenuItem::new(say("Rename thread"))
-                .icon(Icon::Pencil)
-                .on_select(act(title::start_rename)),
-        )
-        .item(
+    let menu = menu.min_width(220.0).maybe(back).item(
+        MenuItem::new(say("Find in thread"))
+            .icon(Icon::TextSearch)
+            .shortcut(shortcut(app, "chat.find"))
+            .on_select(|app, tx| {
+                app.run_command("chat.find", tx);
+            }),
+    );
+    let pin = pin.shortcut(shortcut(app, "thread.pin")).on_select(act(toggle_pinned));
+    let settle = settle.shortcut(shortcut(app, "thread.settle")).on_select(act(toggle_settled));
+    let rename =
+        MenuItem::new(say("Rename thread")).icon(Icon::Pencil).on_select(act(title::start_rename));
+    let copy = MenuItem::new(say("Copy link")).icon(Icon::Link).on_select(act(copy_link));
+    let branch = thread.branch.as_deref().map(|branch| {
+        MenuItem::new(t(app, "New thread on {branch}", &[("branch", branch.into())]))
+            .icon(Icon::MessageSquarePlus)
+            .on_select(act(t3_composer::new_thread_on_branch))
+    });
+    let organize = |menu: Menu| {
+        menu.item(snooze_item(app, reference, thread)).items(group_items(app, reference, thread))
+    };
+    let other = |menu: Menu| {
+        menu.item(
             MenuItem::new(say(regenerate))
                 .icon(Icon::RefreshCw)
                 .shortcut(shortcut(app, "thread.regenerateTitle"))
@@ -114,22 +132,46 @@ pub fn fill(app: &App, menu: Menu, reference: &ThreadRef, thread: &Thread) -> Me
                 .disabled(thread.is_working())
                 .on_select(act(t3_machines::open_move))
         }))
-        .item(MenuItem::new(say("Copy link")).icon(Icon::Link).on_select(act(copy_link)))
         .item(copy_item(app, reference, thread))
-        .item(MenuItem::new(say("Project settings")).icon(Icon::Settings).on_select({
-            let (environment, project) = (reference.environment.clone(), thread.project_id.clone());
-            move |app, tx| {
-                t3_sidebar_chrome::open_project_settings(app, tx, &environment, &project);
+    };
+    let remove = |menu: Menu| {
+        menu.separator()
+            .item(
+                MenuItem::new(say("Archive thread"))
+                    .icon(Icon::Archive)
+                    .disabled(!thread.can_archive())
+                    .on_select(act(archive)),
+            )
+            .item(MenuItem::new(say("Delete")).icon(Icon::Trash2).danger().on_select(act(delete)))
+    };
+    if let Some(project) = tab_project {
+        let more = MenuItem::new(say("More thread actions")).icon(Icon::Ellipsis).submenu(|menu| {
+            let menu = organize(menu.maybe(pop_out).maybe(branch)).separator();
+            let menu = other(menu);
+            let scripts = crate::project_scripts(app, &reference.environment, project);
+            let mut menu = menu.item(
+                MenuItem::new(say("Script actions"))
+                    .icon(Icon::Play)
+                    .submenu(|menu| crate::scripts::fill(app, menu, reference, project, &scripts)),
+            );
+            if let Some(folder) = crate::target(app, reference) {
+                menu = menu.item(
+                    MenuItem::new(say("Open in editor"))
+                        .icon(Icon::ExternalLink)
+                        .submenu(|menu| t3_files::open_in::fill(app, menu, &folder, true)),
+                );
             }
-        }))
-        .separator()
-        .item(
-            MenuItem::new(say("Archive thread"))
-                .icon(Icon::Archive)
-                .disabled(!thread.can_archive())
-                .on_select(act(archive)),
-        )
-        .item(MenuItem::new(say("Delete")).icon(Icon::Trash2).danger().on_select(act(delete)))
+            remove(menu)
+        });
+        return menu.item(rename).item(pin).item(settle).item(copy).item(more);
+    }
+    let menu = organize(menu.maybe(pop_out).maybe(branch).item(pin).item(settle));
+    let settings = MenuItem::new(say("Project settings")).icon(Icon::Settings);
+    remove(
+        other(menu.separator().item(rename))
+            .item(copy)
+            .item(project_settings(reference, thread, settings)),
+    )
 }
 
 fn snooze_item(app: &App, reference: &ThreadRef, thread: &Thread) -> MenuItem {

@@ -158,6 +158,11 @@ pub fn second_press(app: &App, reference: &ThreadRef) {
     app.popups(|layer| layer.push(cover));
 }
 
+pub fn tab_rename(app: &App, thread: &ThreadRef) -> Option<El> {
+    let (target, edit) = app.get::<Header>().rename.as_ref()?;
+    (target == thread).then(|| rename_field(app, edit).min_w(0.0).grow(1.0))
+}
+
 fn rename_field(app: &App, edit: &TextEdit) -> El {
     let field = input(edit, t(app, "Thread title", &[]), FieldSize::Compact)
         .on_edit_opt(|app: &mut App| app.get_mut::<Header>().rename.as_mut().map(|(_, it)| it))
@@ -233,7 +238,11 @@ fn origin(app: &App, reference: &ThreadRef, thread: &Thread) -> Option<Origin> {
     (current(app) != Some(&target)).then_some(Origin { thread: target, title, forked })
 }
 
-fn origin_badge(app: &App, thread: &Thread) -> Option<El> {
+pub(super) fn tab_origin(app: &App, reference: &ThreadRef, thread: &Thread) -> Option<El> {
+    origin(app, reference, thread).map(|it| it.crumb(app, false))
+}
+
+pub(super) fn origin_badge(app: &App, thread: &Thread) -> Option<El> {
     let origin = &thread.link_origin.as_ref()?.label;
     let tip = t3_prefs::t!(
         app,

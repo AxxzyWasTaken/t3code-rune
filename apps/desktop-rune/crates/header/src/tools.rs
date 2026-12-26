@@ -25,6 +25,29 @@ const BUTTON: f32 = 28.0;
 const CHEVRON: f32 = 16.0;
 const GAP: f32 = 2.0;
 
+/// The tab takes the place of the title. The details card already offers editors and scripts.
+pub fn tab_tools(app: &App, cx: &mut Cx<App>, reference: &ThreadRef, available: f32) -> Option<El> {
+    let (thread, project) = crate::thread_and_project(app, reference)?;
+    crate::dialogs(app);
+    let docked = t3_right_panel::is_docked(app, cx, reference);
+    let compact = available < 480.0;
+    let controls = if compact {
+        let own = scripts::model::of_project(app, &reference.environment, project);
+        more(app, reference, project, &own, Width::Narrow, docked)
+    } else {
+        panels(app, reference, docked)
+    };
+    let tools = row()
+        .gap(6.0)
+        .items_center()
+        .children(crate::title::tab_origin(app, reference, thread))
+        .children((available >= 660.0).then(|| crate::title::origin_badge(app, thread)).flatten())
+        .children(t3_guest_share::indicator(app, cx, reference, true))
+        .child(t3_git_actions::control(app, cx, reference, compact))
+        .child(controls);
+    Some(scripts::with_file(reference, project, tools).no_window_drag().shrink_by(0.0))
+}
+
 pub fn tools(
     app: &App,
     cx: &mut Cx<App>,
@@ -60,7 +83,7 @@ pub fn tools(
             GAP + BUTTON + CHEVRON,
             open_in,
         )))
-        .child(t3_git_actions::control(app, cx, reference).key("git"))
+        .child(t3_git_actions::control(app, cx, reference, false).key("git"))
         .child(
             row()
                 .key("panels")
