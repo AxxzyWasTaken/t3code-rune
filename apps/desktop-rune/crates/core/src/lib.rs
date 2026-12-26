@@ -2,7 +2,7 @@
 //! Features fill [`Slot`]s in the window and keep their own state in [`App`].
 
 mod chat;
-pub use chat::{ChatPane, Panes, SideThread};
+pub use chat::{ChatPane, Panes, SideThread, Split};
 pub mod demo;
 pub mod intent;
 pub mod motion;

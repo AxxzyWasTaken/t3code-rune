@@ -100,6 +100,11 @@ pub fn open_new_thread_in(app: &mut App, tx: &mut Tx) {
     open_at(app, tx, Page::NewThreadIn, "");
 }
 
+/// Opens the list of projects a new tab can start in.
+pub fn open_new_tab_in(app: &mut App, tx: &mut Tx) {
+    open_at(app, tx, Page::NewTabIn, "");
+}
+
 /// Lets a person choose another folder for one thread.
 pub fn open_thread_folder(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     let row = app.get::<t3_store::Store>().thread(thread).cloned();

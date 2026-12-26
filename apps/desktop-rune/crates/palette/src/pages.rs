@@ -24,7 +24,8 @@ pub fn rows(app: &App) -> Vec<Row> {
     let typed = state.typed();
     match state.page() {
         Page::Root => search::page(app, typed),
-        Page::NewThreadIn => list(app, typed, new_thread_in(app)),
+        Page::NewThreadIn => list(app, typed, projects(app, start::new_thread)),
+        Page::NewTabIn => list(app, typed, projects(app, start::new_tab)),
         Page::Bots | Page::DesktopBots => {
             list(app, typed, bot_rows(app, *state.page() == Page::DesktopBots))
         }
@@ -65,25 +66,41 @@ const JUMPS: [&str; 9] = [
     "thread.jump.9",
 ];
 
+/// The same keys while thread tabs are on.
+const TAB_JUMPS: [&str; 9] = [
+    "tabs.jump.1",
+    "tabs.jump.2",
+    "tabs.jump.3",
+    "tabs.jump.4",
+    "tabs.jump.5",
+    "tabs.jump.6",
+    "tabs.jump.7",
+    "tabs.jump.8",
+    "tabs.jump.9",
+];
+
 /// Which numbered row a jump shortcut means.
 pub fn jump_of(command: &str) -> Option<usize> {
-    JUMPS.iter().position(|jump| *jump == command)
+    let place = |jumps: [&str; 9]| jumps.iter().position(|jump| *jump == command);
+    place(JUMPS).or_else(|| place(TAB_JUMPS))
 }
 
-fn new_thread_in(app: &App) -> Group {
+/// The projects a new thread can go in, and how one begins in the chosen project.
+fn projects(app: &App, begin: start::Begin) -> Group {
     let projects = start::projects_by_use(app);
     let mut items: Vec<Item> = projects
         .iter()
-        .map(|(environment, it)| search::project(app, environment, it, "in", start::new_thread))
+        .map(|(environment, it)| search::project(app, environment, it, "in", begin))
         .collect();
     if let Some(environment) = start::scratch_environment(app) {
         let icon = Lead::Icon(Icon::MessageSquareDashed);
         let title = t(app, "No project", &[]);
         items.push(Item::new("in:none", title, icon, move |app, tx| {
-            start::new_thread_without_project(app, tx, &environment);
+            start::without_project(app, tx, &environment, begin);
         }));
     }
-    for (item, jump) in items.iter_mut().zip(JUMPS) {
+    let tabs = t3_prefs::client::settings(app).thread_tabs_enabled;
+    for (item, jump) in items.iter_mut().zip(if tabs { TAB_JUMPS } else { JUMPS }) {
         item.command = Some(jump);
     }
     if items.is_empty() {
@@ -156,7 +173,7 @@ pub fn placeholder(app: &App) -> String {
 pub fn icon(page: &Page) -> Icon {
     match page {
         Page::Root => Icon::Search,
-        Page::NewThreadIn => Icon::SquarePen,
+        Page::NewThreadIn | Page::NewTabIn => Icon::SquarePen,
         Page::Bots | Page::DesktopBots => Icon::Bot,
         Page::Themes => Icon::Palette,
         Page::Appearance => Icon::Monitor,

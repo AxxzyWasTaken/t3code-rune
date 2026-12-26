@@ -123,3 +123,24 @@ pub const DEFAULTS: &[(&str, &str, &str)] = &[
     ("mod+alt+3", "usage.period.month", "usagePageOpen && isMac"),
     ("mod+alt+4", "usage.period.quarter", "usagePageOpen && isMac"),
 ];
+
+/// For the tabs above the conversation, which only this app has. They count while the tabs are
+/// on, and then come after every other rule.
+pub const TABS: &[(&str, &str, &str)] = &[
+    ("mod+t", "tabs.new", "threadTabs && (isMac || !terminalFocus) && !rightPanelFocus"),
+    ("mod+shift+t", "tabs.newIn", "threadTabs"),
+    ("mod+w", "tabs.close", "threadTabs && !terminalFocus && !rightPanelFocus"),
+    ("mod+shift+w", "tabs.reopen", "threadTabs"),
+    ("ctrl+tab", "tabs.next", "threadTabs"),
+    ("ctrl+shift+tab", "tabs.previous", "threadTabs"),
+    ("mod+\\", "tabs.split", "threadTabs && !terminalFocus"),
+    ("mod+1", "tabs.jump.1", "threadTabs && !modelPickerOpen"),
+    ("mod+2", "tabs.jump.2", "threadTabs && !modelPickerOpen"),
+    ("mod+3", "tabs.jump.3", "threadTabs && !modelPickerOpen"),
+    ("mod+4", "tabs.jump.4", "threadTabs && !modelPickerOpen"),
+    ("mod+5", "tabs.jump.5", "threadTabs && !modelPickerOpen"),
+    ("mod+6", "tabs.jump.6", "threadTabs && !modelPickerOpen"),
+    ("mod+7", "tabs.jump.7", "threadTabs && !modelPickerOpen"),
+    ("mod+8", "tabs.jump.8", "threadTabs && !modelPickerOpen"),
+    ("mod+9", "tabs.jump.9", "threadTabs && !modelPickerOpen"),
+];

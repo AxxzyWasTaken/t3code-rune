@@ -53,7 +53,8 @@ pub fn content_inset(app: &App, cx: &Cx<App>) -> f32 {
 }
 
 /// Pads a bar along the window's top so its ends stay clear of the window's own buttons and of
-/// the one that brings the sidebar back. `pad` is what each end gets away from those.
+/// the one that brings the sidebar back. `pad` is what each end gets away from those, and all that
+/// a bar gets which stands lower, under the thread tabs.
 pub fn fit_bar(app: &App, cx: &Cx<App>, key: &'static str, pad: [f32; 2], bar: El) -> El {
     let start = content_inset(app, cx);
     let end = match cx.chrome_insets().trailing {
@@ -61,9 +62,14 @@ pub fn fit_bar(app: &App, cx: &Cx<App>, key: &'static str, pad: [f32; 2], bar: E
         _ => 0.0,
     };
     let window = cx.window_width();
-    let gaps = cx.window_layout_with(key, move |[x, _, width, _]| [x, window - x - width]);
-    let [left, right] = gaps.unwrap_or_default();
-    bar.key(key).pl(pad[0].max(start - left)).pr(pad[1].max(end - right)).window_drag()
+    let place =
+        cx.window_layout_with(key, move |[x, y, width, _]| (y < 1.0, [x, window - x - width]));
+    let (at_top, [left, right]) = place.unwrap_or((true, [0.0; 2]));
+    let bar = bar.key(key).window_drag();
+    if !at_top {
+        return bar.pl(pad[0]).pr(pad[1]);
+    }
+    bar.pl(pad[0].max(start - left)).pr(pad[1].max(end - right))
 }
 
 fn controls_end(cx: &Cx<App>) -> f32 {

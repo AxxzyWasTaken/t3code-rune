@@ -4,7 +4,7 @@ use rune::Tx;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
-use t3_core::intent::Navigate;
+use t3_core::intent::{Navigate, NewTab};
 use t3_core::{App, EnvironmentId, Route, RpcError, ThreadRef};
 use t3_prefs::server;
 use t3_prefs::t;
@@ -50,6 +50,14 @@ pub fn new_thread(app: &mut App, tx: &mut Tx, environment: &EnvironmentId, proje
     t3_composer::new_thread(app, tx, environment, &project.into());
 }
 
+/// Begins a thread in a project, one way or another.
+pub type Begin = fn(&mut App, &mut Tx, &EnvironmentId, &str);
+
+/// [`new_thread`], in a tab of its own.
+pub fn new_tab(app: &mut App, tx: &mut Tx, environment: &EnvironmentId, project: &str) {
+    app.emit(tx, NewTab { environment: environment.clone(), project: project.into() });
+}
+
 /// The folder for threads without a project, on machines that have one.
 pub fn scratch_environment(app: &App) -> Option<EnvironmentId> {
     let has = |id: &EnvironmentId| {
@@ -69,7 +77,11 @@ pub fn scratch_environment(app: &App) -> Option<EnvironmentId> {
 }
 
 /// Opens an empty thread that belongs to no project.
-pub fn new_thread_without_project(app: &mut App, _: &mut Tx, environment: &EnvironmentId) {
+pub fn new_thread_without_project(app: &mut App, tx: &mut Tx, environment: &EnvironmentId) {
+    without_project(app, tx, environment, new_thread);
+}
+
+pub fn without_project(app: &mut App, _: &mut Tx, environment: &EnvironmentId, begin: Begin) {
     let home = environment.clone();
     app.call(
         environment,
@@ -78,7 +90,7 @@ pub fn new_thread_without_project(app: &mut App, _: &mut Tx, environment: &Envir
         move |app, tx, answer| match answer {
             Ok(value) => {
                 let project = value["projectId"].as_str().unwrap_or_default().to_owned();
-                new_thread(app, tx, &home, &project);
+                begin(app, tx, &home, &project);
             }
             Err(error) => failed(app, tx, "Could not start the thread", &error),
         },

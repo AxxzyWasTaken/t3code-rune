@@ -319,6 +319,19 @@ pub fn start_draft(app: &mut App, thread: &ThreadRef, project: &str, from: Optio
     save(app);
 }
 
+/// Gives a new thread the models, effort and permissions another conversation has now, as if they
+/// were picked for it by hand.
+pub fn start_like(app: &mut App, thread: &ThreadRef, other: &ThreadRef) {
+    let now = Situation::of(app, other);
+    let Some(model) = now.selection().or_else(|| now.own.clone()) else { return };
+    let (several, mode) = (now.several().to_vec(), now.mode(app, &other.environment));
+    let draft = app.get_mut::<State>().drafts.entry(thread.clone()).or_default();
+    draft.pick_by_hand(model);
+    draft.several = several;
+    draft.runtime_mode = Some(mode);
+    save(app);
+}
+
 /// Settings and usage can come after a new thread was begun, or change while it waits. One nobody
 /// picked a model for follows the default.
 pub fn follow_default(app: &mut App, tx: &mut Tx, environment: &EnvironmentId) {

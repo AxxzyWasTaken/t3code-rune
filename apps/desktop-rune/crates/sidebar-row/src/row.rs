@@ -13,7 +13,7 @@ use crate::items::{RowView, machine, provider};
 use crate::layout::{Item, Layout, Line, Token};
 use crate::state::{self, Rows, SNOOZE_MENU, THREAD_MENU, rows};
 use crate::status::facts;
-use crate::{Place, RowLook, SelectionMenu, actions, menu, row_key, snooze};
+use crate::{OpenBehind, Place, RowLook, SelectionMenu, actions, menu, row_key, snooze};
 
 /// The first column of every row: a thread's sign, a project's icon, a page's icon.
 const LEAD: f32 = 16.0;
@@ -121,6 +121,7 @@ impl RowView<'_> {
             .focus_ring(1.5, -1.5, c.focus)
             .on_press(on(actions::press))
             .on_double_press(on(actions::rename))
+            .on_middle_press(on(|app, tx, thread| app.emit(tx, OpenBehind(thread.clone()))))
             .on_hover_change(move |app: &mut App, over, tx: &mut Tx| {
                 state::hover(app, tx, &hovered, over);
             })

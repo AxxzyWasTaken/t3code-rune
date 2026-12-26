@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 
 use rune::{Anim, Cx, El, Live, Spring, SpringPair, Transition, Tx, col, el, row};
 use rune_kit::headless::Dialog;
-use t3_core::{App, ThreadRef, motion};
+use t3_core::{App, Split, ThreadRef, motion};
 use t3_prefs::{t, ui_state};
 use t3_ui::{SplitAxis, SplitHandle};
 
@@ -14,6 +14,7 @@ use crate::{
 };
 
 pub const DEFAULT_WIDTH: f32 = 540.0;
+pub const CONTENTS: &str = "panel-contents";
 const MIN_WIDTH: f32 = 360.0;
 /// What the conversation keeps, whatever the panel asks for.
 const THREAD_WIDTH: f32 = 360.0;
@@ -24,13 +25,15 @@ struct Room {
     /// The conversation and the panel together.
     main: f32,
     window: f32,
+    /// Another thread has the other half, so the panel can only go over them.
+    split: bool,
 }
 
 impl Room {
-    fn read(cx: &Cx<App>) -> Self {
+    fn read(app: &App, cx: &Cx<App>) -> Self {
         let window = cx.window_width();
         let main = cx.layout_size("main").map_or(window, |[width, _]| width);
-        Self { main, window }
+        Self { main, window, split: Split::thread(app).is_some() }
     }
 
     fn widest(&self) -> f32 {
@@ -38,11 +41,13 @@ impl Room {
     }
 
     fn is_sheet(&self, tabs: &Tabs) -> bool {
-        self.window <= SHEET_BELOW && !tabs.maximized
+        self.split || self.window <= SHEET_BELOW && !tabs.maximized
     }
 
     fn sheet_width(&self) -> f32 {
-        if self.window <= 760.0 {
+        if self.split {
+            DEFAULT_WIDTH.min(self.window * 0.7)
+        } else if self.window <= 760.0 {
             (self.window * 0.88).min(384.0)
         } else {
             (self.window * 0.42).clamp(320.0, 448.0)
@@ -50,8 +55,8 @@ impl Room {
     }
 }
 
-pub fn is_sheet(cx: &Cx<App>, tabs: &Tabs) -> bool {
-    Room::read(cx).is_sheet(tabs)
+pub fn is_sheet(app: &App, cx: &Cx<App>, tabs: &Tabs) -> bool {
+    Room::read(app, cx).is_sheet(tabs)
 }
 
 /// The widths on screen. `Live` rather than `El::animated_width`, which forgets where it was going
@@ -111,7 +116,7 @@ pub fn docked(app: &App, cx: &mut Cx<App>) -> El {
     if opened {
         widths.slides.set(false);
     }
-    let room = Room::read(cx);
+    let room = Room::read(app, cx);
     let widest = room.widest();
     let width = app.get::<RightPanel>().width.clamp(MIN_WIDTH, widest);
     let shown = tabs(app, &thread).filter(|tabs| tabs.open && !room.is_sheet(tabs));
@@ -160,7 +165,7 @@ fn resize(app: &mut App, width: f32, done: bool, _: &mut Tx) {
 pub fn sheet(app: &App, cx: &mut Cx<App>) -> El {
     let layer = || el().absolute(0.0, 0.0).w_full().h_full().key("right-panel-sheet");
     let Some(thread) = current(app) else { return layer().inert() };
-    let room = Room::read(cx);
+    let room = Room::read(app, cx);
     let Some(shown) = tabs(app, &thread).filter(|tabs| tabs.open && room.is_sheet(tabs)) else {
         return layer().inert();
     };
@@ -195,7 +200,7 @@ fn contents(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, shown: &Tabs) -> El
             .child(body(app, cx, thread, surface)),
         None => col().key("panel-launcher").child(add::launcher(app, thread)),
     };
-    col().key("panel-contents").grow(1.0).min_w(0.0).h_full().child(bar).child(
+    col().key(CONTENTS).grow(1.0).min_w(0.0).h_full().child(bar).child(
         el().w_full()
             .grow(1.0)
             .min_h(0.0)

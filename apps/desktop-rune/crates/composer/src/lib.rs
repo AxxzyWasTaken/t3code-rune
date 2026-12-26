@@ -36,7 +36,7 @@ use t3_prefs::client;
 
 use draft::Draft;
 pub use saved::save_all as save_drafts;
-pub use unsent::{Unsent, discard_unsent, unsent};
+pub use unsent::{Unsent, discard_if_blank, discard_unsent, first_line, is_blank, unsent};
 pub use view::{drop_target, embedded};
 
 #[derive(Default)]
@@ -68,6 +68,12 @@ pub(crate) struct Composer {
     /// Shown for the moment before a thread's draft exists.
     pub blank: TextEdit,
 }
+
+/// The home page, which was on screen already, shows another new thread.
+pub struct NewThreadShown;
+
+/// Something changed what is written in a thread's composer.
+pub struct Edited(pub ThreadRef);
 
 #[derive(Default)]
 struct EditorMotion {
@@ -205,6 +211,34 @@ pub fn new_thread_in_group(
     thread
 }
 
+/// Begins one more new thread in the project, to show with [`resume_draft`]. `like` is the
+/// conversation it takes its model, effort, permissions and kind of workspace from.
+pub fn begin_in_tab(
+    app: &mut App,
+    tx: &mut Tx,
+    environment: &EnvironmentId,
+    project: &t3_store::Id,
+    like: Option<&ThreadRef>,
+) -> ThreadRef {
+    let thread = home::start_in_tab(app, tx, environment, project);
+    if let Some(like) = like {
+        t3_branch::start_like(app, tx, &thread, like);
+        t3_model_picker::start_like(app, &thread, like);
+    }
+    thread
+}
+
+/// Whether the thread waits for its first message.
+pub fn is_unsent(app: &App, thread: &ThreadRef) -> bool {
+    app.get::<Composer>().homes.iter().any(|home| home.thread_ref() == *thread)
+}
+
+/// A new thread's project.
+pub fn unsent_project<'a>(app: &'a App, thread: &ThreadRef) -> Option<&'a t3_store::Id> {
+    let homes = &app.get::<Composer>().homes;
+    homes.iter().find(|home| home.thread_ref() == *thread).map(|home| &home.project)
+}
+
 pub fn resume_draft(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     let homes = &mut app.get_mut::<Composer>().homes;
     let Some(at) = homes.iter().position(|home| home.thread_ref() == *thread) else { return };
@@ -217,6 +251,7 @@ fn show_draft(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     if app.route == Route::Home {
         focus(app, tx, thread);
         tx.animated();
+        app.emit(tx, NewThreadShown);
     } else {
         app.emit(tx, intent::Navigate(Route::Home));
     }

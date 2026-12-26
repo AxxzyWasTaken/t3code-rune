@@ -2,7 +2,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use rune::{Cx, Drag, El, LiveRegion, Phase, Transition, Tx, col, el, row, text};
-use t3_core::{App, Route, ThreadRef};
+use t3_core::{App, ThreadRef};
 
 use crate::actions::{after, copy_marked, is_copied};
 use crate::badge::Tone;
@@ -142,7 +142,7 @@ impl Toast {
     }
 
     fn visible(&self, app: &App) -> bool {
-        self.thread.as_ref().is_none_or(|own| matches!(&app.route, Route::Thread(at) if at == own))
+        self.thread.as_ref().is_none_or(|own| t3_core::Split::shows(app, own))
     }
 }
 

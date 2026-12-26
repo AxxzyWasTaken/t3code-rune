@@ -62,7 +62,7 @@ fn for_thread(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, embedded: bool) -
     if let Some(it) = crate::provider_agent(app, thread) {
         return base_frame(thread).child(limited(width).child(read_only(app, cx, thread, it)));
     }
-    let is_home = !embedded && app.route == Route::Home;
+    let is_home = if embedded { crate::is_unsent(app, thread) } else { app.route == Route::Home };
     // The list hangs over the page, so opening it moves nothing. On the home page the room is
     // under the box and the heading over it.
     let menu = t3_composer_menus::menu(app, cx, thread);
@@ -74,7 +74,7 @@ fn for_thread(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, embedded: bool) -
         if is_home { boxed.child(surface).child(menu) } else { boxed.child(menu).child(surface) };
     let place = limited(width)
         .children((!embedded).then(|| balance::watch(app, thread)).flatten())
-        .children(is_home.then(|| welcome::heading(app)))
+        .children(is_home.then(|| welcome::heading(app, thread)))
         .child(t3_queue::stash(app, cx, thread))
         .children(t3_machines::handoff_notice(app, thread))
         .children(dictation::notice(app, thread))
@@ -102,7 +102,12 @@ fn base_frame(thread: &ThreadRef) -> El {
 
 fn frame(thread: &ThreadRef) -> El {
     let shown = thread.clone();
-    base_frame(thread).on_mount(move |app: &mut App, tx: &mut Tx| crate::focus(app, tx, &shown))
+    base_frame(thread).on_mount(move |app: &mut App, tx: &mut Tx| {
+        // Two come at once in a split view, and the page's own has the cursor.
+        if t3_core::Split::thread(app) != Some(&shown) {
+            crate::focus(app, tx, &shown);
+        }
+    })
 }
 
 fn limited(width: f32) -> El {

@@ -105,6 +105,15 @@ pub fn start_beside(app: &mut App, tx: &mut Tx, thread: &ThreadRef, other: &t3_s
     tx.animated();
 }
 
+/// Has a draft start in the kind of workspace another conversation has: the project folder, or a
+/// new worktree. Never that conversation's own worktree, where two agents would collide.
+pub fn start_like(app: &mut App, tx: &mut Tx, thread: &ThreadRef, other: &ThreadRef) {
+    let Some(place) = Place::of(app, other) else { return };
+    let isolated = place.worktree.is_some() || place.starts_worktree();
+    let mode = if isolated { Mode::Worktree } else { Mode::Local };
+    crate::actions::set_mode(app, tx, thread, mode);
+}
+
 /// The machines load balancing can choose from for a new thread, with its project on each. None
 /// when the machine is settled by hand, or there is no choice.
 pub fn balanced_machines(app: &App, thread: &ThreadRef) -> Option<Vec<(EnvironmentId, Id)>> {

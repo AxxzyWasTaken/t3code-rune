@@ -90,6 +90,12 @@ fn beta(app: &App) -> Vec<El> {
             "Open a thread in its own window, from its title or right-click menu.",
             field!(thread_popout_windows_enabled),
         ),
+        device_switch(
+            app,
+            "thread-tabs",
+            "Keep several threads open in tabs above the conversation. The next thread you open replaces one you only looked at.",
+            field!(thread_tabs_enabled),
+        ),
         scoped
             .switch(app, "guest-links", "guestSharingEnabled", "Share a thread with a guest who watches it live in a browser and sends messages you approve. Needs T3 Connect: sign in and link this machine in Sharing & access. Turning it off stops every guest link.", field!(guest_sharing_enabled))
             .build(app),

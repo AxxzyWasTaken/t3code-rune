@@ -73,7 +73,8 @@ fn shortcut(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
         "projectSearch.toggle" => Page::Content,
         "thread.pin" => return toggle_pin(app, tx),
         other => {
-            let jump = pages::jump_of(other).filter(|_| *palette(app).page() == Page::NewThreadIn);
+            let numbered = matches!(palette(app).page(), Page::NewThreadIn | Page::NewTabIn);
+            let jump = pages::jump_of(other).filter(|_| numbered);
             let Some(jump) = jump else { return false };
             let items = palette(app).rows.iter().enumerate().filter(|(_, row)| row.is_choice());
             let Some(at) = items.map(|(at, _)| at).nth(jump) else { return true };

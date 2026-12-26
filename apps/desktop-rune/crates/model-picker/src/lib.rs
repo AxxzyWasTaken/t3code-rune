@@ -39,7 +39,7 @@ use t3_prefs::server::{ProvidersChanged, ServerSettingsChanged};
 
 pub use choice::{
     Choice, Fallback, StripUltrathink, choice, copy_draft, default_model, discard_draft, fallback,
-    note_prompt, pick_model, prepare_send, runs_on, sent, start_draft,
+    note_prompt, pick_model, prepare_send, runs_on, sent, start_draft, start_like,
 };
 pub use control::toggle;
 pub use options::without_ultrathink;

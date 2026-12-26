@@ -45,6 +45,8 @@ fn register(app: &mut App) {
     t3_markdown::register(app);
     t3_sidebar_row::register(app);
     t3_sidebar_chrome::register(app);
+    // Before the sidebar, whose next thread is only wanted when no tab is left.
+    t3_thread_tabs::register(app);
     t3_sidebar::register(app);
     t3_git_actions::register(app);
     t3_branch::register(app);
@@ -143,7 +145,9 @@ fn window(app: &App, cx: &mut Cx<App>) -> El {
     if app.window().is_none() && !matches!(app.route, Route::Page("welcome" | "pair")) {
         window = window.child(slot(Slot::Sidebar, cx));
     }
-    let window = window.child(col().key("main").grow(1.0).min_w(0.0).h_full().child(main));
+    let page = t3_thread_tabs::page(app, cx, main);
+    let main = col().key("main").grow(1.0).min_w(0.0).h_full();
+    let window = window.child(main.children(t3_thread_tabs::strip(app, cx)).child(page));
     app.compose(el().w_full().h_full().child(window), cx)
 }
 

@@ -450,7 +450,7 @@ fn launch(app: &mut App, tx: &mut Tx, thread: &ThreadRef, sent: Sent, place: Pla
         reuse_existing: app.get::<Store>().thread(thread).is_some(),
     };
     let is_new = !new.reuse_existing;
-    let from = thread.clone();
+    let (from, in_tab) = (thread.clone(), home::is_in_tab(app, thread));
     t3_store::launch_thread(
         app,
         tx,
@@ -459,10 +459,12 @@ fn launch(app: &mut App, tx: &mut Tx, thread: &ThreadRef, sent: Sent, place: Pla
         move |app, tx, result| match result {
             Ok(()) => t3_model_picker::sent(app, &from, &choice),
             Err(error) if is_new => {
-                let to = home::reopen(app, tx, &from, &project, group);
+                let to = home::reopen(app, tx, &from, &project, group, in_tab);
                 sent.give_back(app, tx, &to, words(&error));
                 if app.route == Route::Thread(from) {
                     app.emit(tx, intent::Navigate(Route::Home));
+                } else if app.route == Route::Home {
+                    app.emit(tx, crate::NewThreadShown);
                 }
             }
             Err(error) => sent.give_back(app, tx, &from, words(&error)),
@@ -472,7 +474,8 @@ fn launch(app: &mut App, tx: &mut Tx, thread: &ThreadRef, sent: Sent, place: Pla
         home::finish(app, tx, thread);
     }
     if t3_core::ChatPane::Side.thread(app) == Some(thread) {
-        return;
+        // The conversation takes the place of the empty page, and the cursor stays in it.
+        return crate::focus(app, tx, thread);
     }
     match how {
         How::Background | How::AndNew if app.route == Route::Home => {
@@ -483,6 +486,7 @@ fn launch(app: &mut App, tx: &mut Tx, thread: &ThreadRef, sent: Sent, place: Pla
             };
             let label = t(app, "Open", &[]);
             toast(app, tx, Toast::success(title).action(label, open));
+            app.emit(tx, crate::NewThreadShown);
         }
         _ => app.emit(tx, intent::Navigate(Route::Thread(thread.clone()))),
     }
@@ -679,7 +683,7 @@ mod tests {
         assert_eq!(place.group.as_ref(), Some(&group));
         home::finish(app, tx, &draft);
         assert_eq!(crate::current(app), Some(plain.clone()));
-        let restored = home::reopen(app, tx, &draft, &project, place.group);
+        let restored = home::reopen(app, tx, &draft, &project, place.group, false);
         assert_eq!(restored, draft);
         assert_eq!(home::start(app, tx, &environment, &project, Some(&group), false), draft);
         assert_eq!(home::start(app, tx, &environment, &project, None, false), plain);

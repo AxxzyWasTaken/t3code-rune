@@ -1,4 +1,5 @@
-//! The threads written on the home page before they exist on a server, one per project and group.
+//! The threads written on the home page before they exist on a server: one per project and group,
+//! and any number that were begun in tabs of their own.
 
 use rune::Tx;
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,9 @@ pub(crate) struct Home {
     /// a project that was there can be gone.
     #[serde(default)]
     listed: bool,
+    /// Begun in a tab of its own, so only that tab leads to it.
+    #[serde(default)]
+    pub tab: bool,
 }
 
 impl Home {
@@ -118,6 +122,7 @@ pub(crate) fn ensure(app: &mut App, tx: &mut Tx) {
         && let Some(home) = current(app)
     {
         crate::focus(app, tx, &home.thread_ref());
+        app.emit(tx, crate::NewThreadShown);
     }
 }
 
@@ -136,13 +141,17 @@ pub(crate) fn start(
     let balanced = homes.iter().position(|home| {
         let there = (&*home.environment, &*home.project);
         !exact
+            && !home.tab
             && home.in_group(group)
             && t3_branch::draft(app, &home.thread_ref())
                 .is_some_and(|draft| draft.machine == t3_branch::Machine::Balanced)
             && t3_branch::is_same_repository(app, there, (&**environment, &**project))
     });
     let own = |home: &Home| {
-        home.environment == *environment && home.project == *project && home.in_group(group)
+        !home.tab
+            && home.environment == *environment
+            && home.project == *project
+            && home.in_group(group)
     };
     let at = homes.iter().position(own).or(balanced);
     let homes = &mut app.get_mut::<Composer>().homes;
@@ -150,15 +159,31 @@ pub(crate) fn start(
         Some(at) => Home { group: group.cloned(), ..homes.remove(at) },
         None => {
             let (environment, project) = (environment.clone(), project.clone());
-            Home { environment, thread: new_id(), project, group: group.cloned(), listed }
+            let (thread, group) = (new_id(), group.cloned());
+            Home { environment, thread, project, group, listed, tab: false }
         }
     };
+    open(app, tx, home)
+}
+
+/// Begins one more new thread in the project, whatever else waits there.
+pub(crate) fn start_in_tab(
+    app: &mut App,
+    tx: &mut Tx,
+    environment: &EnvironmentId,
+    project: &Id,
+) -> ThreadRef {
+    let listed = app.get::<Store>().project(environment, project).is_some();
+    let (environment, project) = (environment.clone(), project.clone());
+    let home = Home { environment, thread: new_id(), project, group: None, listed, tab: true };
     open(app, tx, home)
 }
 
 pub(crate) fn open(app: &mut App, tx: &mut Tx, home: Home) -> ThreadRef {
     let thread = home.thread_ref();
     let (environment, project) = (home.environment.clone(), home.project.clone());
+    // Going from tab to tab must not change what a tab runs on.
+    let is_settled = home.tab && t3_branch::draft(app, &thread).is_some();
     app.get_mut::<Composer>().homes.insert(0, home);
     let (environment, project) = (&environment, &project);
     t3_branch::begin_draft(app, tx, &thread, project.clone());
@@ -166,11 +191,17 @@ pub(crate) fn open(app: &mut App, tx: &mut Tx, home: Home) -> ThreadRef {
         Route::Thread(from) => Some(from.clone()),
         _ => None,
     };
-    t3_model_picker::start_draft(app, &thread, project, from.as_ref());
+    if !is_settled {
+        t3_model_picker::start_draft(app, &thread, project, from.as_ref());
+    }
     remember(app, environment, project);
     save(app);
     tx.animated();
     thread
+}
+
+pub(crate) fn is_in_tab(app: &App, thread: &ThreadRef) -> bool {
+    app.get::<Composer>().homes.iter().any(|home| home.tab && home.thread_ref() == *thread)
 }
 
 /// The thread was sent, so the page needs another one.
@@ -178,6 +209,10 @@ pub(crate) fn finish(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     let homes = &mut app.get_mut::<Composer>().homes;
     let Some(at) = homes.iter().position(|home| home.thread_ref() == *thread) else { return };
     let Home { environment, project, .. } = homes.remove(at);
+    if at > 0 {
+        // It was sent from the other half, and the page keeps its own.
+        return save(app);
+    }
     start(app, tx, &environment, &project, None, false);
 }
 
@@ -198,10 +233,12 @@ pub(crate) fn reopen(
     thread: &ThreadRef,
     project: &Id,
     group: Option<ThreadGroup>,
+    tab: bool,
 ) -> ThreadRef {
     let homes = &app.get::<Composer>().homes;
     let own = |home: &&Home| {
-        home.environment == thread.environment
+        !tab && !home.tab
+            && home.environment == thread.environment
             && home.project == *project
             && home.in_group(group.as_ref())
     };
@@ -216,7 +253,7 @@ pub(crate) fn reopen(
     }
     let (environment, id) = (thread.environment.clone(), thread.thread.clone());
     let listed = app.get::<Store>().project(&environment, project).is_some();
-    let home = Home { environment, thread: id, project: project.clone(), group, listed };
+    let home = Home { environment, thread: id, project: project.clone(), group, listed, tab };
     app.get_mut::<Composer>().homes.insert(0, home);
     t3_branch::begin_draft(app, tx, thread, project.clone());
     save(app);

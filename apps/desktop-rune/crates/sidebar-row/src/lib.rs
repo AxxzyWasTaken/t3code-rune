@@ -61,6 +61,9 @@ pub struct SelectThread {
     pub range: bool,
 }
 
+/// Someone middle-clicked a row, as they would a link in a browser.
+pub struct OpenBehind(pub ThreadRef);
+
 /// Someone right-clicked a marked row, at this window point.
 pub struct SelectionMenu {
     pub thread: ThreadRef,
@@ -94,6 +97,11 @@ pub fn row(app: &App, _cx: &mut Cx<App>, thread: &ThreadRef, selected: bool) -> 
 /// One thread row. Heights differ, so a lazy list has to measure them.
 pub fn lazy_row(app: &App, thread: &ThreadRef, look: RowLook) -> El {
     row::build(app, thread, look)
+}
+
+/// The sign a thread's row carries at its start, 16 wide. None when there is nothing new.
+pub fn mark(app: &App, thread: &ThreadRef) -> Option<El> {
+    status::facts(app, thread)?.mark(app).map(|mark| mark.draw())
 }
 
 /// The icon of a thread's project, 16 wide.

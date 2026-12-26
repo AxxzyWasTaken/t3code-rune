@@ -33,6 +33,7 @@ pub enum Purpose {
 pub enum Page {
     Root,
     NewThreadIn,
+    NewTabIn,
     Bots,
     DesktopBots,
     Themes,

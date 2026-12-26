@@ -2,7 +2,7 @@
 
 use rune::{Cx, El, Tx, col, el, row, text};
 use t3_core::intent::Navigate;
-use t3_core::{App, ChatPane, Route, ThreadRef};
+use t3_core::{App, ChatPane, Route, Split, ThreadRef};
 use t3_prefs::{client, t};
 use t3_store::{DetailState, Store, Thread};
 use t3_ui::{Button, ButtonSize, Confirm, Icon, Toast, confirm, font, toast};
@@ -11,6 +11,14 @@ use crate::state::Surface;
 use crate::{Shown, show, storage_key, titles, update};
 
 pub fn pane(app: &App, cx: &mut Cx<App>, owner: &ThreadRef, child: &ThreadRef) -> El {
+    if Split::thread(app).is_some() {
+        let target = child.clone();
+        let open = Button::new(t(app, "Open in main view", &[]))
+            .key("panel-thread-main")
+            .size(ButtonSize::Sm)
+            .on_press(move |app, tx| app.emit(tx, Navigate(Route::Thread(target.clone()))));
+        return t3_ui::Empty::new(t(app, "Split view is open", &[])).action(open).build(app);
+    }
     let store = app.get::<Store>();
     let detail = store.detail(child);
     let thread = store

@@ -34,6 +34,11 @@ fn reopen(app: &mut App, tx: &mut Tx, environment: &str) {
     }
 }
 
+/// Whether the thread from the last launch is yet to open.
+pub fn is_reopening(app: &App) -> bool {
+    app.get::<Sidebar>().reopen.is_some()
+}
+
 #[derive(Default)]
 pub struct Open {
     thread: Option<ThreadRef>,
