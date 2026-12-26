@@ -78,6 +78,15 @@ impl Surface {
         Some(ThreadRef { environment: environment.as_str().into(), thread: thread.as_str().into() })
     }
 
+    /// The thread's own browser, or that of a chat beside it.
+    pub fn is_browser(&self) -> bool {
+        match self {
+            Self::Browser => true,
+            Self::FromChat { surface, .. } => surface.is_browser(),
+            _ => false,
+        }
+    }
+
     pub fn file(&self) -> Option<&str> {
         match self {
             Self::File { path } => Some(path),

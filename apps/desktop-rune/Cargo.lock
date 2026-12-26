@@ -4473,6 +4473,7 @@ dependencies = [
  "t3-timeline-user",
  "t3-timeline-work",
  "t3-ui",
+ "t3-web-view",
  "t3-workflows",
  "tungstenite",
 ]

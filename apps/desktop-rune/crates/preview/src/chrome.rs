@@ -7,7 +7,8 @@ use t3_prefs::client::{self, BrowserAppearance};
 use t3_prefs::{keys, t, t_in};
 use t3_ui::{Button, ButtonKind, ButtonSize, FieldSize, Icon, MenuItem, font, icon, input};
 
-use crate::sessions::Session;
+use crate::float::FloatRequested;
+use crate::sessions::{Nav, Session};
 use crate::state::{self, browser, browser_mut};
 use crate::{address, agents, annotate, capture, live, toolbar, web_tabs};
 
@@ -193,7 +194,24 @@ pub fn bar(app: &App) -> El {
         .child(address_field(app, tab, driven))
         .child(annotate)
         .child(camera(app))
+        .child(float(app, tab))
         .child(more(app, tab, driven))
+}
+
+/// Puts the page over the chat, where it stays when the panel closes.
+fn float(app: &App, tab: Option<&Session>) -> El {
+    let is_page = tab.is_some_and(|tab| {
+        !matches!(tab.nav_status, Nav::Idle | Nav::LoadFailed { .. })
+            && (tab.on_server() || tab.is_own())
+    });
+    tool(Icon::PictureInPicture2, t(app, "Float preview over chat", &[]), "browser-float-button")
+        .disabled(!is_page)
+        .on_press(|app, tx| {
+            if let Some(thread) = browser(app).shown.clone() {
+                app.emit(tx, FloatRequested(thread));
+            }
+        })
+        .build(app)
 }
 
 pub fn go_through_history(app: &mut App, tx: &mut Tx, delta: i32) {
@@ -270,6 +288,9 @@ fn address_field(app: &App, tab: Option<&Session>, driven: bool) -> El {
 }
 
 pub fn focus_address(app: &mut App, tx: &mut Tx) {
+    if browser(app).float().is_some() {
+        return;
+    }
     let address: &mut TextEdit = &mut browser_mut(app).address;
     (address.anchor, address.focus) = (0, address.text.len());
     tx.focus_when_shown(ADDRESS, false);

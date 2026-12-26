@@ -8,6 +8,8 @@ mod agents;
 mod annotate;
 mod capture;
 mod chrome;
+mod float;
+mod float_layout;
 mod frames;
 mod history;
 mod keyboard;
@@ -30,9 +32,9 @@ use t3_core::intent::{Connected, Disconnected, OpenPanel, Panel};
 use t3_core::{App, ThreadRef};
 use t3_prefs::keys;
 
-pub use state::start_tab;
+pub use float::{FloatRequested, Revealed, float, float_current, panel_closed, view as floating};
 use state::{Browser, browser};
-pub use state::{PageClosed, is_incognito, reopen};
+pub use state::{PageClosed, is_incognito, reopen, select_tab, start_tab};
 
 #[cfg(any(target_os = "macos", windows))]
 pub use web_tabs::clear_profile;
@@ -47,7 +49,9 @@ pub fn register(app: &mut App) {
             open_url(app, tx, &open.thread, url);
         }
     });
-    keys::when(app, "previewOpen", |app, _| browser(app).shown.is_some());
+    keys::when(app, "previewOpen", |app, _| {
+        browser(app).shown.is_some() && browser(app).over.is_none()
+    });
     keys::when(app, "previewFocus", |app, tx| {
         browser(app).shown.is_some()
             && ([surface::PAGE, chrome::ADDRESS].iter().any(|key| tx.focus_within(key))
@@ -89,7 +93,7 @@ pub fn panel(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> El {
         .min_h(0.0)
         .on_mount(move |app: &mut App, tx: &mut Tx| state::show(app, tx, &shown))
         .on_unmount(move |app: &mut App, tx: &mut Tx| state::hide(app, tx, &hidden));
-    if browser(app).shown.as_ref() != Some(thread) {
+    if browser(app).shown.as_ref() != Some(thread) || browser(app).over.is_some() {
         return root;
     }
     let width = cx.layout_with(&key, |rect| rect[2]).unwrap_or(480.0);

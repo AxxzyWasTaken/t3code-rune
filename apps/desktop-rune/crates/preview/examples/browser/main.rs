@@ -6,7 +6,8 @@
 //! it on the light theme, and `WIDTH` and `HEIGHT` size the window.
 //!
 //! Elsewhere a stand-in takes the place of the web view and shows no page, so only the panel's own
-//! part is checked. `SHOW` stops there at `failed`, `find`, `phone`, `mark`, `tabs` or `start`.
+//! part is checked. `SHOW` stops there at `failed`, `find`, `phone`, `mark`, `tabs`, `float` or
+//! `start`.
 
 mod server;
 
@@ -14,12 +15,13 @@ use std::cell::Cell;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use rune::{Cx, El, Tx};
+use rune::{Cx, El, Tx, col, el, text};
 use serde_json::json;
 use t3_core::{App, Route, ThreadRef};
 use t3_prefs::client::{self, BrowserProfile, BrowserProfileKind, BrowserViewport};
 use t3_preview::scene::{self, tab};
 use t3_settings_appearance::library::{Mode, set_mode};
+use t3_ui::font;
 
 /// How long one thing may take before it counts as not working.
 const PATIENCE: Duration = Duration::from_secs(4);
@@ -246,6 +248,36 @@ fn steps() -> Vec<Step> {
             },
         ),
         Step {
+            name: "float",
+            ..step(
+                "the page floats over the chat, still loaded",
+                |app, tx| {
+                    before().set(server::asked("/").len() as f64);
+                    if let Route::Thread(thread) = app.route.clone() {
+                        app.emit(tx, t3_preview::FloatRequested(thread));
+                    }
+                },
+                |app| {
+                    on(app, "/")
+                        && scene::page(app).is_some()
+                        && server::asked("/").len() as f64 == before().get()
+                },
+            )
+        },
+        step(
+            "the panel takes it back",
+            |app, tx| {
+                if let Route::Thread(thread) = app.route.clone() {
+                    scene::dock(app, tx, &thread);
+                }
+            },
+            |app| {
+                on(app, "/")
+                    && scene::page(app).is_some()
+                    && server::asked("/").len() as f64 == before().get()
+            },
+        ),
+        Step {
             name: "start",
             ..step(
                 "an empty tab lists the pages opened before",
@@ -269,6 +301,12 @@ fn main() {
 
 fn view(app: &App, cx: &mut Cx<App>) -> El {
     match &app.route {
+        Route::Thread(thread) if scene::floats(app, thread) => {
+            let words = "The chat goes on here while the page floats over it. ".repeat(40);
+            let words = text(words).font(font::BODY).color(app.colors.text_muted).wrap().w_full();
+            let chat = col().w_full().h_full().padding(24.0).child(words);
+            el().w_full().h_full().child(chat).child(t3_preview::floating(app, cx, thread))
+        }
         Route::Thread(thread) => t3_preview::panel(app, cx, thread),
         _ => rune::el(),
     }
@@ -282,6 +320,9 @@ fn setup(app: &mut App) {
     t3_ui::register(app);
     t3_thread_find::register(app);
     t3_preview::register(app);
+    app.on::<t3_preview::FloatRequested>(|app, tx, asked| {
+        t3_preview::float_current(app, tx, &asked.0, &asked.0);
+    });
     t3_settings_appearance::register(app);
     if std::env::var("T3_MODE").is_ok_and(|mode| mode == "light") {
         set_mode(app, &mut Tx::default(), Mode::Light);

@@ -345,6 +345,9 @@ fn ended(app: &App, why: &Ended) -> El {
     centred(content.child(actions))
 }
 
+/// How tall [`control_bar`] is.
+pub const CONTROL_BAR: f32 = 34.0;
+
 /// Who controls the page, above it.
 pub fn control_bar(app: &App) -> Option<El> {
     use crate::stream::Controller;
@@ -381,7 +384,7 @@ pub fn control_bar(app: &App) -> Option<El> {
         row()
             .key("browser-control-bar")
             .w_full()
-            .h(34.0)
+            .h(CONTROL_BAR)
             .px(12.0)
             .gap(8.0)
             .items_center()

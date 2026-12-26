@@ -229,6 +229,73 @@ mod tests {
     }
 
     #[test]
+    fn a_page_an_agent_opens_floats_unless_the_panel_has_it() {
+        let (mut rt, main, side) = two_chats();
+        let floats = |rt: &Runtime<App>, thread: &ThreadRef| {
+            t3_preview::scene::floats_page_of(&rt.state, thread)
+        };
+        let reveal = |rt: &mut Runtime<App>, thread: &ThreadRef, force: bool| {
+            let page = t3_preview::Revealed { thread: thread.clone(), tab: "page".into(), force };
+            rt.update(|app, tx| app.emit(tx, page));
+            rt.frame(0.016);
+        };
+        // The panel shows the side chat, whose page has nowhere to go but over the main one.
+        reveal(&mut rt, &side, false);
+        assert!(floats(&rt, &side));
+        let browser = || OpenPanel { thread: main.clone(), panel: Panel::Browser { url: None } };
+        rt.update(|app, tx| app.emit(tx, browser()));
+        rt.frame(0.016);
+        reveal(&mut rt, &main, true);
+        assert!(!floats(&rt, &main), "the panel has it");
+        rt.update(|app, tx| {
+            app.emit(tx, OpenPanel { thread: main.clone(), panel: Panel::Files });
+        });
+        rt.frame(0.016);
+        reveal(&mut rt, &main, true);
+        rt.frame(0.016);
+        assert!(!floats(&rt, &main), "its tab comes forward");
+        rt.update(|app, tx| t3_right_panel::toggle(app, tx, &main));
+        rt.frame(0.016);
+        reveal(&mut rt, &main, false);
+        assert!(floats(&rt, &main));
+    }
+
+    #[cfg(not(any(target_os = "macos", windows)))]
+    #[test]
+    fn a_page_stays_over_the_chat_when_its_panel_closes_and_goes_back() {
+        let (mut rt, main, _side) = two_chats();
+        t3_web_view::pretend();
+        t3_preview::scene::own(&mut rt.state, main.environment.clone());
+        let step = |rt: &mut Runtime<App>, act: &dyn Fn(&mut App, &mut Tx)| {
+            rt.update(|app, tx| act(app, tx));
+            for _ in 0..4 {
+                rt.frame(0.016);
+            }
+            let floats = t3_preview::scene::floats_page_of(&rt.state, &main);
+            (t3_right_panel::is_open(&rt.state, &main), floats)
+        };
+        let toggle = |app: &mut App, tx: &mut Tx| t3_right_panel::toggle(app, tx, &main);
+        let shown = step(&mut rt, &|app, tx| {
+            let url = Some("http://shop.test/".into());
+            app.emit(tx, OpenPanel { thread: main.clone(), panel: Panel::Browser { url } });
+        });
+        assert_eq!(shown, (true, false));
+        assert_eq!(step(&mut rt, &toggle), (false, true));
+        assert_eq!(step(&mut rt, &toggle), (true, false), "the panel takes it back");
+        t3_prefs::client::update(&mut rt.state, &mut Tx::default(), |settings| {
+            settings.browser_auto_show_floating_preview = false;
+        });
+        assert_eq!(step(&mut rt, &toggle), (false, false));
+        assert_eq!(step(&mut rt, &toggle), (true, false));
+        let float = |app: &mut App, tx: &mut Tx| {
+            app.emit(tx, t3_preview::FloatRequested(main.clone()));
+        };
+        assert_eq!(step(&mut rt, &float), (false, true));
+        let dock = |app: &mut App, tx: &mut Tx| t3_preview::scene::dock(app, tx, &main);
+        assert_eq!(step(&mut rt, &dock), (true, false));
+    }
+
+    #[test]
     fn the_stash_opens_only_in_the_focused_chat() {
         let (mut rt, _main, side) = two_chats();
         rt.update(|app, tx| t3_composer::focus(app, tx, &side));

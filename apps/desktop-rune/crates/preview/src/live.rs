@@ -224,7 +224,9 @@ pub fn fit(app: &mut App, _: &mut Tx) {
     }
     let id = live.id;
     after(app, RESIZE_EVERY, move |app, _| {
-        let fills = browser(app).tab().is_some_and(|tab| tab.viewport == BrowserViewport::Fill);
+        // A page that floats keeps its size and is drawn smaller.
+        let fills = browser(app).float().is_none()
+            && browser(app).tab().is_some_and(|tab| tab.viewport == BrowserViewport::Fill);
         let (room, scale) = (browser(app).room, browser(app).scale);
         let Some(live) = current(app, id) else {
             return;

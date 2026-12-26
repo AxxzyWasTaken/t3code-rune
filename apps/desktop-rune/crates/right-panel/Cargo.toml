@@ -31,6 +31,7 @@ t3-timeline-cards = { path = "../timeline-cards" }
 t3-workflows = { path = "../workflows" }
 
 [dev-dependencies]
+t3-web-view = { path = "../web-view" }
 tungstenite = "0.30"
 t3-machines = { path = "../machines" }
 t3-composer-menus = { path = "../composer-menus" }

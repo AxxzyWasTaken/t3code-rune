@@ -189,7 +189,14 @@ fn thread(app: &App, cx: &mut Cx<App>) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .child(col().w_full().grow(1.0).min_h(0.0).child(slot(Slot::Timeline, cx)))
+        .child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .child(slot(Slot::Timeline, cx))
+                .children(thread.as_ref().map(|thread| t3_preview::floating(app, cx, thread))),
+        )
         .child(slot(Slot::Composer, cx));
     let column = col()
         .key("thread")

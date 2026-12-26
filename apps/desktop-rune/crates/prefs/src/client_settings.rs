@@ -198,6 +198,7 @@ settings! {
         browser_recording_show_key_presses: bool = false,
         browser_recording_show_mouse_presses: bool = false,
         browser_link_target: BrowserLinkTarget = BrowserLinkTarget::System,
+        browser_auto_show_floating_preview: bool = true,
         browser_search_engine: BrowserSearchEngine = BrowserSearchEngine::DuckDuckGo,
         browser_custom_search_url: String = String::new(),
         browser_profiles: Vec<BrowserProfile> = Vec::new(),

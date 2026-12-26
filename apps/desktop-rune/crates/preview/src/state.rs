@@ -1,6 +1,6 @@
 //! Which tabs each thread has, which one is on screen, and the requests that change them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rune::{TextEdit, Tx};
 use serde::Deserialize;
@@ -13,8 +13,9 @@ use t3_ui::{Toast, toast};
 
 use crate::annotate::Annotation;
 use crate::capture::Recording;
+use crate::float::{self, Float};
 use crate::live::{self, Live};
-use crate::sessions::{Outcome, Session, TabId, Tabs};
+use crate::sessions::{Outcome, Session, TabId, Tabs, revealed_by};
 use crate::toolbar::DeviceFields;
 use crate::web_tabs::{self, WebTabs};
 use crate::{address, history};
@@ -25,6 +26,10 @@ pub struct Browser {
     follows: HashMap<EnvironmentId, Subscription>,
     /// The thread whose panel is on screen. Everything below belongs to it.
     pub shown: Option<ThreadRef>,
+    /// The chat its page floats over, when that is where it is on screen.
+    pub over: Option<ThreadRef>,
+    /// By the chat they are over.
+    pub floats: HashMap<ThreadRef, Float>,
     pub servers: Vec<LocalServer>,
     server_follow: Option<Subscription>,
     pub live: Option<Live>,
@@ -38,6 +43,8 @@ pub struct Browser {
     /// The page's room in points, and the window's pixels per point.
     pub room: [f32; 2],
     pub scale: f32,
+    /// The room the panel gave a page last. One that floats keeps that size, drawn smaller.
+    pub panel_room: Option<[f32; 2]>,
 }
 
 /// What the person types into a page's dialog.
@@ -57,6 +64,10 @@ pub struct ThreadBrowser {
     pub opening: bool,
     /// Something changed while the list was being fetched.
     outdated: bool,
+    /// The list came once, so a tab that was not in it is new.
+    listed: bool,
+    /// Tabs that opened before it came.
+    early: HashSet<TabId>,
 }
 
 #[derive(Default, Debug, PartialEq, Eq)]
@@ -83,8 +94,16 @@ impl Browser {
         self.threads.get(self.shown.as_ref()?)
     }
 
+    /// The page on screen, when it floats.
+    pub fn float(&self) -> Option<&Float> {
+        self.floats.get(self.over.as_ref()?)
+    }
+
     /// The tab on screen, unless that is an empty one.
     pub fn tab(&self) -> Option<&Session> {
+        if let Some(float) = self.float() {
+            return self.thread()?.tabs.visible().find(|tab| tab.tab_id == float.tab);
+        }
         self.thread().filter(|thread| !thread.blank)?.tabs.active()
     }
 
@@ -145,15 +164,10 @@ fn hear(app: &mut App, tx: &mut Tx, environment: &EnvironmentId, event: &Value) 
     };
     let thread = ThreadRef { environment: environment.clone(), thread: thread.into() };
     let entry = browser_mut(app).threads.entry(thread.clone()).or_default();
-    match entry.listing {
-        Listing::Ready => {}
-        // The answer on its way may have been made before this.
-        Listing::Asked => {
-            entry.outdated = true;
-            return;
-        }
-        _ => return,
+    if entry.listing != Listing::Ready {
+        return hear_early(app, tx, &thread, event);
     }
+    let known = entry.tabs.sessions().to_vec();
     let before = entry.tabs.active().map(|tab| tab.tab_id.clone());
     match entry.tabs.event(event) {
         Outcome::Ignored => return,
@@ -165,11 +179,31 @@ fn hear(app: &mut App, tx: &mut Tx, environment: &EnvironmentId, event: &Value) 
         }
         Outcome::Stale => return list(app, &thread),
     }
-    let entry = browser_mut(app).threads.entry(thread).or_default();
+    let entry = browser_mut(app).threads.entry(thread.clone()).or_default();
     if entry.tabs.active().map(|tab| &tab.tab_id) != before.as_ref() {
         entry.blank = false;
     }
+    let revealed = entry.tabs.revealed_since(&known);
+    float::reveal(app, tx, &thread, revealed);
     sync(app, tx);
+}
+
+/// Before the list is here only a tab seen opening is known to be new, and it may ask to be seen.
+fn hear_early(app: &mut App, tx: &mut Tx, thread: &ThreadRef, event: &Value) {
+    let entry = browser_mut(app).threads.entry(thread.clone()).or_default();
+    // The answer on its way may have been made before this.
+    entry.outdated |= entry.listing == Listing::Asked;
+    if let Some(tab) = event["tabId"].as_str().filter(|_| event["type"] == "opened") {
+        entry.early.insert(tab.into());
+    }
+    let revealed = revealed_by(event).filter(|(tab, _)| entry.early.contains(tab));
+    let unasked = entry.listing == Listing::Unasked;
+    if let Some(revealed) = revealed {
+        if unasked {
+            list(app, thread);
+        }
+        float::reveal(app, tx, thread, vec![revealed]);
+    }
 }
 
 pub fn list(app: &mut App, thread: &ThreadRef) {
@@ -178,9 +212,16 @@ pub fn list(app: &mut App, thread: &ThreadRef) {
     let input = json!({ "threadId": thread.thread });
     app.call(&thread.environment, "preview.list", input, move |app, tx, reply| {
         let entry = browser_mut(app).threads.entry(owner).or_default();
+        let known = entry.tabs.sessions().to_vec();
+        let mut revealed = Vec::new();
         entry.listing = match reply {
             Ok(reply) => {
                 entry.tabs.list(&reply);
+                // What the first list has was there before this app looked.
+                if std::mem::replace(&mut entry.listed, true) {
+                    revealed = entry.tabs.revealed_since(&known);
+                }
+                entry.early.clear();
                 Listing::Ready
             }
             Err(RpcError::Failed(why)) if why["_tag"] == "EnvironmentAuthorizationError" => {
@@ -191,12 +232,35 @@ pub fn list(app: &mut App, thread: &ThreadRef) {
         if std::mem::take(&mut entry.outdated) && entry.listing == Listing::Ready {
             list(app, &again);
         }
+        float::reveal(app, tx, &again, revealed);
         sync(app, tx);
     });
 }
 
-/// The panel for this thread came on screen.
+/// The panel for this thread came on screen, and takes its page back from the chat.
 pub fn show(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
+    let state = browser_mut(app);
+    state.over = None;
+    state.floats.retain(|_, float| float.thread != *thread);
+    take_screen(app, thread);
+    follow_servers(app, thread);
+    sync(app, tx);
+}
+
+/// The page floating over the chat of `host` came on screen.
+pub fn show_floating(app: &mut App, tx: &mut Tx, host: &ThreadRef) {
+    let state = browser(app);
+    // Another window's panel keeps the one page there can be.
+    if state.shown.is_some() && state.over.is_none() && !web_tabs::is_shown_in_this_window(app) {
+        return;
+    }
+    let Some(thread) = state.floats.get(host).map(|float| float.thread.clone()) else { return };
+    browser_mut(app).over = Some(host.clone());
+    take_screen(app, &thread);
+    sync(app, tx);
+}
+
+fn take_screen(app: &mut App, thread: &ThreadRef) {
     let state = browser_mut(app);
     if state.shown.as_ref() != Some(thread) {
         state.servers.clear();
@@ -212,16 +276,34 @@ pub fn show(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     if browser(app).threads[thread].listing != Listing::Ready {
         list(app, thread);
     }
-    follow_servers(app, thread);
-    sync(app, tx);
 }
 
 pub fn hide(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     // When one thread's panel replaces another's, the new one may have come first.
-    if browser(app).shown.as_ref() == Some(thread) {
-        let browser = browser_mut(app);
-        (browser.shown, browser.server_follow) = (None, None);
-        sync(app, tx);
+    if browser(app).shown.as_ref() == Some(thread) && browser(app).over.is_none() {
+        leave_screen(app, tx);
+    }
+}
+
+pub fn hide_floating(app: &mut App, tx: &mut Tx, host: &ThreadRef, thread: &ThreadRef) {
+    let state = browser(app);
+    if state.over.as_ref() == Some(host) && state.shown.as_ref() == Some(thread) {
+        leave_screen(app, tx);
+    }
+}
+
+fn leave_screen(app: &mut App, tx: &mut Tx) {
+    let browser = browser_mut(app);
+    (browser.shown, browser.over, browser.server_follow) = (None, None, None);
+    sync(app, tx);
+}
+
+/// The page's room on screen changed.
+pub fn measured(app: &mut App, room: [f32; 2], scale: f32) {
+    let browser = browser_mut(app);
+    (browser.room, browser.scale) = (room, scale);
+    if browser.over.is_none() {
+        browser.panel_room = Some(room);
     }
 }
 
@@ -283,6 +365,7 @@ fn configured_urls(app: &App, thread: &ThreadRef) -> Vec<String> {
 
 /// Brings the connection and the address bar in line with the tab that should be on screen.
 pub fn sync(app: &mut App, tx: &mut Tx) {
+    float::settle(browser_mut(app));
     let wanted = browser(app)
         .shown
         .clone()
@@ -371,15 +454,20 @@ pub fn close_blank(app: &mut App, tx: &mut Tx) {
     }
 }
 
+/// Picks the tab a thread's panel shows, before the panel is on screen.
+pub fn select_tab(app: &mut App, tx: &mut Tx, thread: &ThreadRef, tab: &TabId) {
+    let entry = browser_mut(app).threads.entry(thread.clone()).or_default();
+    entry.blank = false;
+    entry.tabs.select(tab);
+    sync(app, tx);
+}
+
 pub fn select(app: &mut App, tx: &mut Tx, tab: &TabId) {
     let Some(thread) = browser(app).shown.clone() else {
         return;
     };
-    let entry = browser_mut(app).threads.entry(thread).or_default();
-    entry.blank = false;
-    entry.tabs.select(tab);
     browser_mut(app).address.focused = false;
-    sync(app, tx);
+    select_tab(app, tx, &thread, tab);
 }
 
 /// The person closed one page of a thread's browser. [`reopen`] brings it back.
@@ -683,6 +771,48 @@ mod tests {
         let tab = browser(&app).tab().unwrap();
         assert_eq!(tab.url(), Some("https://example.org/"));
         assert_eq!((tab.profile_id.as_deref(), tab.zoom_factor), (Some("work"), Some(1.5)));
+    }
+
+    #[test]
+    fn a_page_an_agent_opens_asks_to_be_seen_even_in_a_thread_never_looked_at() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        let mut app = App::default();
+        let mut tx = Tx::default();
+        let dir = std::env::temp_dir().join(&*t3_store::new_id());
+        t3_prefs::register_in(&mut app, &dir);
+        crate::register(&mut app);
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let told = seen.clone();
+        app.on::<float::Revealed>(move |_, _, page| {
+            told.borrow_mut().push((page.tab.to_string(), page.force));
+        });
+        let event = |kind: &str, tab: &str, more: Value| {
+            let mut snapshot = json!({
+                "tabId": tab, "runtime": "server", "navStatus": { "_tag": "Idle" },
+                "updatedAt": "2026-01-01T00:00:00Z",
+            });
+            for (key, value) in more.as_object().into_iter().flatten() {
+                snapshot[key] = value.clone();
+            }
+            json!({ "type": kind, "threadId": "one", "tabId": tab, "snapshot": snapshot })
+        };
+        let asks = |id: &str, force: bool| json!({ "reveal": true, "revealRequest": { "id": id, "force": force } });
+        let environment: EnvironmentId = "local".into();
+        let mut tell = |app: &mut App, event: Value| hear(app, &mut tx, &environment, &event);
+        // It may have asked long ago: this app has not seen it open.
+        tell(&mut app, event("navigated", "old", asks("a", true)));
+        tell(&mut app, event("opened", "quiet", json!({ "reveal": false })));
+        assert!(seen.borrow().is_empty());
+        tell(&mut app, event("navigated", "quiet", asks("b", false)));
+        assert_eq!(seen.take(), [("quiet".to_owned(), false)]);
+        client::update(&mut app, &mut Tx::default(), |settings| {
+            settings.browser_auto_show_floating_preview = false;
+        });
+        tell(&mut app, event("navigated", "quiet", asks("c", false)));
+        assert!(seen.borrow().is_empty());
+        tell(&mut app, event("navigated", "quiet", asks("d", true)));
+        assert_eq!(seen.take(), [("quiet".to_owned(), true)]);
     }
 
     #[test]

@@ -17,7 +17,7 @@ use crate::sessions::{Nav, Session, TabId};
 use crate::state::{self, browser, browser_mut};
 use crate::stream::Size;
 use crate::surface::{PAGE, Placed};
-use crate::{annotate, capture, history, toolbar};
+use crate::{annotate, capture, float, history, toolbar};
 
 /// Each page is a process of its own. The others load again when their tab is picked.
 const MOST_RUNNING: usize = 6;
@@ -140,6 +140,10 @@ pub fn end(app: &mut App, tab: &str) {
 pub fn shown_in(app: &mut App) {
     let window = app.window().cloned();
     browser_mut(app).web.window = window;
+}
+
+pub fn is_shown_in_this_window(app: &App) -> bool {
+    browser(app).web.window.as_ref() == app.window()
 }
 
 /// The page on screen, when it is one of these.
@@ -357,8 +361,7 @@ pub fn view(app: &App, tab: &Session) -> El {
         .clip_rounded(0.0)
         .fill(app.colors.canvas)
         .on_layout_tx(|app: &mut App, [_, _, width, height], tx| {
-            let browser = browser_mut(app);
-            (browser.room, browser.scale) = ([width, height], tx.scale());
+            state::measured(app, [width, height], tx.scale());
         });
     let (Some(page), Some(size)) = (shown(app), page_size(app)) else {
         return area;
@@ -384,7 +387,9 @@ pub fn view(app: &App, tab: &Session) -> El {
 /// How large the page thinks it is, once the panel has a size.
 pub fn page_size(app: &App) -> Option<Size> {
     let tab = browser(app).tab().filter(|tab| tab.is_own())?;
-    let room = browser(app).room;
+    let browser = browser(app);
+    let floats = browser.float().map(|_| browser.panel_room.unwrap_or(float::USUAL_ROOM));
+    let room = floats.unwrap_or(browser.room);
     let [width, height] =
         toolbar::size(&tab.viewport).map_or(room, |size| size.map(|side| side as f32));
     let zoom = tab.zoom_factor.unwrap_or(1.0) as f32;

@@ -63,6 +63,24 @@ pub fn register(app: &mut App) {
         let (owner, surface) = destination(app, &open.thread, (&open.panel).into());
         show(app, tx, &owner, surface);
     });
+    app.on::<t3_preview::Revealed>(|app, tx, page| {
+        let (owner, surface) = destination(app, &page.thread, Surface::Browser);
+        let known = tabs(app, &owner).filter(|tabs| tabs.surface(&surface.id()).is_some());
+        if known.is_some_and(|tabs| tabs.is_showing(&surface)) {
+            return;
+        }
+        if known.is_some() && page.force {
+            t3_preview::select_tab(app, tx, &page.thread, &page.tab);
+            show(app, tx, &owner, surface);
+        } else {
+            t3_preview::float(app, tx, &owner, &page.thread, &page.tab);
+        }
+    });
+    app.on::<t3_preview::FloatRequested>(|app, tx, asked| {
+        let owner = panel_owner(app, &asked.0).clone();
+        update(app, tx, &owner, Tabs::hide);
+        t3_preview::float_current(app, tx, &owner, &asked.0);
+    });
     app.on::<t3_files::PreviewFile>(|app, tx, file| {
         let surface = Surface::File { path: file.path.clone() };
         let (owner, surface) = destination(app, &file.thread, surface);
@@ -264,6 +282,11 @@ fn update(app: &mut App, tx: &mut Tx, thread: &ThreadRef, change: impl FnOnce(&m
         tx.scroll_into_view_in(tabs::STRIP, tabs::tab_key(active));
     }
     let empty = after.open && after.active().is_none();
+    // The tab is still there, so its page can stay on screen over the chat.
+    let closed_on = before.active().filter(|active| {
+        before.open && !after.open && after.surfaces.contains(active) && active.is_browser()
+    });
+    let page = closed_on.map(|surface| surface.source().unwrap_or_else(|| thread.clone()));
     let toggled = after.open != before.open;
     let saved = format!("{THREADS}{key}");
     for closed in before.surfaces.iter().filter(|surface| !after.surfaces.contains(surface)) {
@@ -277,6 +300,9 @@ fn update(app: &mut App, tx: &mut Tx, thread: &ThreadRef, change: impl FnOnce(&m
     } else {
         ui_state::set(app, &saved, &after);
         app.get_mut::<RightPanel>().threads.insert(key, after);
+    }
+    if let Some(page) = page {
+        t3_preview::panel_closed(app, tx, thread, &page);
     }
     tx.animated();
     if toggled {
