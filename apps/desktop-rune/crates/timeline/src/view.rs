@@ -182,6 +182,8 @@ fn list(
         .on_visible_rows_detail(visible)
         .selection_group(true);
     let rows = select::area(app, rows, thread, rows_key(pane), None);
+    let stopping = t3_composer::is_stopping(app, thread);
+    let now = t3_timeline_cards::now(app, thread, stopping, t3_composer::stop_background);
     let lane = if lane.is_finite() { col().w_full().max_w(lane) } else { col().w_full() };
     let page = col()
         .w_full()
@@ -189,7 +191,7 @@ fn list(
         .px(SIDE)
         .pt(16.0)
         .pb(28.0)
-        .child(lane.child(rows).children(t3_guest_share::waiting(app, thread)));
+        .child(lane.child(rows).children(now).children(t3_guest_share::waiting(app, thread)));
     col()
         .key(viewport_key(thread))
         .w_full()

@@ -41,6 +41,7 @@ pub use anywhere::{paste_anywhere, type_anywhere};
 use draft::Draft;
 pub use reply::{lead, reply_to};
 pub use saved::save_all as save_drafts;
+pub use stop::{is_stopping, stop_background};
 pub use unsent::{Unsent, discard_unsent, unsent};
 pub use view::{drop_target, embedded};
 

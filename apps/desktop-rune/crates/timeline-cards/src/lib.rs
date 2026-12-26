@@ -13,6 +13,7 @@ mod line;
 mod media;
 mod move_request;
 mod names;
+mod now;
 mod overview;
 mod panel;
 mod plan;
@@ -30,6 +31,7 @@ use t3_core::{App, Slot, ThreadRef};
 use t3_store::{Item, ItemBody, Store};
 
 pub use lifecycle::{created_thread_card, fresh_session_row, merge_back_row, model_switch_note};
+pub use now::now;
 pub use panel::{agent_header, provider_info, subagents_panel};
 pub use problem::limit_recovery;
 pub use setup::{
