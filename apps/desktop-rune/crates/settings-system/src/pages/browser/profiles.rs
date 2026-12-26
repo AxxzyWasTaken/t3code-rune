@@ -156,8 +156,11 @@ fn options(app: &App, profile: &BrowserProfile, is_default: bool) -> El {
     })
 }
 
+/// Whether pages of the app's own keep profiles on this system.
+const HAS_PAGES: bool = cfg!(any(target_os = "macos", windows));
+
 fn available(app: &App, servers: &[EnvironmentId]) -> bool {
-    !servers.is_empty() || (cfg!(target_os = "macos") && !app.environments.is_empty())
+    !servers.is_empty() || (HAS_PAGES && !app.environments.is_empty())
 }
 
 fn clear(
@@ -171,7 +174,7 @@ fn clear(
     if !available(app, &servers) {
         return done(app, tx, false);
     }
-    let left = Mutex::new((servers.len() + usize::from(cfg!(target_os = "macos")), true));
+    let left = Mutex::new((servers.len() + usize::from(HAS_PAGES), true));
     let finish = Arc::new(move |app: &mut App, tx: &mut Tx, success| {
         let ended = {
             let mut left = left.lock().unwrap_or_else(|broken| broken.into_inner());
@@ -190,14 +193,14 @@ fn clear(
             finish(app, tx, answer.is_ok());
         });
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     if let Some(handle) = app.handle.clone() {
         t3_preview::clear_profile(app, tx, profile, remove, move |ok| {
             let finish = finish.clone();
             handle.update(move |app: &mut App, tx: &mut Tx| finish(app, tx, ok));
         });
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     let _ = remove;
 }
 

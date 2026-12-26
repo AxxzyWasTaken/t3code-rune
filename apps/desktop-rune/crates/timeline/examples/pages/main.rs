@@ -54,7 +54,7 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
 }
 
 fn setup(app: &mut App) {
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     if std::env::var_os("PLAIN").is_none() {
         t3_web_view::pretend();
     }
@@ -96,9 +96,9 @@ fn setup(app: &mut App) {
         }
         let thread = ThreadRef { environment: "fixtures".into(), thread: "pages".into() };
         app.emit(tx, Navigate(Route::Thread(thread)));
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         stand_in::start(app);
-        if cfg!(target_os = "macos") {
+        if cfg!(any(target_os = "macos", windows)) {
             t3_ui::after(app, Duration::from_secs(7), |_, _| server::finish(&EXPECTED));
         }
         t3_ui::after(app, Duration::from_secs(9), |app, tx| {
@@ -114,7 +114,7 @@ fn setup(app: &mut App) {
 }
 
 /// Does what the pages would, where there is no web view.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 mod stand_in {
     use serde_json::{Value, json};
     use t3_web_view::Event;

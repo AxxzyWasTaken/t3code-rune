@@ -167,7 +167,7 @@ fn profile(app: &App, id: Option<&str>) -> Profile {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 pub fn clear_profile(
     app: &mut App,
     tx: &mut Tx,
@@ -183,7 +183,7 @@ pub fn clear_profile(
     t3_web_view::clear_profile(&profile, remove, done);
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", windows, test))]
 fn close_profile(browser: &mut state::Browser, id: &str) {
     for thread in browser.threads.values_mut() {
         let tabs: Vec<_> = thread
@@ -490,7 +490,7 @@ fn find_view(app: &App) -> Option<El> {
 mod tests {
     use super::*;
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     #[test]
     fn a_late_picture_cannot_fill_a_new_annotation_or_follow_a_thread_switch() {
         let mut app = App::default();

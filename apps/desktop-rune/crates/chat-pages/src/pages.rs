@@ -209,7 +209,7 @@ pub fn start(app: &mut App, tx: &mut Tx, key: &str, what: What, insists: bool) {
         return;
     }
     let key = key.to_owned();
-    if !t3_web_view::supported() {
+    if !t3_web_view::frames_supported() {
         let source = t3_timeline_user::Source::resource(&environment, &resource);
         return t3_timeline_user::fetch_html(app, &source, move |app, tx, document| {
             let Some(page) = app.get_mut::<Pages>().run(&key, turn) else { return };

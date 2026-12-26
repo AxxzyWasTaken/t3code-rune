@@ -110,6 +110,7 @@ pub(crate) fn configure(app: rune::App<App>) -> rune::App<App> {
         .on_window(move |window: &WindowHandle| {
             let window = window.clone();
             handle.update_if(move |app: &mut App, _| {
+                app.set_native_window(None, window.clone());
                 app.get_mut::<Window>().handle = Some(window);
                 crate::snapshot::start(app);
                 crate::menu::install(app);

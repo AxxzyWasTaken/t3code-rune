@@ -23,7 +23,7 @@ use t3_settings_appearance::library::{Mode, set_mode};
 
 /// How long one thing may take before it counts as not working.
 const PATIENCE: Duration = Duration::from_secs(4);
-const REAL: bool = cfg!(target_os = "macos");
+const REAL: bool = cfg!(any(target_os = "macos", windows));
 const FILL: BrowserViewport = BrowserViewport::Fill;
 const PHONE: BrowserViewport = BrowserViewport::Freeform { width: 390.0, height: 700.0 };
 
@@ -337,7 +337,7 @@ fn run(app: &mut App, tx: &mut Tx, steps: &'static [Step], since: Instant, begin
     });
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod stand_in {
     use super::App;
 
@@ -347,7 +347,7 @@ mod stand_in {
 }
 
 /// Does what a page would, where there is no web view.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 mod stand_in {
     use t3_web_view::{Event, State};
 

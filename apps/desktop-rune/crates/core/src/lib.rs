@@ -125,6 +125,8 @@ pub struct App {
     window: Option<WindowKey>,
     windows: HashMap<WindowKey, windows::Window>,
     front: Option<WindowKey>,
+    /// The system's windows, by the name they have here.
+    native: HashMap<Option<WindowKey>, rune::WindowHandle>,
     /// What the main window has yet to hear from the others.
     news: windows::News,
     turns: usize,
@@ -152,6 +154,7 @@ impl Default for App {
             window: None,
             windows: HashMap::new(),
             front: None,
+            native: HashMap::new(),
             news: Vec::new(),
             turns: 0,
         }

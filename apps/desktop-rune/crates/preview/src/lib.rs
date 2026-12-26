@@ -33,7 +33,7 @@ pub use state::start_tab;
 use state::{Browser, browser};
 pub use state::{PageClosed, is_incognito, reopen};
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 pub use web_tabs::clear_profile;
 
 pub fn register(app: &mut App) {

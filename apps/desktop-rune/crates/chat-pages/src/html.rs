@@ -49,6 +49,7 @@ pub fn html(app: &App, cx: &Cx<App>, thread: &ThreadRef, page: &HtmlPage) -> El 
                 document.draw(app, (width - 40.0).max(1.0), 1.0).pr(40.0)
             } else if let Some(view) = &running.view {
                 let host = el().key(format!("{key}:page")).w_full().h_full();
+                view.set_background(app.colors.canvas);
                 let host = view.place(host, app.colors.is_dark(), app_shortcuts(app));
                 // An estimated height would show as a jump.
                 host.opacity(if shown { 1.0 } else { 0.0 })

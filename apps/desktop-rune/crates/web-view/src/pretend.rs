@@ -72,7 +72,7 @@ impl Page {
             .h_full()
             .center()
             .gap(4.0)
-            .child(words("Stand-in: a Mac shows the page here".into()))
+            .child(words("Stand-in: a Mac or a Windows PC shows the page here".into()))
             .child(words(url));
         host.border(1.0, ink.alpha(0.5)).child(note)
     }
