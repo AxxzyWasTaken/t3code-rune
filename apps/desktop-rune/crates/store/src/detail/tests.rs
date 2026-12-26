@@ -65,14 +65,39 @@ fn text_streams_into_one_item_only() {
     let mut detail = opened();
     let tool = detail.item("i1").unwrap().revision;
     let (reply, rows) = (detail.item("i2").unwrap().revision, detail.rows_revision);
+    let timeline = detail.timeline_revision();
     // JavaScript counts the emoji as two, so the text so far is six long.
     assert_eq!(apply(&mut detail, delta(3, 6, " and", false)), Applied::Yes);
+    assert_eq!(detail.timeline_revision(), timeline);
     assert_eq!(apply(&mut detail, delta(4, 10, " more", true)), Applied::Yes);
+    assert_ne!(detail.timeline_revision(), timeline);
     let item = detail.item("i2").unwrap();
     assert_eq!((item.text(), item.status), (Some("Olé 🎉 and more"), Status::Completed));
     assert_ne!(item.revision, reply);
     assert_eq!(detail.message("m2").unwrap().text, "Olé 🎉 and more");
     assert_eq!((detail.item("i1").unwrap().revision, detail.rows_revision), (tool, rows));
+}
+
+#[test]
+fn appending_text_preserves_grouping_only_after_first_words_and_until_another_change() {
+    let mut detail = ThreadDetail::default();
+    apply(&mut detail, snapshot(vec![reply("  ")], json!({})));
+    let append = |detail: &mut ThreadDetail, sequence, offset| {
+        let delta = json!({"kind":"text-delta","sequence":sequence,"target":"turn-item","id":"i2",
+            "offset":offset,"chunk":"x","occurredAt":AT});
+        assert_eq!(apply(detail, delta), Applied::Yes);
+    };
+    let blank = detail.timeline_revision();
+    append(&mut detail, 3, 2);
+    let first = detail.timeline_revision();
+    assert_ne!(blank, first);
+    append(&mut detail, 4, 3);
+    append(&mut detail, 5, 4);
+    assert_eq!(detail.timeline_revision(), first);
+    let tool = item("i1", 1, "command_execution", json!({"input":"ls"}));
+    apply(&mut detail, event(6, "turn-item.updated", tool));
+    append(&mut detail, 7, 5);
+    assert_ne!(detail.timeline_revision(), first);
 }
 
 #[test]
@@ -117,6 +142,26 @@ fn a_queued_message_joins_the_timeline_when_its_run_starts() {
     assert_eq!(order(&detail), ["i1", "i2", "i3"]);
     apply(&mut detail, event(6, "run.updated", run("rolled_back")));
     assert_eq!(order(&detail), ["i1", "i2"]);
+}
+
+#[test]
+fn only_a_user_stop_keeps_a_superseded_interrupt_visible() {
+    let mut detail = opened();
+    let attempt = |status: &str| json!({"id":"a1","runId":"r1","rootNodeId":"n1","status":status});
+    let stop = |status: &str| item("stop", 3, "run_interrupt_request", json!({"status":status}));
+    let result = item("result", 4, "run_interrupt_result", json!({"nodeId":"n1"}));
+    apply(&mut detail, event(3, "run-attempt.updated", attempt("running")));
+    apply(&mut detail, event(4, "turn-item.updated", stop("running")));
+    apply(&mut detail, event(5, "turn-item.updated", result.clone()));
+    let rows = detail.rows_revision;
+    apply(&mut detail, event(6, "run-attempt.updated", attempt("superseded")));
+    assert_eq!(order(&detail), ["i1", "i2", "stop", "result"]);
+    assert_eq!(detail.rows_revision, rows);
+    apply(&mut detail, event(7, "turn-item.updated", stop("cancelled")));
+    assert_eq!(order(&detail), ["i1", "i2", "stop"]);
+    assert_ne!(detail.rows_revision, rows);
+    apply(&mut detail, event(8, "turn-item.updated", result));
+    assert_eq!(order(&detail), ["i1", "i2", "stop"]);
 }
 
 #[test]
@@ -190,4 +235,43 @@ fn fixtures_cover_what_views_ask_for() {
     assert_ne!(long.revision, before);
     let writing = long.items().rev().find(|item| item.is_streaming()).unwrap();
     assert!(writing.text().unwrap().ends_with("I am done"));
+}
+
+#[test]
+fn reopen_resumes_only_confirmed_history_and_recovers_from_bad_deltas() {
+    let mut detail = opened();
+    let payload = |detail: &ThreadDetail| subscribe_payload("t1", detail);
+    assert!(payload(&detail).get("afterSequence").is_none());
+    apply(&mut detail, json!({"kind":"synchronized","eventLogId":"log-a"}));
+    apply(&mut detail, delta(3, 6, " there", false));
+    let request = payload(&detail);
+    assert_eq!(request["afterSequence"], 3);
+    assert_eq!(request["eventLogId"], "log-a");
+
+    detail.state = DetailState::Loading;
+    apply(&mut detail, json!({"kind":"synchronized"}));
+    assert_eq!(detail.state, DetailState::Live);
+    assert_eq!(payload(&detail)["eventLogId"], "log-a");
+    assert_eq!(apply(&mut detail, delta(4, 1, "gap", false)), Applied::Resync);
+    assert!(payload(&detail).get("afterSequence").is_none());
+
+    apply(&mut detail, snapshot(vec![reply("replacement")], json!({"snapshotSequence":1})));
+    apply(&mut detail, json!({"kind":"synchronized","eventLogId":"log-b"}));
+    assert_eq!(payload(&detail)["eventLogId"], "log-b");
+    assert_eq!(payload(&detail)["afterSequence"], 1);
+    detail.unbounded = true;
+    assert!(payload(&detail).get("afterSequence").is_none());
+}
+
+#[test]
+fn compact_snapshot_keeps_visible_rows_and_other_stored_items() {
+    let mut msg = snapshot(vec![reply("new")], json!({"turnItemsOmitLocalVisible":true}));
+    msg["projection"]["turnItems"] =
+        json!([item("hidden", 1, "reasoning", json!({"text":"earlier"}))]);
+    let mut detail = ThreadDetail::default();
+    assert_eq!(subscribe_payload("t1", &detail)["acceptCompactTurnItems"], true);
+    apply(&mut detail, msg);
+    assert_eq!(order(&detail), ["i2"]);
+    assert_eq!(detail.item("i2").unwrap().text(), Some("new"));
+    assert!(detail.item("hidden").is_some());
 }

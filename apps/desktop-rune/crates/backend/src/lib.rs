@@ -76,6 +76,13 @@ pub fn register(app: &mut App) {
     state::start(app);
 }
 
+/// The data folder of the local server this process started, never an attached server.
+pub fn local_state_dir(app: &App) -> Option<PathBuf> {
+    let backend = app.get::<Backend>();
+    backend.entry(LOCAL)?.server.as_ref()?;
+    Some(backend.home.as_ref().ok()?.state.clone())
+}
+
 /// Every environment this app knows, connected or not: the local one first, then as added.
 pub fn connections(app: &App) -> impl Iterator<Item = &ConnectionInfo> {
     app.try_get::<Backend>().into_iter().flat_map(|it| &it.entries).map(|entry| &entry.info)

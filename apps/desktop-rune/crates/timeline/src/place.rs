@@ -9,15 +9,17 @@ use std::time::Duration;
 use rune::{ScrollAnchor, Tx};
 use t3_core::{App, ChatPane, Route, Split, ThreadRef};
 use t3_prefs::client;
-use t3_store::Store;
+use t3_store::{DetailState, Store};
 
-use crate::derive::Key;
-use crate::state::{Goal, Laid, Place, Timeline, laid, row_key, rows_key, viewport_key};
+use crate::derive::{Key, Row};
+use crate::state::{Goal, Laid, Place, Timeline, Turn, laid, row_key, rows_key, viewport_key};
 
 /// Space above a message that a jump puts at the top.
 const JUMP_GAP: f32 = 24.0;
 /// A little longer than a row takes to rise.
 const ARRIVAL: Duration = Duration::from_millis(600);
+/// One live update can include a prompt, work and a reply. Land larger batches together.
+const MAX_ARRIVALS: usize = 6;
 const MARKED: Duration = Duration::from_millis(1600);
 
 pub fn go_to(app: &mut App, tx: &mut Tx, route: &Route) {
@@ -96,10 +98,31 @@ pub fn refresh(app: &mut App, tx: &mut Tx, pane: ChatPane) {
     let Some(thread) = pane.get::<Timeline>(app).open.as_ref().cloned() else { return };
     let before = pane.get::<Timeline>(app).last();
     let Some(after) = laid(app, &thread) else { return };
+    // A pending first send can be on screen before the thread itself exists.
+    let Some(detail) = app.get::<Store>().timeline(&thread) else { return };
+    let cached = detail.is_loaded() && !matches!(detail.state, DetailState::Live);
+    let revision = detail.revision;
+    let timeline = pane.get_mut::<Timeline>(app);
+    let was_cached = std::mem::replace(&mut timeline.catching_up, cached);
     if let Some(before) = before
         && !Rc::ptr_eq(&before, &after)
     {
-        arrive(app, tx, pane, &before, &after);
+        match arrivals(&before.rows, &after.rows, cached || was_cached) {
+            None => {
+                // Let stick_bottom settle the new layout without moving a detached reader.
+                timeline.arrived.clear();
+                timeline.snap_revision = Some(revision);
+                tx.instant();
+            }
+            Some(rows) if !rows.is_empty() => {
+                tx.grow_visible_tail(rows_key(pane));
+                rise(app, tx, pane, rows);
+            }
+            _ => {}
+        }
+    } else if cached || was_cached {
+        // Appending text can leave the row keys and even the cached layout unchanged.
+        timeline.snap_revision = Some(revision);
     }
     seek(app, tx, &thread, &after);
     if pane.get::<Timeline>(app).near_top {
@@ -108,22 +131,21 @@ pub fn refresh(app: &mut App, tx: &mut Tx, pane: ChatPane) {
     }
 }
 
-fn arrive(app: &mut App, tx: &mut Tx, pane: ChatPane, before: &Laid, after: &Laid) {
-    let known: HashSet<&Key> = before.rows.iter().map(|row| &row.key).collect();
-    // History goes in front of the first known row, and has nothing to announce.
-    let first = after.rows.iter().position(|row| known.contains(&row.key));
-    let from = match first {
-        Some(first) => first,
-        None if before.rows.is_empty() => 0,
-        None => return,
-    };
-    let new = after.rows[from..].iter().filter(|row| !known.contains(&row.key));
-    let arrived: Vec<Key> = new.map(|row| row.key.clone()).collect();
-    if arrived.is_empty() {
-        return;
+/// None means replacing a snapshot or catching up in bulk, even if some keys overlap.
+fn arrivals(before: &[Row], after: &[Row], catching_up: bool) -> Option<Vec<Key>> {
+    if catching_up || after.len() > before.len() + MAX_ARRIVALS {
+        return None;
     }
-    tx.grow_visible_tail(rows_key(pane));
-    rise(app, tx, pane, arrived);
+    // Most updates append a few rows or change existing ones in place.
+    if after.len() >= before.len() && before.iter().zip(after).all(|(a, b)| a.key == b.key) {
+        return Some(after[before.len()..].iter().map(|row| row.key.clone()).collect());
+    }
+    let known: HashSet<&Key> = before.iter().map(|row| &row.key).collect();
+    // History goes in front of the first known row, and has nothing to announce.
+    let first = after.iter().position(|row| known.contains(&row.key))?;
+    let new = after[first..].iter().filter(|row| !known.contains(&row.key));
+    let arrived: Vec<Key> = new.take(MAX_ARRIVALS + 1).map(|row| row.key.clone()).collect();
+    (arrived.len() <= MAX_ARRIVALS).then_some(arrived)
 }
 
 /// Lets rows move into place, once.
@@ -160,10 +182,11 @@ pub fn toggle(app: &mut App, tx: &mut Tx, pane: ChatPane, fold: &Key, row: &Key)
 
 pub fn load_older_if_near(app: &mut App, pane: ChatPane) {
     let Some(thread) = pane.get::<Timeline>(app).open.as_ref().cloned() else { return };
-    let detail = app.get::<Store>().detail(&thread);
+    let store = app.get::<Store>();
+    let detail = store.detail(&thread);
     // After a failure the person asks again.
     let waits = detail.is_some_and(|it| it.has_older() && it.older_error().is_none());
-    if waits && pane.get::<Timeline>(app).near_top {
+    if waits && pane.get::<Timeline>(app).near_top && !store.has_preview(&thread) {
         t3_store::load_older(app, &thread);
     }
 }
@@ -187,7 +210,8 @@ pub fn reveal(app: &mut App, tx: &mut Tx, thread: &ThreadRef, item: &Arc<str>) {
 /// Goes where the timeline was asked to go, if the thread has it by now.
 fn seek(app: &mut App, tx: &mut Tx, thread: &ThreadRef, laid: &Laid) {
     let pane = ChatPane::of(app, thread);
-    if app.get::<Store>().detail(thread).is_none_or(|detail| !detail.is_loaded()) {
+    let store = app.get::<Store>();
+    if store.has_preview(thread) || store.detail(thread).is_none_or(|detail| !detail.is_loaded()) {
         return;
     }
     match pane.get_mut::<Timeline>(app).goal.take() {
@@ -305,18 +329,20 @@ pub enum Step {
 /// The turn a step goes to, as a place in [`Laid::turns`]. `whole` holds the rows wholly on screen
 /// and `visible` those in sight, counted as the list counts them.
 fn step_target(
-    mut turns: impl DoubleEndedIterator<Item = usize> + ExactSizeIterator,
+    turns: &[Turn],
+    offset: usize,
     visible: &std::ops::Range<usize>,
     whole: &std::ops::Range<usize>,
     step: Step,
 ) -> Option<usize> {
     let at = if whole.is_empty() { visible.end } else { whole.start };
     match step {
-        Step::Previous => turns.rposition(|row| row < at),
+        Step::Previous => turns.partition_point(|turn| turn.row + offset < at).checked_sub(1),
         // A tall message on screen in part stands where the person reads, so the next is after it.
         Step::Next => {
             let after = if whole.is_empty() { visible.start } else { whole.start };
-            turns.position(|row| row > after)
+            let index = turns.partition_point(|turn| turn.row + offset <= after);
+            (index < turns.len()).then_some(index)
         }
     }
 }
@@ -327,12 +353,14 @@ pub fn neighbour(app: &App, pane: ChatPane, laid: &Laid, step: Step) -> Option<u
     if step == Step::Next && !timeline.far {
         return None;
     }
-    let turns = laid.turns.iter().map(|turn| turn.row + laid.offset());
-    step_target(turns, &timeline.visible, &timeline.whole, step)
+    step_target(&laid.turns, laid.offset(), &timeline.visible, &timeline.whole, step)
 }
 
 pub fn step(app: &mut App, tx: &mut Tx, pane: ChatPane, step: Step) {
     let Some(thread) = pane.get::<Timeline>(app).open.as_ref().cloned() else { return };
+    if app.get::<Store>().has_preview(&thread) {
+        return;
+    }
     let Some(laid) = laid(app, &thread) else { return };
     match neighbour(app, pane, &laid, step) {
         Some(turn) => jump_to_turn(app, tx, pane, turn),
@@ -354,10 +382,59 @@ pub fn jump_to_turn(app: &mut App, tx: &mut Tx, pane: ChatPane, turn: usize) {
 mod tests {
     use super::*;
 
+    fn rows(keys: impl IntoIterator<Item = usize>) -> Vec<Row> {
+        keys.into_iter()
+            .map(|n| {
+                let key: Key = n.to_string().into();
+                Row {
+                    kind: crate::derive::RowKind::Sending { id: key.clone() },
+                    key,
+                    run: None,
+                    at: Default::default(),
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn catch_up_lands_even_one_unseen_message_and_large_rolling_batches() {
+        let before = rows(0..20);
+        let after = rows(0..21);
+        assert_eq!(arrivals(&before, &after, true), None);
+        assert_eq!(arrivals(&before, &after, false), Some(vec!["20".into()]));
+        assert_eq!(arrivals(&before, &rows(0..100), false), None);
+        assert_eq!(arrivals(&before, &rows(10..30), false), None);
+    }
+
+    #[test]
+    fn first_send_and_live_tail_rise_but_prepended_history_stays_put() {
+        assert_eq!(arrivals(&[], &rows([1]), false), Some(vec!["1".into()]));
+        assert_eq!(arrivals(&rows(2..5), &rows(0..5), false), Some(vec![]));
+        assert_eq!(arrivals(&rows(2..5), &rows(0..6), false), Some(vec!["5".into()]));
+    }
+
+    #[test]
+    fn a_tail_preview_respects_the_saved_place_and_pending_jump() {
+        let mut app = App::default();
+        app.insert_per_window::<t3_core::Panes<Timeline>>();
+        let pane = ChatPane::Main;
+        let thread = ThreadRef { environment: "local".into(), thread: "chat".into() };
+        assert!(!crate::follows_end(&app, &thread));
+        let timeline = pane.get_mut::<Timeline>(&mut app);
+        timeline.open = Some(thread.clone());
+        timeline.goal = Some(Goal::Return);
+        timeline.memory(&thread).place = Some(Place::Row { key: "row:1".into(), offset: 12.0 });
+        assert!(!crate::follows_end(&app, &thread));
+        pane.get_mut::<Timeline>(&mut app).memory(&thread).place = Some(Place::End);
+        assert!(crate::follows_end(&app, &thread));
+        pane.get_mut::<Timeline>(&mut app).goal = Some(Goal::Item("target".into()));
+        assert!(!crate::follows_end(&app, &thread));
+    }
+
     #[test]
     fn steps_go_to_the_messages_around_the_top_of_the_screen() {
-        let turns = [1, 5, 9];
-        let to = |visible, whole, step| step_target(turns.into_iter(), &visible, &whole, step);
+        let turns = [0, 4, 8].map(|row| Turn { row, item: "id".into(), answer: None });
+        let to = |visible, whole, step| step_target(&turns, 1, &visible, &whole, step);
         // Standing on the second message.
         assert_eq!(to(4..8, 5..7, Step::Previous), Some(0));
         assert_eq!(to(4..8, 5..7, Step::Next), Some(2));

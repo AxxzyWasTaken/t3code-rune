@@ -28,9 +28,11 @@ fn reopen(app: &mut App, tx: &mut Tx, environment: &str) {
     if !is_there && !store.shell(environment).is_some_and(|it| it.is_loaded()) {
         return;
     }
-    app.get_mut::<Sidebar>().reopen = None;
     if is_there && app.route == Route::Home {
         app.emit(tx, Navigate(Route::Thread(thread)));
+    } else {
+        app.get_mut::<Sidebar>().reopen = None;
+        close_thread(app, &thread);
     }
 }
 
@@ -67,23 +69,28 @@ pub fn on_navigate(app: &mut App, tx: &mut Tx, route: &Route) {
     crate::select::clear(app);
     let sidebar = app.get_mut::<Sidebar>();
     sidebar.cursor = None;
-    sidebar.reopen = None;
     sidebar.touch();
     tx.animated();
     if let Some(there) = moved_to(app) {
         return app.emit(tx, Navigate(Route::Thread(there)));
     }
     let next = open_thread_of(app).cloned();
+    let reserved = app.get_mut::<Sidebar>().reopen.take();
     match (route, &next) {
         (_, Some(it)) => ui_state::set(app, LAST, &(&*it.environment, &*it.thread)),
         (Route::Home, None) => ui_state::remove(app, LAST),
         _ => {}
     }
-    if app.get::<Sidebar>().open.thread == next {
-        return;
-    }
-    if let Some(thread) = &next {
+    let changed = app.get::<Sidebar>().open.thread != next;
+    if changed && let Some(thread) = &next {
         open_thread(app, thread);
+    }
+    // Acquire the regular view first so restoring it never restarts the stream.
+    if let Some(thread) = reserved {
+        close_thread(app, &thread);
+    }
+    if !changed {
+        return;
     }
     let known = next.as_ref().and_then(|thread| app.get::<Store>().thread(thread));
     let settled = known.is_some_and(|thread| thread.is_settled());

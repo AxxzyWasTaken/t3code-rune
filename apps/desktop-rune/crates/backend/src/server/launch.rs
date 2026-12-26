@@ -156,6 +156,23 @@ impl Local {
         let bootstrap_fd = if cfg!(unix) { BootstrapFd::Three } else { BootstrapFd::Stdin };
         let fd = if bootstrap_fd == BootstrapFd::Three { "3" } else { "0" };
         let mut command = rune::process::command(&node);
+        if self.bundle.node.is_some() {
+            // Keep the bundled server's nursery small without capping long-lived workspace data.
+            command.arg("--max-semi-space-size=4");
+            // glibc can hold on to several heaps after server startup. Respect custom
+            // allocator settings and remove our own before Node spawns terminals or tools.
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            if ["GLIBC_TUNABLES", "MALLOC_ARENA_MAX", "MALLOC_TRIM_THRESHOLD_"]
+                .iter()
+                .all(|name| std::env::var_os(name).is_none())
+            {
+                command.env(
+                    "GLIBC_TUNABLES",
+                    "glibc.malloc.arena_max=2:glibc.malloc.trim_threshold=131072",
+                );
+                command.arg("--import=data:text/javascript,delete%20process.env.GLIBC_TUNABLES");
+            }
+        }
         command.arg(entry).args(["--bootstrap-fd", fd]);
         command.current_dir(self.bundle.cwd.as_ref().unwrap_or(&home.base));
         clean_env(&mut command);

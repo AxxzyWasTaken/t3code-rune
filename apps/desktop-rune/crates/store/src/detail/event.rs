@@ -12,7 +12,7 @@ pub(crate) enum DetailEvent {
     Snapshot(Box<Snapshot>),
     Change { sequence: u64, thread: Id, at: Option<Timestamp>, change: Change },
     Delta(Delta),
-    Synchronized,
+    Synchronized(Option<Id>),
 }
 
 pub(crate) struct Snapshot {
@@ -104,16 +104,25 @@ pub(crate) struct Delta {
     pub done: bool,
 }
 
-pub(crate) fn subscribe_payload(thread: &str, bounded: bool) -> Value {
+pub(crate) fn subscribe_payload(thread: &str, detail: &super::ThreadDetail) -> Value {
     let mut payload = json!({
         "threadId": thread,
         "requestCompletionMarker": true,
         "acceptTextDeltas": true,
         "acceptCompactItemBodies": true,
+        "acceptCompactTurnItems": true,
         "acceptPrunedOffWindowMessages": true,
     });
-    if bounded {
+    if !detail.unbounded {
         payload["acceptBoundedSnapshot"] = true.into();
+        // A restored database can reuse sequence numbers. Never resume without
+        // the matching log identity from a completed server subscription.
+        if detail.loaded
+            && let Some(log) = &detail.event_log
+        {
+            payload["eventLogId"] = json!(log);
+            payload["afterSequence"] = detail.sequence.into();
+        }
     }
     payload
 }
@@ -150,7 +159,9 @@ impl DetailEvent {
                 Some(Self::Change { sequence, thread, at, change })
             }
             "text-delta" => record(value).map(Self::Delta),
-            "synchronized" => Some(Self::Synchronized),
+            "synchronized" => Some(Self::Synchronized(
+                value.get("eventLogId").and_then(Value::as_str).map(Id::from),
+            )),
             _ => None,
         }
     }

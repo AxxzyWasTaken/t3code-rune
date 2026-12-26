@@ -193,7 +193,7 @@ pub fn minimap(
 
 fn preview(app: &App, thread: &ThreadRef, laid: &Laid, turn: usize) -> El {
     let c = &app.colors;
-    let detail = app.get::<Store>().detail(thread);
+    let detail = app.get::<Store>().timeline(thread);
     // Enough for three lines, so a long answer costs nothing to preview.
     let start = |id: &str| -> Option<String> {
         let text = detail?.item(id)?.text()?;

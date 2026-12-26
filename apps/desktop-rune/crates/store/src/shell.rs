@@ -1,6 +1,6 @@
 //! One environment's projects and threads: the compact shell stream, decoded and applied.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize, Serializer};
@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 use crate::model::{Project, Status, Thread};
 use crate::next_revision;
 use crate::status::{ChildRequest, child_requests};
-use crate::wire::{Id, Timestamp, record, take_list};
+use crate::wire::{Id, Timestamp, record};
 
 const BACKGROUND_WORK_RUNNING: &str = "background_work_running";
 
@@ -48,6 +48,8 @@ pub struct Shell {
     shown: BTreeMap<Id, Arc<Thread>>,
     archived: Option<BTreeMap<Id, Arc<Thread>>>,
     overlays: Vec<Overlay>,
+    /// Only these children can raise a request on an ancestor.
+    asking: BTreeSet<Id>,
     pub(crate) child_requests: BTreeMap<Id, ChildRequest>,
 }
 
@@ -71,7 +73,8 @@ pub(crate) struct Snapshot {
     sequence: u64,
     event_log: Option<Id>,
     projects: Vec<Project>,
-    threads: Vec<Thread>,
+    threads: BTreeMap<Id, Arc<Thread>>,
+    asking: BTreeSet<Id>,
     /// Set on a late report of the repositories behind these folders. It changes nothing else.
     resolved_roots: Option<Vec<String>>,
 }
@@ -132,26 +135,41 @@ impl ShellEvent {
                     .get("resolvedRepositoryIdentityRoots")
                     .and_then(|roots| Vec::deserialize(roots).ok());
                 let snapshot = value.get_mut("snapshot")?;
-                expand_all(snapshot);
+                // Build the initial index on the socket thread. A late repository report
+                // only updates projects, even when the server repeats all its threads.
+                let mut asking = BTreeSet::new();
+                let threads = if resolved_roots.is_some() {
+                    BTreeMap::new()
+                } else {
+                    rows(snapshot, "threads")
+                        .filter_map(read_thread)
+                        .map(|mut row| {
+                            row.revision = next_revision();
+                            set_refusal(&mut row, None);
+                            if asking_child(&row) {
+                                asking.insert(row.id.clone());
+                            }
+                            (row.id.clone(), Arc::new(row))
+                        })
+                        .collect()
+                };
                 Self::Snapshot(Box::new(Snapshot {
                     sequence: snapshot.get("snapshotSequence").and_then(Value::as_u64).unwrap_or(0),
                     event_log: snapshot.get("eventLogId").and_then(Value::as_str).map(Id::from),
-                    projects: take_list(snapshot, "projects"),
-                    threads: take_list(snapshot, "threads"),
+                    projects: rows(snapshot, "projects").filter_map(read_project).collect(),
+                    threads,
+                    asking,
                     resolved_roots,
                 }))
             }
             "cursor" => Self::Cursor(sequence),
             "project.updated" => {
-                let mut project = value.get_mut("project")?.take();
-                expand(&mut project);
-                Self::Project(sequence, Box::new(record(project)?))
+                Self::Project(sequence, Box::new(read_project(value.get_mut("project")?.take())?))
             }
             "project.removed" => Self::ProjectRemoved(sequence, id("projectId")?),
             "thread.updated" => {
-                let mut thread = value.get_mut("thread")?.take();
-                expand(&mut thread);
-                Self::Thread(sequence, Box::new(record(thread)?), active)
+                let thread = read_thread(value.get_mut("thread")?.take())?;
+                Self::Thread(sequence, Box::new(thread), active)
             }
             "thread.patched" if active => {
                 let id = id("threadId")?;
@@ -167,35 +185,43 @@ impl ShellEvent {
     }
 }
 
-fn expand_all(snapshot: &mut Value) {
-    for key in ["projects", "threads"] {
-        if let Some(Value::Array(rows)) = snapshot.get_mut(key) {
-            rows.iter_mut().for_each(expand);
-        }
+fn rows(snapshot: &mut Value, key: &str) -> impl Iterator<Item = Value> {
+    match snapshot.get_mut(key).map(Value::take) {
+        Some(Value::Array(rows)) => rows.into_iter(),
+        _ => Vec::new().into_iter(),
     }
 }
 
-/// Fills in what a compact row leaves out because it follows from the rest of the row. Fields
-/// left out because they hold their usual value need nothing: the models default to the same.
-fn expand(row: &mut Value) {
-    let Value::Object(row) = row else { return };
-    let text = |value: Option<&Value>| value.filter(|value| value.is_string()).cloned();
-    let updated = text(row.get("settledAt")).or_else(|| text(row.get("createdAt")));
-    let instance = text(row.get("modelSelection").and_then(|model| model.get("instanceId")));
-    let items = row.get("itemCount").cloned();
-    let id = text(row.get("id"));
-    for (key, value) in
-        [("updatedAt", updated), ("providerInstanceId", instance), ("visibleItemCount", items)]
-    {
-        if let (false, Some(value)) = (row.contains_key(key), value) {
-            row.insert(key.to_owned(), value);
-        }
+fn read_project(row: Value) -> Option<Project> {
+    let updated = row.get("updatedAt").is_some();
+    let mut project: Project = record(row)?;
+    if !updated {
+        project.updated_at = project.created_at;
     }
-    if let (Value::Object(lineage), Some(id)) =
-        (row.entry("lineage").or_insert_with(|| json!({})), id)
-    {
-        lineage.entry("rootThreadId").or_insert(id);
+    Some(project)
+}
+
+/// Restore compact fields from the decoded row so ids share storage and timestamps only
+/// need parsing once. Explicit values, including zero, take precedence.
+fn read_thread(row: Value) -> Option<Thread> {
+    let updated = row.get("updatedAt").is_some();
+    let provider = row.get("providerInstanceId").is_some();
+    let count = row.get("visibleItemCount").is_some();
+    let root = row.get("lineage").and_then(|lineage| lineage.get("rootThreadId")).is_some();
+    let mut thread: Thread = record(row)?;
+    if !updated {
+        thread.updated_at = thread.settled_at.unwrap_or(thread.created_at);
     }
+    if !provider {
+        thread.provider_instance_id = thread.model_selection.instance_id.clone();
+    }
+    if !count {
+        thread.visible_item_count = thread.item_count;
+    }
+    if !root {
+        thread.lineage.root_thread_id = thread.id.clone();
+    }
+    Some(thread)
 }
 
 /// Puts `next` in `rows`, keeping the old row, revision and all, when nothing in it changed. Tells
@@ -214,21 +240,40 @@ macro_rules! put {
     }};
 }
 
+fn asking_child(thread: &Thread) -> bool {
+    thread.lineage.parent_thread_id.is_some()
+        && (thread.pending_runtime_request.is_some() || thread.needs_user_action())
+}
+
+fn set_refusal(next: &mut Thread, old: Option<&Thread>) {
+    let prior = old.filter(|old| old.latest_run_id == next.latest_run_id);
+    let refused = |row: &Thread| {
+        row.status == Status::Failed
+            && row.last_error_code.as_deref() == Some(BACKGROUND_WORK_RUNNING)
+    };
+    // Once the tasks are listed, their disappearance ends the refusal, even when the
+    // latest run still carries its old error.
+    next.background_work_refused = next.pending_background_tasks.is_empty()
+        && next.latest_run_stop_requested != Some(true)
+        && (prior.is_some_and(|old| old.background_work_refused)
+            || (refused(next) && !prior.is_some_and(refused)));
+}
+
 impl Shell {
     fn put_thread(&mut self, mut next: Thread) -> bool {
-        let prior =
-            self.threads.get(&next.id).filter(|old| old.latest_run_id == next.latest_run_id);
-        let refused = |row: &Thread| {
-            row.status == Status::Failed
-                && row.last_error_code.as_deref() == Some(BACKGROUND_WORK_RUNNING)
-        };
-        // Once the tasks are listed, their disappearance ends the refusal, even when the
-        // latest run still carries its old error.
-        next.background_work_refused = next.pending_background_tasks.is_empty()
-            && next.latest_run_stop_requested != Some(true)
-            && (prior.is_some_and(|old| old.background_work_refused)
-                || (refused(&next) && !prior.is_some_and(|old| refused(old))));
+        let old = self.threads.get(&next.id).map(Arc::as_ref);
+        set_refusal(&mut next, old);
+        if asking_child(&next) {
+            self.asking.insert(next.id.clone());
+        } else {
+            self.asking.remove(&next.id);
+        }
         put!(self.threads, next)
+    }
+
+    fn remove_thread(&mut self, id: &Id) -> bool {
+        self.asking.remove(id);
+        self.threads.remove(id).is_some()
     }
 
     pub(crate) fn command_result(
@@ -361,7 +406,7 @@ impl Shell {
                 *changed |= self.put_thread(*thread);
             }
             ShellEvent::Thread(_, thread, false) => {
-                *changed |= self.threads.remove(&thread.id).is_some();
+                *changed |= self.remove_thread(&thread.id);
                 if let Some(archived) = &mut self.archived {
                     *changed |= put!(archived, *thread);
                 }
@@ -378,7 +423,7 @@ impl Shell {
                 *changed |= self.put_thread(next);
             }
             ShellEvent::ThreadRemoved(_, id) => {
-                *changed |= self.threads.remove(&id).is_some();
+                *changed |= self.remove_thread(&id);
                 if let Some(archived) = &mut self.archived {
                     *changed |= archived.remove(&id).is_some();
                 }
@@ -412,14 +457,24 @@ impl Shell {
             self.keep_repository(&mut next);
             put!(self.projects, next);
         }
-        let mut threads = std::mem::take(&mut self.threads);
-        for mut next in snapshot.threads {
-            if let Some((id, held)) = threads.remove_entry(&next.id) {
-                next.pull_requests = next.pull_requests.or_else(|| held.pull_requests.clone());
-                self.threads.insert(id, held);
+        let mut threads = snapshot.threads;
+        // On reconnect preserve unchanged rows and their cached views.
+        for (id, held) in &self.threads {
+            let Some(entry) = threads.get_mut(id) else { continue };
+            let next = Arc::make_mut(entry);
+            if next.pull_requests.is_none() {
+                next.pull_requests = held.pull_requests.clone();
             }
-            self.put_thread(next);
+            set_refusal(next, Some(held));
+            let revision = std::mem::replace(&mut next.revision, held.revision);
+            if *next == **held {
+                *entry = held.clone();
+            } else {
+                next.revision = revision;
+            }
         }
+        self.threads = threads;
+        self.asking = snapshot.asking;
         (self.loaded, self.stale, self.error) = (true, false, None);
         self.sequence = snapshot.sequence;
         self.event_log = snapshot.event_log;
@@ -526,11 +581,17 @@ impl Shell {
             }
         }
         let find = |id: &str| self.shown.get(id).or_else(|| self.threads.get(id));
-        self.child_requests = child_requests(self.threads(), find);
+        // An optimistic action may dismiss a request before the server acknowledges it.
+        let children = self
+            .asking
+            .iter()
+            .filter(|id| !self.shown.contains_key(*id))
+            .filter_map(|id| self.threads.get(id))
+            .chain(self.shown.values());
+        self.child_requests = child_requests(children, find);
     }
 }
 
 pub(crate) fn read_archived(mut snapshot: Value) -> Vec<Thread> {
-    expand_all(&mut snapshot);
-    take_list(&mut snapshot, "threads")
+    rows(&mut snapshot, "threads").filter_map(read_thread).collect()
 }

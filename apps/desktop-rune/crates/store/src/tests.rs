@@ -266,3 +266,150 @@ fn opening_a_thread_whose_preload_failed_asks_again() {
     let state = &app.get::<Store>().detail(&thread).unwrap().state;
     assert!(!matches!(state, DetailState::Failed(_)));
 }
+
+#[test]
+fn reconnect_reuses_unchanged_threads_and_honors_explicit_compact_fields() {
+    let mut snapshot = empty_snapshot();
+    snapshot["snapshot"]["threads"] = json!([{
+        "id":"t1","createdAt": Timestamp(1),"settledAt": Timestamp(2),
+        "lineage":{"rootThreadId":"root"},"itemCount":9,"visibleItemCount":0,
+        "modelSelection":{"instanceId":"one"},"providerInstanceId":"two",
+        "status":"failed","lastErrorCode":"background_work_running","pullRequests":[]
+    }]);
+    let mut shell = shell([snapshot.clone()]);
+    let row = shell.thread("t1").unwrap().clone();
+    assert_eq!(row.updated_at, Timestamp(2));
+    assert_eq!(&*row.provider_instance_id, "two");
+    assert_eq!(&*row.lineage.root_thread_id, "root");
+    assert_eq!(row.visible_item_count, 0);
+    assert!(row.can_stop());
+    snapshot["snapshot"]["threads"][0].as_object_mut().unwrap().remove("pullRequests");
+    apply(&mut shell, snapshot.clone());
+    assert!(Arc::ptr_eq(&row, shell.thread("t1").unwrap()));
+    snapshot["snapshot"]["threads"][0]["title"] = json!("New");
+    apply(&mut shell, snapshot);
+    assert_ne!(row.revision, shell.thread("t1").unwrap().revision);
+}
+
+#[test]
+fn child_requests_follow_snapshots_patches_overlays_and_removal() {
+    let mut snapshot = empty_snapshot();
+    snapshot["snapshot"]["threads"] = json!([{
+        "id":"t1","lineage":{"parentThreadId":"parent","sideChat":true},
+        "pendingRuntimeRequest":{"kind":"command"}
+    }]);
+    let mut shell = shell([snapshot]);
+    assert_eq!(shell.child_request("parent"), Some(ChildRequest::Approval));
+    shell.show(1, "t1".into(), |row, _, _| row.pending_runtime_request = None);
+    assert_eq!(shell.child_request("parent"), None);
+    shell.settled(1, None);
+    assert_eq!(shell.child_request("parent"), Some(ChildRequest::Approval));
+    apply(&mut shell, patched(1, json!({"pendingRuntimeRequest":null})));
+    assert_eq!(shell.child_request("parent"), None);
+    let action = json!({"pendingBackgroundTasks":[{"needsUserAction":true}]});
+    apply(&mut shell, patched(2, action));
+    assert_eq!(shell.child_request("parent"), Some(ChildRequest::UserOnlyInput));
+    apply(&mut shell, json!({"kind":"thread.removed","threadId":"t1","sequence":3}));
+    assert_eq!(shell.child_request("parent"), None);
+}
+
+#[test]
+fn closing_large_logs_preserves_viewed_threads_and_the_most_recent_cache_entry() {
+    let mut app = app();
+    let shown = fixtures::fill(&mut app);
+    close_thread(&mut app, &shown.asking);
+    let log = |id: &str| ThreadRef { environment: "local".into(), thread: id.into() };
+    for thread in [log("first"), log("last")] {
+        open_thread(&mut app, &thread);
+        let open = app.get_mut::<Store>().details.get_mut(&thread).unwrap();
+        let mut snapshot = json!({"kind":"snapshot","snapshotSequence":1,
+            "projection":{"thread":{"id":thread.thread},
+                "turnItems":[{"id":"log","type":"command_execution"}]}});
+        snapshot["projection"]["turnItems"][0]["output"] = Value::String("x".repeat(4 << 20));
+        open.detail.apply(detail::DetailEvent::read(snapshot).unwrap());
+        close_thread(&mut app, &thread);
+    }
+    let store = app.get::<Store>();
+    assert!(store.detail(&shown.long).is_some());
+    assert!(store.is_in_memory(&shown.asking));
+    assert!(!store.is_in_memory(&log("first")));
+    assert!(store.is_in_memory(&log("last")));
+}
+
+// Run each benchmark separately under /usr/bin/time -v to compare peak RSS.
+#[test]
+#[ignore = "performance measurement"]
+fn bench_shell() {
+    let mut shell = Shell::default();
+    let rows: Vec<_> = (0..10_000)
+        .map(|i| {
+            let mut row = thread_updated()["thread"].take();
+            row["id"] = format!("thread-{i}").into();
+            row
+        })
+        .collect();
+    let mut snapshot = empty_snapshot();
+    snapshot["snapshot"]["threads"] = Value::Array(rows);
+    let start = std::time::Instant::now();
+    let event = ShellEvent::read(snapshot).unwrap();
+    let read_time = start.elapsed();
+    shell.apply([event]);
+    let total = start.elapsed();
+    eprintln!(
+        "thread {} bytes, decoded {:?} UI apply {:?} total {:?}",
+        size_of::<Thread>(),
+        read_time,
+        total - read_time,
+        total
+    );
+    assert_eq!(shell.threads().len(), 10_000);
+}
+
+#[test]
+#[ignore = "performance measurement"]
+fn bench_cache() {
+    let mut app = app();
+    for i in 0..32 {
+        let thread =
+            ThreadRef { environment: "local".into(), thread: format!("thread-{i}").into() };
+        open_thread(&mut app, &thread);
+        let open = app.get_mut::<Store>().details.get_mut(&thread).unwrap();
+        let items = (0..128).map(|n| {
+            json!({"item":{"id":n.to_string(),"threadId":thread.thread,"type":"command_execution",
+                "input":"cargo test","output":"x".repeat(32 * 1024)}})
+        }).collect();
+        let mut payload = json!({"kind":"snapshot","snapshotSequence":1,
+            "projection":{"thread":{"id":thread.thread}}});
+        payload["projection"]["visibleTurnItems"] = Value::Array(items);
+        open.detail.apply(detail::DetailEvent::read(payload).unwrap());
+        close_thread(&mut app, &thread);
+    }
+    eprintln!("cached {} threads", app.get::<Store>().details.len());
+}
+
+#[test]
+#[ignore = "performance measurement"]
+fn bench_visibility() {
+    let mut detail = ThreadDetail::default();
+    let items = (0..12_000)
+        .map(|n| {
+            json!({"item":{"id":n.to_string(),"threadId":"t1","type":"reasoning",
+            "runId":(n / 10).to_string(),"text":"hello"}})
+        })
+        .collect();
+    let runs: Vec<_> =
+        (0..1_200).map(|n| json!({"id":n.to_string(),"status":"completed"})).collect();
+    let mut payload =
+        json!({"kind":"snapshot","snapshotSequence":1,"projection":{"thread":{"id":"t1"}}});
+    payload["projection"]["visibleTurnItems"] = Value::Array(items);
+    payload["projection"]["runs"] = Value::Array(runs);
+    detail.apply(detail::DetailEvent::read(payload).unwrap());
+    let start = std::time::Instant::now();
+    for sequence in 2..12 {
+        let event = json!({"kind":"event","sequence":sequence,"event":{"type":"run.updated",
+            "threadId":"t1","payload":{"id":"1199","status":"rolled_back"}}});
+        detail.apply(detail::DetailEvent::read(event).unwrap());
+    }
+    eprintln!("refresh={:?}", start.elapsed());
+    assert_eq!(detail.rows().len(), 11_990);
+}

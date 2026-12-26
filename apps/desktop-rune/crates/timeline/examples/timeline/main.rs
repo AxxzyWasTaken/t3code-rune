@@ -9,6 +9,7 @@
 //! With `bulk`, `OLDER=1` leaves the history to load page by page, and `GROW=1` adds a message a
 //! second instead of writing. `BACK=1` leaves the thread for another after 4 s and returns.
 //! `MEASURE=1` opens no window and prints how long frames take.
+//! `SHOW=bulk MEASURE=append` times streamed text updates separately from drawing frames.
 //! `T3_MODE=light` draws it on the light theme.
 //! `REVEAL=<item id>` jumps to an item, and `STREAM=1` writes to the long thread.
 

@@ -264,7 +264,8 @@ fn finish(app: &mut App, tx: &mut Tx) {
     let was_in = group_of(app, &lift.threads[0]);
     // A lone thread leaves its group when it lands outside it.
     let joins = if lift.group.is_some() { was_in.clone() } else { place.group.clone() };
-    if dropped.section(section) == rest.section(section) && joins == was_in {
+    if section == lift.from && dropped.section(section) == rest.section(section) && joins == was_in
+    {
         return;
     }
     // Read before the moves change it.

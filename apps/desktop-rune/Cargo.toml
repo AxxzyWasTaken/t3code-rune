@@ -12,6 +12,8 @@ path = "src/main.rs"
 rune = { workspace = true }
 rune-kit = { workspace = true }
 rune-notify = { workspace = true }
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde_json = { workspace = true }
 t3-core = { path = "crates/core" }
 t3-store = { path = "crates/store" }
 t3-prefs = { path = "crates/prefs" }

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use t3_prefs::client::ToolCallVisibility;
-use t3_store::{Attempt, Id, Item, ItemBody, Node, Status, Timestamp, Visibility};
+use t3_store::{Attempt, Id, Item, ItemBody, Status, Timestamp, Visibility};
 
 use super::Input;
 
@@ -36,7 +36,16 @@ pub struct Entry<'a> {
 pub fn collect<'a>(input: &Input<'a>) -> Vec<Entry<'a>> {
     let attempts: HashMap<_, _> =
         input.attempts.iter().map(|attempt| (&attempt.root_node_id, attempt)).collect();
-    let nodes: HashMap<_, _> = input.nodes.iter().map(|node| (&node.id, node)).collect();
+    // Items on root nodes resolve directly. Index children only when one occurs.
+    let nodes = std::cell::LazyCell::new(|| {
+        input.nodes.iter().map(|node| (&node.id, &node.root_node_id)).collect::<HashMap<_, _>>()
+    });
+    let attempt_of = |id: &'a Id| {
+        if attempts.is_empty() {
+            return None;
+        }
+        attempts.get(id).or_else(|| attempts.get(*nodes.get(id)?)).copied()
+    };
     let mut answers: HashMap<&str, &Id> = HashMap::new();
     for (item, _) in &input.items {
         if let (ItemBody::UserInputRequest(ask), Some(run)) = (&item.body, &item.run_id)
@@ -57,19 +66,11 @@ pub fn collect<'a>(input: &Input<'a>) -> Vec<Entry<'a>> {
             item,
             kind: kind(item)?,
             local: *visibility == Visibility::Local,
-            attempt: item.node_id.as_ref().and_then(|node| attempt_of(node, &nodes, &attempts)),
+            attempt: item.node_id.as_ref().and_then(attempt_of),
             at: item.started_at.unwrap_or(item.updated_at),
         })
     };
     input.items.iter().filter_map(entry).collect()
-}
-
-fn attempt_of<'a>(
-    node: &'a Id,
-    nodes: &HashMap<&'a Id, &'a Node>,
-    attempts: &HashMap<&'a Id, &'a Attempt>,
-) -> Option<&'a Attempt> {
-    attempts.get(node).or_else(|| attempts.get(&nodes.get(node)?.root_node_id)).copied()
 }
 
 fn kind(item: &Item) -> Option<Kind> {

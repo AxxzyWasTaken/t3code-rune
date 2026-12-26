@@ -21,7 +21,7 @@ const WORK: f32 = 28.0;
 const TEXT: TextStyle = TextStyle::new(13.5, 400.0).lh(22.0);
 
 fn item<'a>(app: &'a App, thread: &ThreadRef, id: &str) -> Option<&'a Arc<Item>> {
-    app.get::<Store>().detail(thread)?.item(id)
+    app.get::<Store>().timeline(thread)?.item(id)
 }
 
 /// A row of the list, whole with its gap below.
@@ -33,8 +33,16 @@ pub fn list_row(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, laid: &Laid, in
     let below = gap(app, thread, it, laid.row(index + 1));
     let pane = ChatPane::of(app, thread);
     let timeline = pane.get::<Timeline>(app);
-    let is_streaming = matches!(&it.kind, RowKind::Assistant { item: id, .. }
-        if item(app, thread, id).is_some_and(|item| item.is_streaming()));
+    let streaming = match &it.kind {
+        RowKind::Assistant { item: id, .. } => app
+            .get::<Store>()
+            .timeline(thread)
+            .filter(|detail| detail.item(id).is_some_and(|item| item.is_streaming()))
+            .map(|detail| detail.revision),
+        _ => None,
+    };
+    // Rune keeps feathering a streaming row even in an instant transaction.
+    let snap = streaming.is_some() && streaming == timeline.snap_revision;
     let mark = (timeline.marked.as_ref() == Some(&it.key)).then(|| {
         el().key("mark")
             .pin(Some(-10.0), Some(-6.0), Some(-10.0), Some(below - 6.0))
@@ -47,10 +55,16 @@ pub fn list_row(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, laid: &Laid, in
         .w_full()
         .pb(below)
         .hover_group()
-        .streaming(is_streaming)
+        .streaming(streaming.is_some() && !snap)
         .children(mark)
         .child(draw(app, cx, thread, it));
-    if timeline.arrived.contains(&it.key) { whole.transition(motion::rise()) } else { whole }
+    if snap {
+        whole.instant_changes()
+    } else if timeline.arrived.contains(&it.key) {
+        whole.transition(motion::rise())
+    } else {
+        whole
+    }
 }
 
 /// Work and news read as one list: their lines touch, and everything else keeps its distance.

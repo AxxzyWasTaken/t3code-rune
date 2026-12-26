@@ -90,6 +90,9 @@ fn a_closed_shelf_still_shows_the_open_thread() {
     let list = setup.list(vec![settled("a", 2), settled("b", 1)]);
     assert_eq!(keys(&list), ["shelf:Settled", "settled:home:b"]);
     assert!(list.is_all_settled());
+    assert_eq!(list.thread_position(&id("b")), Some(1));
+    assert_eq!(list.thread_position(&id("a")), None);
+    assert!(matches!(list.rows[0].kind, Kind::Shelf { count: 2, open: false, .. }));
 }
 
 #[test]
@@ -133,6 +136,9 @@ fn a_folder_previews_its_latest_threads() {
     let entries: Vec<Entry> = (0..8).map(|n| entry(&format!("t{n}"), n, |_| {})).collect();
     let list = Setup { folders: folders(), ..Setup::default() }.list(entries.clone());
     assert_eq!(keys(&list), ["folder:app", "t7", "t6", "t5", "t4", "t3", "t2", "more:app"]);
+    let setup = Setup { folders: folders(), open: Some(id("t0")), ..Setup::default() };
+    let list = setup.list(entries.clone());
+    assert_eq!(keys(&list), ["folder:app", "t7", "t6", "t5", "t4", "t3", "t2", "t0", "more:app"]);
     let expanded = HashSet::from(["app".to_string()]);
     let list = Setup { folders: folders(), expanded, ..Setup::default() }.list(entries);
     assert_eq!(list.rows.len(), 10);
@@ -169,4 +175,59 @@ fn drops_that_would_not_stay_are_refused() {
     // The lower half of an open group's heading joins the group.
     let joined = place_at(&list, &lift("a", Section::Active), "group:Active:g", true).unwrap();
     assert_eq!(joined.group.as_deref(), Some("g"));
+}
+
+#[test]
+fn lifting_the_open_thread_out_of_a_closed_shelf_keeps_the_remaining_count() {
+    let entries = vec![settled("a", 2), settled("b", 1)];
+    let lift = lift("b", Section::Settled);
+    let place = Place { section: Section::Active, group: None, beside: None };
+    let setup = Setup { open: Some(id("b")), drag: Some((lift, Some(place))), ..Setup::default() };
+    let list = setup.list(entries);
+    assert_eq!(list.section(Section::Active), &[id("b")]);
+    assert!(matches!(list.rows.last().unwrap().kind, Kind::Shelf { count: 1, open: false, .. }));
+}
+
+#[test]
+#[ignore = "manual sidebar rebuild benchmark"]
+fn rebuild_large_sidebar() {
+    use std::time::Instant;
+    let folder = || FolderInput {
+        key: "app".into(),
+        label: "app".into(),
+        pinned: false,
+        projects: HashSet::from([("home".into(), "app".into())]),
+        keep_empty: false,
+    };
+    for (label, settled_entries, folders) in
+        [("settled", true, false), ("folders", false, true), ("active", false, false)]
+    {
+        let entries: Vec<_> = (0..10000)
+            .map(|n| {
+                let name = format!("thread-{n:05}");
+                let at = (n * 7919) % 10000;
+                if settled_entries { settled(&name, at) } else { entry(&name, at, |_| {}) }
+            })
+            .collect();
+        let mut times = Vec::new();
+        for _ in 0..17 {
+            let setup = Setup { folders: folders.then(|| vec![folder()]), ..Setup::default() };
+            let input = entries.clone();
+            let start = Instant::now();
+            let list = std::hint::black_box(setup.list(input));
+            times.push(start.elapsed());
+            assert_eq!(
+                list.rows.len(),
+                if settled_entries {
+                    1
+                } else if folders {
+                    8
+                } else {
+                    10000
+                }
+            );
+        }
+        times.sort();
+        println!("{label} p50 {:?} p95 {:?}", times[8], times[16]);
+    }
 }

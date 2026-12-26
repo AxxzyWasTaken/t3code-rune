@@ -116,11 +116,12 @@ pub fn turns<'a>(entries: &[Entry<'a>]) -> Vec<Turn<'a>> {
                 steers: Vec::new(),
                 wakes: Vec::new(),
             });
-            turns.len() - 1
+            let turn = turns.len() - 1;
+            if let Some(run) = entry.run() {
+                by_run.insert(run, turn);
+            }
+            turn
         });
-        if let Some(run) = entry.run() {
-            by_run.insert(run, turn);
-        }
         current = Some(turn);
         turns[turn].entries.push(at);
     }
@@ -182,6 +183,12 @@ impl Turn<'_> {
     }
 
     fn fold(&self, turn: usize, entries: &[Entry], input: &Input, facts: &Facts) -> Vec<Fold> {
+        // A reply on its own always stays visible, including an async one.
+        if let [at] = self.entries.as_slice()
+            && entries[*at].kind == Kind::Assistant
+        {
+            return Vec::new();
+        }
         let stopped = self.runs.first().is_some_and(|run| facts.stopped.contains_key(*run));
         let latest_stopped = facts.latest_run.is_some_and(|run| {
             run.status == t3_store::Status::Interrupted && self.runs.first() == Some(&&run.id)
@@ -197,7 +204,14 @@ impl Turn<'_> {
         let ends = terminal
             .and_then(|terminal| self.entries.iter().position(|at| *at == terminal))
             .unwrap_or(self.entries.len());
-        let retained = self.retained(entries);
+        // The terminal reply is already kept. Look for additional answers only if there are any.
+        let other_reply =
+            |at: &usize| Some(*at) != terminal && entries[*at].kind == Kind::Assistant;
+        let retained = if self.entries.iter().any(other_reply) {
+            self.retained(entries)
+        } else {
+            HashSet::new()
+        };
         let divider = self.entries.iter().rfind(|at| entries[**at].is_compaction());
         let live = live_agents(&self.entries, entries, input);
         let hides = |position: usize, at: usize| {
@@ -229,7 +243,7 @@ impl Turn<'_> {
             hides_work.then_some(hidden)
         };
         let all = 0..self.entries.len();
-        if segment(all.clone()).is_none() {
+        if !all.clone().any(|at| hidden[at] && !entries[self.entries[at]].is_compaction()) {
             return Vec::new();
         }
 

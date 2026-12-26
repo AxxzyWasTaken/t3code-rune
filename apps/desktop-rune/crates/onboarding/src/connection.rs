@@ -1,4 +1,4 @@
-//! Covers the window until the first server answers, and says why when none does.
+//! Shows startup progress and recovery actions until the first server answers.
 
 use std::time::Duration;
 
@@ -6,7 +6,7 @@ use rune::{Align, Cx, El, Transition, Tx, col, el, row, text};
 use t3_backend::{Blocked, ConnectionInfo, ConnectionKind, FailureKind, LOCAL, Phase, WSL};
 use t3_core::intent::Navigate;
 use t3_core::{App, Route};
-use t3_prefs::{Arg, server, t};
+use t3_prefs::{Arg, client, server, t};
 use t3_ui::{Button, ButtonSize, after, font, motion};
 
 use crate::first_run::{self, Decision, FirstRun};
@@ -68,9 +68,18 @@ fn own(app: &App) -> Option<&ConnectionInfo> {
     own.into_iter().find(|info| info.enabled)
 }
 
+// After setup the sidebar and local settings can work before a server answers.
+// Keep startup in the empty home pane, without covering other routes or dialogs.
+pub(super) fn inline(app: &App) -> bool {
+    client::settings(app).onboarding_completed_at.is_some() && crate::home::shows(app)
+}
+
 pub fn overlay(app: &App, _: &mut Cx<App>) -> El {
     // It keeps its place while empty, or what fades out of it slides away.
     let root = el().key("connection").absolute(0.0, 0.0).w_full().h_full();
+    if inline(app) {
+        return root;
+    }
     let Some(content) = content(app) else { return root };
     // Other pages, such as Settings, stay in reach: a dead server is often fixed there.
     let cover = col()
@@ -86,7 +95,7 @@ pub fn overlay(app: &App, _: &mut Cx<App>) -> El {
     root.child(cover)
 }
 
-fn content(app: &App) -> Option<El> {
+pub fn content(app: &App) -> Option<El> {
     let start = app.get::<Start>();
     let undecided = app.get::<FirstRun>().decision == Decision::Pending && app.route == Route::Home;
     if !matches!(app.route, Route::Home | Route::Thread(_)) || start.opened && !undecided {
@@ -96,6 +105,16 @@ fn content(app: &App) -> Option<El> {
         return Some(if start.stalled { stuck(app) } else { splash(app, None) });
     }
     let own = own(app)?;
+    // A saved list can restore the thread route before the server connects.
+    // Leave the conversation visible and let the composer show its offline state.
+    if let Route::Thread(thread) = &app.route
+        && client::settings(app).onboarding_completed_at.is_some()
+        && !matches!(own.status.phase, Phase::Blocked | Phase::Reconnecting)
+        && t3_backend::server(app, &own.id).is_none_or(|server| server.progress.is_none())
+        && app.get::<t3_store::Store>().timeline(thread).is_some_and(|detail| detail.is_loaded())
+    {
+        return None;
+    }
     Some(match own.status.phase {
         Phase::Blocked => blocked(app, own),
         _ => splash(app, start.slow.then_some(own)),

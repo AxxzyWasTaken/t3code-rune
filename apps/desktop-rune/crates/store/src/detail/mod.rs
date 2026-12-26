@@ -82,10 +82,16 @@ pub struct ThreadDetail {
     pub revision: u64,
     /// Changes only when rows are added, removed or reordered.
     pub rows_revision: u64,
+    // Revisions bracketing an uninterrupted series of plain text appends.
+    before_appends: u64,
+    last_append: u64,
     messages: HashMap<Id, Message>,
     items: HashMap<Id, Arc<Item>>,
     rows: Vec<Row>,
+    // Snapshots and history pages supply rows without checking local visibility rules.
+    visibility_checked: bool,
     sequence: u64,
+    pub(crate) event_log: Option<Id>,
     /// Whether the server has sent the thread at least once.
     loaded: bool,
     has_more: bool,
@@ -100,9 +106,71 @@ pub struct ThreadDetail {
 }
 
 impl ThreadDetail {
+    /// Estimate the dominant allocations once on close to decide which conversations to keep.
+    pub(crate) fn cache_bytes(&self) -> usize {
+        use serde_json::Value;
+
+        fn json_bytes(value: &Value) -> usize {
+            match value {
+                Value::String(text) => text.capacity(),
+                Value::Array(items) => {
+                    items.capacity() * size_of::<Value>()
+                        + items.iter().map(json_bytes).sum::<usize>()
+                }
+                Value::Object(fields) => {
+                    fields.len() * size_of::<(String, Value)>()
+                        + fields
+                            .iter()
+                            .map(|(key, v)| key.capacity() + json_bytes(v))
+                            .sum::<usize>()
+                }
+                _ => 0,
+            }
+        }
+
+        let text = |value: &Option<String>| value.as_ref().map_or(0, String::capacity);
+        let json = |value: &Option<Value>| value.as_ref().map_or(0, json_bytes);
+        let tool_metadata = |value: &Option<Box<Value>>| {
+            value.as_deref().map_or(0, |v| size_of::<Value>() + json_bytes(v))
+        };
+        let body = |item: &Arc<Item>| match &item.body {
+            ItemBody::UserMessage(user) => user.text.capacity() + json(&user.context),
+            ItemBody::CommandExecution(cmd) => cmd.input.capacity() + text(&cmd.output),
+            ItemBody::FileChange(file) => {
+                text(&file.diff_str) + text(&file.old_str) + text(&file.new_str)
+            }
+            ItemBody::DynamicTool(tool) => json_bytes(&tool.input) + json(&tool.output),
+            ItemBody::Subagent(agent) => agent.prompt.capacity() + text(&agent.result),
+            ItemBody::Other(value) => json_bytes(value),
+            _ => item.text().map_or(0, str::len),
+        };
+        self.items.len() * size_of::<Item>()
+            + self
+                .items
+                .values()
+                .map(|item| {
+                    body(item) + tool_metadata(&item.tool_icon) + tool_metadata(&item.tool_source)
+                })
+                .sum::<usize>()
+            + self.rows.capacity() * size_of::<Row>()
+            + self.messages.capacity() * size_of::<(Id, Message)>()
+            + self.messages.values().map(|m| m.text.capacity() + json(&m.context)).sum::<usize>()
+            + self.subagents.iter().map(|a| a.prompt.capacity() + text(&a.result)).sum::<usize>()
+            + self.plans.iter().map(|p| p.markdown.capacity()).sum::<usize>()
+            + self.runs.capacity() * size_of::<Run>()
+            + self.runs.iter().map(|r| json(&r.output)).sum::<usize>()
+            + self.provider_turns.capacity() * size_of::<ProviderTurn>()
+    }
+
     /// Whether there is anything to show yet.
     pub fn is_loaded(&self) -> bool {
         self.loaded
+    }
+
+    /// The revision for grouping rows. Appending to an already visible stream changes the
+    /// item's text but leaves grouping intact. Any other revision ends that run of appends.
+    pub fn timeline_revision(&self) -> u64 {
+        if self.revision == self.last_append { self.before_appends } else { self.revision }
     }
 
     /// The timeline, oldest first, for a virtual list: index it, and use [`Row::item`] as the key.

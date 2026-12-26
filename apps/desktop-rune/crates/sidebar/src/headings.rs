@@ -73,7 +73,7 @@ pub fn shelf(app: &App, section: Section, threads: usize, open: bool, target: bo
 fn folder_dot(app: &App, folder: &Folder) -> Option<El> {
     let store = app.get::<Store>();
     let c = &app.colors;
-    let rank = folder.members.iter().filter_map(|thread| {
+    let rank = folder.hidden.iter().filter_map(|thread| {
         let status = store.status(thread);
         let unread = store.thread(thread).is_some_and(|it| it.is_unread());
         if status.needs_user() {
@@ -96,7 +96,7 @@ pub fn folder(app: &App, folder: &Folder) -> El {
     let group = scope.groups.iter().find(|group| group.key == folder.key);
     let key = folder_key(&folder.key);
     let menu = folder.key.clone();
-    let hidden = !folder.open && !folder.members.is_empty();
+    let hidden = !folder.open && !folder.hidden.is_empty();
     let pin = folder.pinned.then(|| {
         icon(Icon::Pin, 12.0).color(c.text_faint).role("img").label(t(app, "Pinned", &[]))
     });
@@ -109,7 +109,7 @@ pub fn folder(app: &App, folder: &Folder) -> El {
         .on_press(move |app, tx| new_thread(app, tx, &start))
         .build(app);
     let over = row().absolute(0.0, 0.0).w_full().h_full().items_center().justify_end().child(new);
-    let count = hidden.then(|| count(app, &key, folder.members.len()));
+    let count = hidden.then(|| count(app, &key, folder.hidden.len()));
     let dot = hidden.then(|| folder_dot(app, folder)).flatten();
     let rest = row().gap(6.0).items_center().children(pin).children(dot).children(count);
     let rest = rest.group_opacity(1.0, 0.0).group_focus_within(focus_key(&key));

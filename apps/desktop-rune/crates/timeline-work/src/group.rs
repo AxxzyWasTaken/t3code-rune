@@ -1,9 +1,11 @@
 //! A run of steps behind one line that sums them up.
 
+use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
 use std::sync::Arc;
 
-use rune::{Cx, El, ScrollSpec, col, el, row, text};
+use rune::{Cx, El, GrowthSpec, ScrollSpec, Spring, col, el, row, text};
 use rune_kit::ScrollBar;
 use t3_core::{App, ThreadRef};
 use t3_prefs::t;
@@ -23,20 +25,20 @@ const LIST_HEIGHT: f32 = 288.0;
 const OPEN_LIST_HEIGHT: f32 = 560.0;
 
 pub fn draw(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, ids: &[Arc<str>], active: bool) -> El {
-    let Some(detail) = app.get::<Store>().detail(thread) else { return el() };
+    let Some(detail) = app.get::<Store>().timeline(thread) else { return el() };
     let items: Vec<&Arc<Item>> = ids
         .iter()
         .filter_map(|id| detail.item(id))
-        .filter(|item| Entry::new(item).is_visible())
+        .filter(|item| Entry::is_visible(item))
         .collect();
     if items.is_empty() {
         return el();
     }
     // Named after the first id asked for, so it stays open while its steps come and go.
     let key = format!("{}-group", state::row_key(thread, &ids[0]));
-    let tools: Vec<_> = items.iter().filter(|item| !Entry::new(item).is_thought()).collect();
-    if let [only] = tools.as_slice()
-        && items.len() == 1
+    let has_tools = items.iter().any(|item| !matches!(item.body, ItemBody::Reasoning(_)));
+    if let [only] = items.as_slice()
+        && has_tools
     {
         return step::draw(app, cx, thread, only, Place::Alone);
     }
@@ -47,18 +49,19 @@ pub fn draw(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, ids: &[Arc<str>], a
     let words = Words { tr: &tr, root: &root };
     let mut hash = DefaultHasher::new();
     items.iter().for_each(|item| item.revision.hash(&mut hash));
-    let version = (hash.finish(), active, open, tr.code(), &root);
+    let revision = hash.finish();
+    let version = (revision, active, open, tr.code(), &root);
     let head = rune::memo(format!("{key}-head"), version, || {
         head(app, thread, &items, active, open, &words, &key)
     });
 
     let rows = if !has_rows {
         el()
-    } else if tools.is_empty() {
+    } else if !has_tools {
         let inside = items.iter().map(|item| thinking(app, cx, thread, item));
         col().w_full().pl(INDENT).py(4.0).gap(8.0).children(inside.collect::<Vec<_>>())
     } else {
-        list(app, cx, thread, &items, active, &key)
+        list(app, cx, thread, &items, active, &key, revision)
     };
     col()
         .key(key.clone())
@@ -78,12 +81,12 @@ fn head(
     words: &Words,
     key: &str,
 ) -> El {
-    let entries: Vec<_> = items.iter().map(|item| Entry::new(item)).collect();
-    let live = if active { under_way(&entries) } else { None };
-    let last_tool = entries.iter().rev().find(|entry| !entry.is_thought());
-    let (glyph, label, progress) = match live {
+    let live = if active { under_way(items) } else { None };
+    let (glyph, label, progress) = match &live {
         Some(entry) => (entry.icon(), words.live(entry), Progress::Running),
         None => {
+            let entries: Vec<_> = items.iter().map(|item| Entry::new(item)).collect();
+            let last_tool = entries.iter().rev().find(|entry| !entry.is_thought());
             let summary = summary::of(words.tr, &entries);
             let failed = last_tool.is_some_and(Entry::failed);
             (summary.icon, summary.text, if failed { Progress::Failed } else { Progress::Done })
@@ -121,13 +124,21 @@ fn head(
 
 /// The step a working group is named after: the latest one running. A read or a search ends almost
 /// as soon as it starts, so beside another running tool it is only waiting and gives way.
-fn under_way<'e, 'a>(entries: &'e [Entry<'a>]) -> Option<&'e Entry<'a>> {
-    let running = || entries.iter().rev().filter(|entry| entry.progress == Progress::Running);
-    let is_quick = |entry: &&Entry| {
-        matches!(entry.action, Action::Read | Action::FileSearch | Action::CodeSearch)
-    };
-    let tools = || running().filter(|entry| !entry.is_thought());
-    tools().find(|entry| !is_quick(entry)).or_else(|| tools().next()).or_else(|| running().next())
+fn under_way<'a>(items: &[&'a Arc<Item>]) -> Option<Entry<'a>> {
+    let mut quick = None;
+    let mut thought = None;
+    // Completed steps can have large command outputs. The live label needs none of them.
+    for item in items.iter().rev().filter(|item| item.status.is_active()) {
+        let entry = Entry::new(item);
+        if entry.is_thought() {
+            thought.get_or_insert(entry);
+        } else if matches!(entry.action, Action::Read | Action::FileSearch | Action::CodeSearch) {
+            quick.get_or_insert(entry);
+        } else {
+            return Some(entry);
+        }
+    }
+    quick.or(thought)
 }
 
 /// The latest thought as a line above the step it led to.
@@ -152,14 +163,13 @@ fn list(
     items: &[&Arc<Item>],
     active: bool,
     key: &str,
+    revision: u64,
 ) -> El {
     let work = app.get::<Work>();
     let any_open = items.iter().any(|item| work.is_open(&state::row_key(thread, &item.id)));
     let most = if any_open { OPEN_LIST_HEIGHT } else { LIST_HEIGHT };
     let most = most.min(cx.window_height() * if any_open { 0.7 } else { 0.5 });
-    let rows: Vec<_> =
-        items.iter().map(|item| step::draw(app, cx, thread, item, Place::List)).collect();
-    col()
+    let list = col()
         .key(format!("{key}-list"))
         .w_full()
         .pl(INDENT)
@@ -167,7 +177,59 @@ fn list(
         .role("list")
         .label(t(app, "Tool calls", &[]))
         .scroll(ScrollSpec { stick_bottom: active })
-        .scroll_edge_fade(20.0)
-        .children(rows)
-        .scroll_bar(&app.kit)
+        .scroll_edge_fade(20.0);
+    // Virtualize only groups taller than the largest viewport even with all steps closed.
+    if items.len() as f32 * LINE <= OPEN_LIST_HEIGHT {
+        let rows = items.iter().map(|item| step::draw(app, cx, thread, item, Place::List));
+        return list.children(rows).scroll_bar(&app.kit);
+    }
+    let ids: Rc<[_]> = items.iter().map(|item| item.id.clone()).collect();
+    let keys = {
+        let (ids, thread) = (ids.clone(), thread.clone());
+        move |_: &App, index: usize, emit: &mut dyn FnMut(&str)| {
+            emit(&state::row_key(&thread, &ids[index]))
+        }
+    };
+    let late = RefCell::new(cx.retype::<App>());
+    let thread = thread.clone();
+    let build = move |app: &App, index: usize| {
+        let Some(item) = app.get::<Store>().timeline(&thread).and_then(|d| d.item(&ids[index]))
+        else {
+            return el();
+        };
+        step::draw(app, &mut late.borrow_mut(), &thread, item, Place::List)
+    };
+    let rows = col()
+        .key("steps")
+        .w_full()
+        .growth(GrowthSpec { spring: Spring::NONE, ..GrowthSpec::default() })
+        .virtual_rows_key_with(items.len(), LINE, keys, build)
+        .virtual_rows_version(revision);
+    list.child(rows).scroll_bar(&app.kit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn live_label_prefers_a_running_command_then_a_quick_tool_then_a_thought() {
+        let item = |kind: &str, status: &str| {
+            Arc::new(
+                Item::from_wire(json!({
+                    "id": kind, "threadId": "chat", "type": kind, "status": status
+                }))
+                .unwrap(),
+            )
+        };
+        let done = item("command_execution", "completed");
+        let command = item("command_execution", "running");
+        let quick = item("file_search", "running");
+        let thought = item("reasoning", "running");
+        assert!(under_way(&[&done]).is_none());
+        assert!(under_way(&[&thought, &done]).unwrap().is_thought());
+        assert_eq!(under_way(&[&quick, &thought]).unwrap().item.id, quick.id);
+        assert_eq!(under_way(&[&command, &quick, &thought]).unwrap().item.id, command.id);
+    }
 }

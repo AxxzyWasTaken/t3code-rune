@@ -27,7 +27,7 @@ const FOLDED: f32 = 176.0;
 
 /// One of the person's messages.
 pub fn row_of(app: &App, cx: &mut rune::Cx<App>, thread: &ThreadRef, id: &str) -> El {
-    let Some(detail) = app.try_get::<Store>().and_then(|store| store.detail(thread)) else {
+    let Some(detail) = app.try_get::<Store>().and_then(|store| store.timeline(thread)) else {
         return el();
     };
     let Some(item) = detail.item(id) else { return el() };

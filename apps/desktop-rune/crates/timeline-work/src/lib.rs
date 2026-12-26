@@ -34,7 +34,7 @@ pub fn register(app: &mut App) {
 /// It keeps what is costly between frames itself. Do not wrap it in a `rune::memo` keyed on the
 /// item alone: what it shows also depends on whether it is open.
 pub fn row(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, item: &str) -> El {
-    let detail = app.get::<Store>().detail(thread);
+    let detail = app.get::<Store>().timeline(thread);
     match detail.and_then(|detail| detail.item(item)) {
         Some(item) => row::draw(app, cx, thread, item, row::Place::Alone),
         None => el(),
@@ -70,5 +70,5 @@ pub fn is_work(item: &Item) -> bool {
 
 /// Whether an item has anything to draw. Thoughts without words and tools that never began do not.
 pub fn is_shown(item: &Item) -> bool {
-    entry::Entry::new(item).is_visible()
+    entry::Entry::is_visible(item)
 }

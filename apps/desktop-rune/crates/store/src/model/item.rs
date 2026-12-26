@@ -31,8 +31,8 @@ records! {
         pub tool_non_execution_kind: Option<Id>,
         /// `browser` or `computer`.
         pub tool_surface: Option<Id>,
-        pub tool_icon: Option<Value>,
-        pub tool_source: Option<Value>,
+        pub tool_icon: Option<Box<Value>>,
+        pub tool_source: Option<Box<Value>>,
         #[serde(skip)]
         pub body: ItemBody,
         /// Changes whenever anything above does, streamed text included. Unique across the store,

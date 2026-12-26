@@ -35,10 +35,44 @@ fn upsert<T: Keyed>(list: &mut Vec<T>, next: T) {
 }
 
 impl ThreadDetail {
+    /// The last saved messages, read before the server sends a snapshot.
+    pub fn preview(thread: Thread, items: Vec<Item>) -> Self {
+        let mut detail = Self {
+            state: DetailState::Stale,
+            thread,
+            loaded: true,
+            revision: next_revision(),
+            rows_revision: next_revision(),
+            ..Self::default()
+        };
+        for item in items {
+            detail.rows.push(Row {
+                item: item.id.clone(),
+                visibility: Visibility::Local,
+                source_thread: item.thread_id.clone(),
+                ordinal: item.ordinal,
+            });
+            detail.put_item(item);
+        }
+        detail
+    }
+
     pub(crate) fn apply(&mut self, event: DetailEvent) -> Applied {
         match event {
             DetailEvent::Snapshot(snapshot) => self.apply_snapshot(*snapshot),
-            DetailEvent::Synchronized => return Applied::Yes,
+            DetailEvent::Synchronized(log) => {
+                // An up-to-date cursor gets only this marker, without a snapshot.
+                if !self.loaded {
+                    return Applied::Yes;
+                }
+                if log.is_some() {
+                    self.event_log = log;
+                }
+                if self.state == DetailState::Live {
+                    return Applied::Yes;
+                }
+                self.state = DetailState::Live;
+            }
             _ if !self.loaded => return Applied::Yes,
             DetailEvent::Change { sequence, thread, at, change } => {
                 if sequence <= self.sequence {
@@ -55,11 +89,19 @@ impl ThreadDetail {
                 if delta.sequence <= self.sequence {
                     return Applied::Yes;
                 }
-                if self.apply_delta(&delta).is_none() {
+                let rows = self.rows_revision;
+                let Some(continued) = self.apply_delta(&delta) else {
+                    self.event_log = None;
                     return Applied::Resync;
-                }
+                };
                 self.sequence = delta.sequence;
                 self.updated_at = delta.occurred_at;
+                if continued && rows == self.rows_revision {
+                    self.before_appends = self.timeline_revision();
+                    self.revision = next_revision();
+                    self.last_append = self.revision;
+                    return Applied::Yes;
+                }
             }
         }
         self.revision = next_revision();
@@ -68,6 +110,8 @@ impl ThreadDetail {
 
     fn apply_snapshot(&mut self, snapshot: Snapshot) {
         let Snapshot { sequence, detail, rows, has_more, cursor, latest_ordinal } = snapshot;
+        // The marker following this replacement identifies its event log.
+        self.event_log = None;
         let Loaded { items, messages, thread, updated_at, .. } = detail;
         (self.thread, self.updated_at) = (thread, updated_at);
         (self.runs, self.attempts, self.nodes) = (detail.runs, detail.attempts, detail.nodes);
@@ -123,6 +167,7 @@ impl ThreadDetail {
             self.rows_revision = next_revision();
         }
         self.rows = next;
+        self.visibility_checked = false;
         self.messages = messages.into_iter().map(|it| (it.id.clone(), it)).collect();
         // It may be the whole thread, which `load_older` asks for when it cannot page.
         self.loading_older = false;
@@ -155,15 +200,20 @@ impl ThreadDetail {
                 }
             }
             Change::Run(mut run) => {
-                let known = find(&mut self.runs, &run.id);
-                if run.output.is_none() {
-                    run.output = known.as_ref().and_then(|known| known.output.clone());
+                let may_hide = run.status == Status::RolledBack || super::visible::is_held(&run);
+                let mut left_queue = None;
+                if let Some(known) = find(&mut self.runs, &run.id) {
+                    if run.output.is_none() {
+                        run.output = known.output.take();
+                    }
+                    if known.status == Status::Queued && run.status != Status::Queued {
+                        left_queue = Some(run.id.clone());
+                    }
+                    *known = *run;
+                } else {
+                    self.runs.push(*run);
                 }
-                let waited = known.is_some_and(|known| known.status == Status::Queued);
-                let left_queue = waited && run.status != Status::Queued;
-                let id = run.id.clone();
-                upsert(&mut self.runs, *run);
-                self.refresh_rows(left_queue.then_some(&*id));
+                self.refresh_rows(may_hide, left_queue.as_deref());
             }
             Change::RunOutput(id, output) => {
                 if let Some(run) = find(&mut self.runs, &id) {
@@ -171,8 +221,9 @@ impl ThreadDetail {
                 }
             }
             Change::Attempt(attempt) => {
+                let may_hide = &*attempt.status == "superseded";
                 upsert(&mut self.attempts, attempt);
-                self.refresh_rows(None);
+                self.refresh_rows(may_hide, None);
             }
             Change::Node(node) => upsert(&mut self.nodes, node),
             Change::Subagent(next) => self.put_subagent(*next),
@@ -226,7 +277,8 @@ impl ThreadDetail {
 
     fn apply_item(&mut self, mut item: Item) {
         let held = self.items.get(&item.id);
-        if held.is_none() && self.is_before_window(&item) {
+        let new_item = held.is_none();
+        if new_item && self.is_before_window(&item) {
             return;
         }
         let mut stop_changed = matches!(item.body, ItemBody::RunInterruptRequest(_));
@@ -248,15 +300,16 @@ impl ThreadDetail {
         let id = item.id.clone();
         self.put_item(item);
         if stop_changed {
-            self.refresh_rows(None);
+            self.refresh_rows(true, None);
         }
         if let Some(item) = self.items.get(&id).cloned() {
-            self.update_row(&item);
+            self.update_row(&item, new_item);
         }
     }
 
     /// None when the delta does not continue the text held, so the thread has to be sent again.
-    fn apply_delta(&mut self, delta: &Delta) -> Option<()> {
+    /// True only for appends that cannot change row grouping or visibility.
+    fn apply_delta(&mut self, delta: &Delta) -> Option<bool> {
         let at = delta.updated_at.unwrap_or(delta.occurred_at);
         let length = delta.offset + utf16_len(&delta.chunk);
         let mirrored_at = delta.mirror_updated_at.unwrap_or(at);
@@ -281,7 +334,7 @@ impl ThreadDetail {
                 plan.utf16 = length;
             }
         }
-        let Some(mirror) = &delta.mirror_item_id else { return Some(()) };
+        let Some(mirror) = &delta.mirror_item_id else { return Some(!delta.done) };
         self.extend_item(mirror, delta, mirrored_at, |body| match body {
             ItemBody::AssistantMessage(body) => {
                 delta.target == Target::Message && body.message_id == delta.id
@@ -299,7 +352,7 @@ impl ThreadDetail {
         delta: &Delta,
         at: Timestamp,
         expected: impl Fn(&ItemBody) -> bool,
-    ) -> Option<()> {
+    ) -> Option<bool> {
         let held = self.items.get_mut(id)?;
         let fits = held.is_streaming()
             && held.status == Status::Running
@@ -310,6 +363,8 @@ impl ThreadDetail {
         }
         let item = Arc::make_mut(held);
         let (text, streaming) = item.streaming_mut()?;
+        // The first non-blank text can reveal a previously hidden thought or answer.
+        let continued = !delta.done && !text.trim_start().is_empty();
         text.push_str(&delta.chunk);
         *streaming = !delta.done;
         item.utf16 += utf16_len(&delta.chunk);
@@ -318,8 +373,8 @@ impl ThreadDetail {
             (item.status, item.completed_at) = (Status::Completed, Some(at));
         }
         let item = Arc::clone(held);
-        self.update_row(&item);
-        Some(())
+        self.update_row(&item, false);
+        Some(continued)
     }
 
     /// Adds a page of history. The page ends where the timeline begins, give or take shared rows.
@@ -366,6 +421,7 @@ impl ThreadDetail {
         }
         let at = at.unwrap_or(0);
         self.rows.splice(at..at, fresh);
+        self.visibility_checked = false;
         self.revision = next_revision();
         self.rows_revision = self.revision;
     }
@@ -375,6 +431,7 @@ impl ThreadDetail {
         // The item may have moved on since it was asked for.
         if self.items.get(&item.id).is_some_and(|held| held.updated_at <= item.updated_at) {
             self.put_item(item);
+            self.visibility_checked = false;
             self.revision = next_revision();
         }
     }
