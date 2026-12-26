@@ -16,6 +16,7 @@ mod home;
 mod input;
 mod limits;
 mod markdown;
+mod offline;
 mod queued;
 mod reply;
 mod saved;
@@ -39,6 +40,7 @@ use t3_prefs::client;
 
 pub use anywhere::{paste_anywhere, type_anywhere};
 use draft::Draft;
+pub use offline::Away;
 pub use reply::{lead, reply_to};
 pub use saved::save_all as save_drafts;
 pub use stop::{is_stopping, stop_background};
@@ -127,6 +129,7 @@ pub fn register(app: &mut App) {
     app.on(folders::added);
     home::register(app);
     input::register(app);
+    offline::register(app);
     stop::register(app);
     suggestion::register(app);
     app.on::<intent::InsertText>(|app, tx, it| {

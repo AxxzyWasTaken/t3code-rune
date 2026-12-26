@@ -4,7 +4,8 @@
 //! `SHOW` picks the thread: `long` (the default), `asking`, `empty`, `home`, `setup`
 //! (a new worktree, see `setup.rs`), or `bulk`, which a stand-in server sends with 5000 items and
 //! then writes to 60 times a second. `command`, `works`, `you` and `asked` are the long thread after
-//! its turn, with work and children that go on (see `after.rs`).
+//! its turn, with work and children that go on (see `after.rs`). `missing`, `signed-out`,
+//! `signed-out-cli`, `failed`, `unsupported` and `broken` are what is wrong with its agent.
 //! With `bulk`, `OLDER=1` leaves the history to load page by page, and `GROW=1` adds a message a
 //! second instead of writing. `BACK=1` leaves the thread for another after 4 s and returns.
 //! `MEASURE=1` opens no window and prints how long frames take.
@@ -12,6 +13,7 @@
 //! `REVEAL=<item id>` jumps to an item, and `STREAM=1` writes to the long thread.
 
 mod after;
+mod agent;
 mod measure;
 mod server;
 mod setup;
@@ -31,7 +33,17 @@ fn main() {
 }
 
 fn view(app: &App, cx: &mut Cx<App>) -> El {
-    app.slot(&Slot::Timeline, cx).expect("the timeline fills its slot")
+    let slot = match app.modal.as_ref().unwrap_or(&app.route) {
+        Route::Page("welcome") => Slot::Page("welcome"),
+        Route::Settings("providers") => Slot::Settings("providers"),
+        _ => Slot::Timeline,
+    };
+    let page = app.slot(&slot, cx).expect("the scene registers the page");
+    if app.has_command("sidebar.toggle") && slot != Slot::Page("welcome") {
+        rune::col().w_full().h_full().pt(t3_sidebar_chrome::TOP_BAR_HEIGHT).child(page)
+    } else {
+        page
+    }
 }
 
 fn register(app: &mut App) {
@@ -81,6 +93,25 @@ fn setup(app: &mut App) {
     }
     if after::shows(&show) {
         after::connect(app, &thread);
+    }
+    if let Some(problem) = agent::problem(&show) {
+        t3_sidebar_chrome::register(app);
+        t3_settings_general::register(app);
+        t3_settings_providers::register(app);
+        t3_onboarding::register(app);
+        t3_settings_connections::set_demo_permissions(
+            app,
+            &thread.environment,
+            &["providers:manage", "orchestration:read"],
+        );
+        let client = t3_rpc::Client::connect(&agent::start(problem), |_| {});
+        let connected = Environment {
+            label: "This computer".into(),
+            http_base: String::new(),
+            access_token: String::new(),
+            client: client.expect("the server is up"),
+        };
+        app.environments.insert(thread.environment.clone(), connected);
     }
     let reveal = std::env::var("REVEAL").ok();
     let handle = app.handle.clone().expect("the demo gives the app a handle");

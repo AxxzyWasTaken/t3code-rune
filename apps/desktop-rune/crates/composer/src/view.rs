@@ -19,8 +19,8 @@ use crate::send::{self, How, Primary};
 use crate::stop::{self, Stop};
 use crate::tokens::{self, Kind};
 use crate::{
-    Composer, EditorMotion, EditorPlace, balance, clones, current, dictation, input, limits, reply,
-    secrets, suggestion, welcome,
+    Composer, EditorMotion, EditorPlace, balance, clones, current, dictation, input, limits,
+    offline, reply, secrets, suggestion, welcome,
 };
 
 /// The box, which `composerFocus` asks about.
@@ -127,6 +127,7 @@ fn surface(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> El {
         .fill(c.composer)
         .border(1.0, edge)
         .focus_within_ring(1.0, -1.0, c.text.alpha(0.14))
+        .child(part(app, cx, thread, "offline", offline::banner(app, cx, thread)))
         .child(part(
             app,
             cx,

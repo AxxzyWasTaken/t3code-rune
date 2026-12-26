@@ -43,6 +43,7 @@ pub use choice::{
 };
 pub use control::toggle;
 pub use options::without_ultrathink;
+pub use provider::kind_label;
 pub use select::ModelSelect;
 
 pub fn register(app: &mut App) {

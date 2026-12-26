@@ -137,12 +137,20 @@ fn buttons(app: &App, environment: &LinkedEnvironment, phase: Option<&Phase>) ->
     let (target, label) = (id.clone(), environment.label.clone());
     let remove = button("remove", t!(app, "Remove"))
         .ghost()
-        .on_press(move |app, tx| ask_remove(app, tx, target.clone(), &label));
+        .on_press(move |app, tx| ask_remove(app, tx, target.clone(), &label, |_, _| {}));
     out.push(remove.build(app));
     out
 }
 
-fn ask_remove(app: &mut App, tx: &mut Tx, id: String, label: &str) {
+/// Asks first, because a machine is not only disconnected: its data here goes too. `removed` runs
+/// after a yes.
+pub fn ask_remove(
+    app: &mut App,
+    tx: &mut Tx,
+    id: String,
+    label: &str,
+    removed: impl Fn(&mut App, &mut Tx) + Send + Sync + 'static,
+) {
     let forgets = t!(app, "This forgets its pairing, credentials, and cached threads here.");
     let stays = t!(app, "It stays on your T3 Connect account and keeps its host space.");
     let question =
@@ -151,7 +159,10 @@ fn ask_remove(app: &mut App, tx: &mut Tx, id: String, label: &str) {
             .action(t!(app, "Remove from this device"))
             .cancel_label(t!(app, "Cancel"))
             .danger()
-            .on_confirm(move |app, tx| remove_connection(app, tx, &id));
+            .on_confirm(move |app, tx| {
+                remove_connection(app, tx, &id);
+                removed(app, tx);
+            });
     t3_ui::confirm(app, tx, question);
 }
 

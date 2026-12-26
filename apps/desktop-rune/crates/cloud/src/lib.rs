@@ -50,7 +50,7 @@ pub use link::{
 };
 pub use pages::{AccountPage, open_account};
 pub use relay::{Endpoint, LinkedEnvironment, ProviderKind};
-pub use rows::{connect_items, connect_problem, connect_rows};
+pub use rows::{ask_remove, connect_items, connect_problem, connect_rows};
 use rune::credentials::Credentials;
 use rune::{Cx, El, el};
 pub use sidebar::{sidebar_account, sidebar_sign_in};

@@ -1,7 +1,7 @@
 //! What the home page shows before there is anything to write in.
 
 use rune::{Cx, El, Tx, col, el, row, text};
-use t3_backend::Phase;
+use t3_composer::Away;
 use t3_core::intent::Navigate;
 use t3_core::{App, EnvironmentId, Route};
 use t3_prefs::{server, t};
@@ -93,17 +93,9 @@ fn unreachable(app: &App) -> Option<El> {
         let title = t(app, "This computer is off", &[]);
         return Some(connection::message(app, "off", title, Some(words), vec![environments]));
     };
-    if info.status.phase == Phase::Connected {
-        return None;
-    }
-    let trying = matches!(info.status.phase, Phase::Connecting | Phase::Reconnecting);
-    let (title, retry) = if trying {
-        ("{environment} is reconnecting", "Retry now")
-    } else {
-        ("{environment} is offline", "Reconnect")
-    };
-    let title = t(app, title, &[("environment", info.label.as_str().into())]);
+    let away = Away::of(info)?;
+    let title = away.title(app, &info.label);
     let reason = info.status.failure.as_ref().map(|failure| failure.message.show(app));
-    let retry = connection::retry(app, info, retry);
+    let retry = connection::retry(app, info, away.retry());
     Some(connection::message(app, "unreachable", title, reason, vec![retry]))
 }
