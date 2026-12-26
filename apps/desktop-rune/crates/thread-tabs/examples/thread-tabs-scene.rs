@@ -104,7 +104,7 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
             .grow(1.0)
             .min_w(0.0)
             .h_full()
-            .child(slot(Slot::Header, cx))
+            .children(t3_thread_tabs::header(app, cx))
             .child(col().w_full().grow(1.0).min_h(0.0).child(slot(Slot::Timeline, cx)))
             .child(slot(Slot::Composer, cx));
         let thread = row().w_full().h_full().child(thread).child(slot(Slot::RightPanel, cx));
@@ -156,6 +156,33 @@ mod tests {
     }
 
     #[test]
+    fn the_active_tab_owns_rename_until_tabs_are_turned_off() {
+        let mut rt = start();
+        rt.settle_all();
+        let thread = open(&rt);
+        assert!(rt.find("thread-header").is_none());
+        rt.click("thread-tab-actions-trigger");
+        rt.settle_all();
+        rt.click_by_role("menuitem", "Rename thread");
+        rt.settle_all();
+        assert!(rt.find("thread-title-field").is_some());
+        rt.update(|_, tx| assert!(tx.text_focused()));
+        rt.key(KeyEvent { key: Key::Escape, mods: Mods::NONE });
+        rt.frame(0.016);
+        rt.settle_all();
+        assert!(rt.find("thread-title-field").is_none());
+        assert_eq!(open(&rt), thread);
+        rt.click("thread-tab-actions-trigger");
+        rt.settle_all();
+        rt.update(|app, tx| t3_prefs::client::update(app, tx, |it| it.thread_tabs_enabled = false));
+        rt.frame(0.016);
+        rt.settle_all();
+        assert!(rt.find("thread-tab-actions-trigger").is_none());
+        assert!(rt.find("thread-title").is_some());
+        assert!(!t3_ui::is_open(&rt.state, "thread-tab-actions"));
+    }
+
+    #[test]
     fn a_new_tab_takes_the_model_effort_and_permissions_of_the_open_thread() {
         let mut rt = start();
         let runs_on = |rt: &Runtime<App>, thread: &ThreadRef| {
@@ -200,7 +227,12 @@ mod tests {
     fn a_first_message_in_one_half_leaves_the_other_as_it_was() {
         let mut rt = start();
         let thread = open(&rt);
-        command(&mut rt, "tabs.split");
+        rt.click("thread-tab-actions-trigger");
+        rt.settle_all();
+        rt.click_by_role("menuitem", "Split with a new tab");
+        (0..10).for_each(|_| _ = rt.frame(0.016));
+        rt.settle_all();
+        assert!(rt.find("split-title").is_none());
         let new = open(&rt);
         assert_eq!(Split::thread(&rt.state), Some(&thread));
         assert_eq!(ChatPane::Side.thread(&rt.state), Some(&thread));
@@ -213,7 +245,11 @@ mod tests {
         assert!(rt.find(&t3_timeline::viewport_key(&thread)).is_some());
 
         // They trade the page, and both stay on screen.
+        rt.click("thread-tab-actions-trigger");
+        rt.settle_all();
+        assert!(t3_ui::is_open(&rt.state, "thread-tab-actions"));
         command(&mut rt, "tabs.previous");
+        assert!(!t3_ui::is_open(&rt.state, "thread-tab-actions"));
         assert_eq!(open(&rt), thread);
         assert_eq!(ChatPane::Side.thread(&rt.state), Some(&new));
         command(&mut rt, "tabs.split");

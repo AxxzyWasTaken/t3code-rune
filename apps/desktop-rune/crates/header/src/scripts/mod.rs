@@ -79,10 +79,6 @@ pub fn control(
     scripts: &[ProjectScript],
     width: Width,
 ) -> El {
-    let load = {
-        let (environment, project) = (thread.environment.clone(), project.clone());
-        move |app: &mut App, _: &mut Tx| load_file(app, &environment, &project)
-    };
     let last: Option<String> = ui_state::get(app, &last_run_key(&project.id));
     let fill_menu =
         |menu: Menu| fill(app, menu.placement(Placement::BottomEnd), thread, project, scripts);
@@ -119,8 +115,17 @@ pub fn control(
             menu(app, key, button.build(app), fill_menu)
         }
     };
-    // Keyed by project, so another project's file is read when its thread opens.
-    row().key(format!("scripts-{}", project.id)).on_mount(load).child(control)
+    with_file(thread, project, control)
+}
+
+/// Read the project's script definitions even when the actions live in the tab menu.
+pub fn with_file(thread: &ThreadRef, project: &Project, control: El) -> El {
+    let (environment, project) = (thread.environment.clone(), project.clone());
+    row()
+        .key(format!("scripts-{environment}-{}", project.id))
+        .items_center()
+        .on_mount(move |app: &mut App, _: &mut Tx| load_file(app, &environment, &project))
+        .child(control)
 }
 
 fn importable(

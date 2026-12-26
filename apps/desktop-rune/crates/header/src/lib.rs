@@ -18,6 +18,10 @@ use t3_prefs::{keys, t};
 use t3_store::{Project, ProjectScript, Store, Thread};
 use t3_ui::{Toast, toast};
 
+pub use thread_menu::tab_actions;
+pub use title::tab_rename;
+pub use tools::tab_tools;
+
 const BAR: &str = "thread-header";
 const HEIGHT: f32 = 52.0;
 
@@ -142,9 +146,7 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
         return bar.children(t3_bots::work_header(app, reference, details));
     }
 
-    snooze::dialog(app);
-    thread_menu::group_dialog(app);
-    scripts::editor::dialog(app);
+    dialogs(app);
 
     let bar = bar
         .hover_group()
@@ -156,8 +158,14 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
         return bar;
     }
     let bar = t3_ui::context_menu(app, thread_menu::MENU, bar, |menu| {
-        thread_menu::fill(app, menu, reference, thread)
+        thread_menu::fill(app, menu, reference, thread, None)
     });
     title::second_press(app, reference);
     bar
+}
+
+fn dialogs(app: &App) {
+    snooze::dialog(app);
+    thread_menu::group_dialog(app);
+    scripts::editor::dialog(app);
 }

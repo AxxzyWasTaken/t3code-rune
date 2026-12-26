@@ -80,7 +80,7 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
     let page = col().w_full().h_full().on_mount(begin);
     if store.thread(thread).is_some() {
         let bar = row().w_full().h(48.0).px(16.0).items_center().child(el().grow(1.0));
-        return page.child(bar.child(control(app, cx, thread)));
+        return page.child(bar.child(control(app, cx, thread, false)));
     }
     page.children(has_project.then(|| el().key("project").on_mount(add_thread)))
 }

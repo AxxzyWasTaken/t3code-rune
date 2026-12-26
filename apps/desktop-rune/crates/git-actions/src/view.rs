@@ -15,7 +15,7 @@ use crate::run::{Request, init, pull, request, view_pr};
 use crate::status::Status;
 use crate::{commit, publish, words};
 
-pub(crate) fn control(app: &App, cx: &mut Cx<App>, target: Target) -> El {
+pub(crate) fn control(app: &App, cx: &mut Cx<App>, target: Target, compact: bool) -> El {
     let at = &target.checkout;
     let (mounted, unmounted, returned) = (at.clone(), at.clone(), at.clone());
     let focused = cx.window_focused();
@@ -33,16 +33,16 @@ pub(crate) fn control(app: &App, cx: &mut Cx<App>, target: Target) -> El {
         .on_mount(move |app: &mut App, _: &mut Tx| watch(app, &mounted))
         .on_unmount(move |app: &mut App, _: &mut Tx| unwatch(app, &unmounted))
         .child(returns)
-        .children(buttons(app, &target))
+        .children(buttons(app, &target, compact))
 }
 
-fn buttons(app: &App, target: &Target) -> Option<El> {
+fn buttons(app: &App, target: &Target, compact: bool) -> Option<El> {
     let nothing = Repo::default();
     let repo = repo(app, &target.checkout).unwrap_or(&nothing);
     let status = repo.status.as_deref();
     let busy = repo.run.as_ref().map(|run| run.step);
     if status.is_some_and(|status| !status.local.is_repo) && busy != Some(Step::Publish) {
-        return Some(init_button(app, target, busy.is_some()));
+        return Some(init_button(app, target, busy.is_some(), compact));
     }
     let worked = app
         .get::<Store>()
@@ -51,7 +51,7 @@ fn buttons(app: &App, target: &Target) -> Option<El> {
     if repo.error.is_none() && is_quiet(status, busy.is_some(), worked) {
         return None;
     }
-    let main = main_button(app, target, status, busy);
+    let main = main_button(app, target, status, busy, compact);
     let menu = options(app, target, repo, busy.is_some());
     let ready = busy.is_some() || main_offer(status, false).block.is_none();
     let group = row().key("git").items_center().radius(8.0).role("group");
@@ -61,24 +61,37 @@ fn buttons(app: &App, target: &Target) -> Option<El> {
     Some(group.child(main).children(ready.then_some(split)).child(menu))
 }
 
-fn init_button(app: &App, target: &Target, busy: bool) -> El {
+fn init_button(app: &App, target: &Target, busy: bool, compact: bool) -> El {
     let target = target.clone();
     let label = if busy { t!(app, "Initializing...") } else { t!(app, "Initialize Git") };
-    Button::new(label)
+    let button = if compact {
+        Button::icon(Icon::GitBranchPlus, label)
+    } else {
+        Button::new(label).lead(Icon::GitBranchPlus)
+    };
+    button
         .key("git-init")
         .kind(ButtonKind::GhostMuted)
         .size(ButtonSize::Sm)
-        .lead(Icon::GitBranchPlus)
         .busy(busy)
         .on_press(move |app, _| init(app, target.clone()))
         .build(app)
 }
 
-fn main_button(app: &App, target: &Target, status: Option<&Status>, busy: Option<Step>) -> El {
+fn main_button(
+    app: &App,
+    target: &Target,
+    status: Option<&Status>,
+    busy: Option<Step>,
+    compact: bool,
+) -> El {
     let offer = main_offer(status, false);
     let step = busy.unwrap_or(offer.step);
     let term = words::term_of(status);
-    let button = Button::new(words::step(app, step, term))
+    let label = words::step(app, step, term);
+    let button =
+        if compact { Button::icon(Icon::GitCommitHorizontal, label) } else { Button::new(label) };
+    let button = button
         .key("git-main")
         .kind(if offer.block.is_none() { ButtonKind::Ghost } else { ButtonKind::GhostMuted })
         .size(ButtonSize::Sm)

@@ -15,6 +15,8 @@ serde = { workspace = true }
 t3-composer = { path = "../composer" }
 t3-branch = { path = "../branch" }
 t3-core = { path = "../core" }
+t3-header = { path = "../header" }
+t3-bots = { path = "../bots" }
 t3-images = { path = "../images" }
 t3-palette = { path = "../palette" }
 t3-popout = { path = "../popout" }
@@ -28,7 +30,6 @@ t3-ui = { path = "../ui" }
 
 [dev-dependencies]
 t3-attachments = { path = "../attachments" }
-t3-bots = { path = "../bots" }
 t3-composer-menus = { path = "../composer-menus" }
 t3-machines = { path = "../machines" }
 t3-model-picker = { path = "../model-picker" }
@@ -36,7 +37,6 @@ t3-queue = { path = "../queue" }
 t3-requests = { path = "../requests" }
 t3-thread-find = { path = "../thread-find" }
 t3-chat-pages = { path = "../chat-pages" }
-t3-header = { path = "../header" }
 t3-markdown = { path = "../markdown" }
 t3-rpc = { path = "../rpc" }
 t3-settings-appearance = { path = "../settings-appearance" }

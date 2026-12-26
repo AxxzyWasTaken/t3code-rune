@@ -26,7 +26,7 @@ use t3_store::{Id, ShellChanged, Store, ThreadCommand, Timestamp, quiet, visit};
 
 pub use split::page;
 use state::Tabs;
-pub use view::strip;
+pub use view::{header, strip};
 
 const SAVED: &str = "threadTabs";
 /// How many closed tabs can be opened again.

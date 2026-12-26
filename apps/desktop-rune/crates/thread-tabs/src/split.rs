@@ -1,19 +1,17 @@
 //! Two threads side by side. The page's own thread is in the half its tab stands for, and the other
 //! half shows the second conversation the timeline and the composer can hold.
 
-use rune::{Cx, El, Tx, col, el, row, text};
+use rune::{Cx, El, Tx, col, el, row};
 use t3_core::{App, ChatPane, Split, ThreadRef};
-use t3_prefs::{t, ui_state};
-use t3_ui::{Button, ButtonSize, Icon, SplitAxis, SplitHandle, font};
+use t3_prefs::ui_state;
+use t3_ui::{SplitAxis, SplitHandle};
 
-use crate::{ThreadTabs, is_on, project_of, separate, show, tabs, view};
+use crate::{ThreadTabs, is_on, tabs};
 
 pub const PAGE: &str = "page";
 pub const SHARE: &str = "threadTabs.share";
 /// What each half needs. Without room for both only the page's own thread shows.
 const LEAST: f32 = 340.0;
-/// As tall as the header beside it.
-const HEADER: f32 = 52.0;
 /// How far below the tabs one has to be dragged to be over the page.
 const CLEAR: f32 = 16.0;
 
@@ -96,52 +94,5 @@ fn half(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> El {
     }
     let content = col().w_full().grow(1.0).min_h(0.0).child(content);
     let side = col().key(ChatPane::SIDE_KEY).focusable(true).w_full().h_full();
-    body.child(side.child(header(app, thread)).child(content))
-}
-
-/// Its name, which makes it the page's own thread with everything the header has for that, and a
-/// way out.
-fn header(app: &App, thread: &ThreadRef) -> El {
-    let c = &app.colors;
-    let title = view::title(app, thread);
-    let project = project_of(app, thread);
-    let store = app.get::<t3_store::Store>();
-    let project = project.and_then(|id| store.project(&thread.environment, &id));
-    let mark = project.map(|it| t3_images::project(app, &thread.environment, it, 16.0));
-    let (target, stays) = (thread.clone(), t3_composer::current(app));
-    let name = row()
-        .key("split-title")
-        .shrink()
-        .min_w(0.0)
-        .h(28.0)
-        .px(6.0)
-        .gap(8.0)
-        .items_center()
-        .radius(6.0)
-        .hover_fill(c.hover())
-        .focus_ring(1.5, -1.5, c.focus)
-        .role("button")
-        .label(title.clone())
-        .focusable(true)
-        .press_on_return()
-        .on_press(move |app: &mut App, tx: &mut Tx| show(app, tx, &target))
-        .children(mark)
-        .child(
-            text(title.clone())
-                .font(font::BODY_MEDIUM)
-                .color(c.text_muted)
-                .truncate()
-                .shrink()
-                .help_when_truncated(title),
-        );
-    let close = Button::icon(Icon::X, t(app, "Close split view", &[]))
-        .key("split-close")
-        .size(ButtonSize::Compact)
-        .on_press(move |app, tx| {
-            if let Some(stays) = &stays {
-                separate(app, tx, stays);
-            }
-        });
-    let line = row().w_full().h(HEADER).pl(14.0).pr(20.0).gap(8.0).items_center();
-    line.child(name).child(el().grow(1.0)).child(close.build(app))
+    body.child(side.child(content))
 }

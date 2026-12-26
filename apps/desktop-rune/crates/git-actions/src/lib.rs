@@ -38,10 +38,10 @@ pub fn register(app: &mut App) {
 
 /// The header button and its menu. Empty where there is nothing to act on: no folder, a scratch
 /// project, or a new thread whose checkout is clean.
-pub fn control(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> El {
+pub fn control(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, compact: bool) -> El {
     match checkout(app, thread) {
         Some(checkout) => {
-            view::control(app, cx, repos::Target { checkout, thread: thread.clone() })
+            view::control(app, cx, repos::Target { checkout, thread: thread.clone() }, compact)
         }
         None => el(),
     }
