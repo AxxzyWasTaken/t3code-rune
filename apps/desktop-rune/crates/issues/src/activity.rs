@@ -10,7 +10,7 @@ use t3_ui::{
     close, confirm, font, menu, motion, open_link,
 };
 
-use crate::detail::{editor, page, section};
+use crate::detail::{editor, page, people, section};
 use crate::detail_state::{
     DetailKey, Issue, delete_comment, edit_comment, held_mut, load_older, react, save_comment,
 };
@@ -171,8 +171,8 @@ fn content(app: &App, cx: &mut Cx<App>, place: &Place, comment: &Comment) -> El 
             let [at, save, cancel] = [(); 3].map(|()| key.clone());
             editor(
                 app,
-                "issue-comment",
-                &t(app, "Edit comment", &[]),
+                ("issue-comment", &t(app, "Edit comment", &[])),
+                people(key, place.issue),
                 editing,
                 move |app| held_mut(app, &at).comment.as_mut().map(|(_, editing)| editing),
                 move |app, tx| save_comment(app, tx, &save),

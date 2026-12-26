@@ -105,6 +105,14 @@ impl Popover {
     }
 }
 
+/// Puts `panel` beside a keyed element for as long as it is drawn, and leaves focus where it is:
+/// suggestions for a field, over a dialog too.
+pub fn float_beside(app: &App, anchor_key: &str, placement: Placement, panel: El) {
+    let panel = surface(app, panel, 12.0).modal_exempt(true);
+    let panel = FloatingPlacement::new(placement).apply(panel, anchor_key);
+    show(app, Vec::new(), |layer| layer.push(motion::grow_from_anchor(panel)));
+}
+
 /// Details that open once the pointer rests on `trigger` and stay while it moves onto them.
 /// `content` runs only while open. The trigger answers to the key `"{key}-trigger"`.
 pub fn hover_card(

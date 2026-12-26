@@ -3,6 +3,7 @@
 use rune::{Cx, El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
 use t3_core::{App, Route, ThreadRef};
 use t3_markdown::Page;
+use t3_pr_code::suggest::{Field, Scope};
 use t3_prefs::t;
 use t3_ui::{
     Button, ButtonKind, ButtonSize, Empty, FieldSize, Icon, MenuItem, Tone, busy, collapsible,
@@ -358,8 +359,8 @@ fn description(
         let [at, save, cancel] = [(); 3].map(|()| key.clone());
         editor(
             app,
-            "issue-body",
-            &title,
+            ("issue-body", &title),
+            people(key, held),
             editing,
             move |app| held_mut(app, &at).body.as_mut(),
             move |app, tx| save_body(app, tx, &save),
@@ -379,30 +380,39 @@ fn description(
     section(app, "description", &title, actions, content)
 }
 
+/// Who a field about this issue can suggest.
+pub fn people(key: &DetailKey, issue: &Issue) -> Option<Scope> {
+    issue.detail.as_ref().filter(|detail| detail.capabilities.mentions)?;
+    Some(Scope::issue(&key.0, &scope_of(issue.reference.as_ref()?)))
+}
+
 /// A many-line editor with Save and Cancel. Ctrl+Enter saves and Escape gives up.
 pub fn editor(
     app: &App,
-    key: &str,
-    label: &str,
+    (key, label): (&str, &str),
+    scope: Option<Scope>,
     editing: &Editing,
-    edit: impl Fn(&mut App) -> Option<&mut Editing> + 'static,
+    edit: impl Fn(&mut App) -> Option<&mut Editing> + Clone + 'static,
     save: impl Fn(&mut App, &mut Tx) + Clone + 'static,
     cancel: impl Fn(&mut App, &mut Tx) + Clone + 'static,
 ) -> El {
     let (saves, gives_up) = (save.clone(), cancel.clone());
-    let field = text_area(&editing.text, label, 5, 18)
-        .on_edit_opt(move |app: &mut App| edit(app).map(|editing| &mut editing.text))
-        .on_key_preview(move |app: &mut App, event: &KeyEvent, tx: &mut Tx| {
+    let area = text_area(&editing.text, label, 5, 18).disabled(editing.saving).autofocus();
+    let field =
+        Field { key: format!("{key}-field"), edit: &editing.text, area, scope, above: false };
+    let field = field.build(
+        app,
+        move |app| edit(app).map(|editing| &mut editing.text),
+        |_| {},
+        move |app, event: &KeyEvent, tx| {
             match event.key {
                 Key::Escape => gives_up(app, tx),
                 Key::Enter if event.mods.cmd || event.mods.ctrl => saves(app, tx),
                 _ => return false,
             }
             true
-        })
-        .disabled(editing.saving)
-        .autofocus()
-        .build(&app.kit);
+        },
+    );
     let buttons = row()
         .w_full()
         .gap(8.0)

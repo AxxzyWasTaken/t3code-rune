@@ -2,6 +2,7 @@
 
 use rune::{Cx, El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
 use t3_core::App;
+use t3_pr_code::suggest::{Field, Scope};
 use t3_prefs::t;
 use t3_ui::{
     Button, ButtonKind, ButtonSize, Icon, Placement, Popover, Tone, disclosure_chevron, font, icon,
@@ -430,12 +431,26 @@ impl<Save: Fn(&mut App, &mut Tx, &state::Key) + Clone + 'static> Editor<Save> {
         let area = text_area(edit, scene.t(self.label), 4, 24)
             .placeholder(scene.t(self.placeholder))
             .autofocus()
-            .disabled(saving)
-            .on_edit(move |app: &mut App| {
-                let pr = state::pr_mut(app, &typed).expect("the field is on screen");
-                field(pr).expect("the field is on screen")
-            })
-            .on_key_preview(move |app: &mut App, event: &KeyEvent, tx: &mut Tx| match event.key {
+            .disabled(saving);
+        let (detail, can) = (scene.detail, &scene.detail.capabilities);
+        let environment = &scene.key.environment;
+        let area = Field {
+            key: format!("{id}-field"),
+            edit,
+            area,
+            scope: Scope::project(
+                environment,
+                &detail.project_id,
+                can.mentions,
+                &can.reference_sigils,
+            ),
+            above: false,
+        }
+        .build(
+            app,
+            move |app| field(state::pr_mut(app, &typed)?),
+            |_| {},
+            move |app, event: &KeyEvent, tx| match event.key {
                 Key::Escape => {
                     stop(app, tx, &keyed);
                     true
@@ -445,8 +460,8 @@ impl<Save: Fn(&mut App, &mut Tx, &state::Key) + Clone + 'static> Editor<Save> {
                     true
                 }
                 _ => false,
-            })
-            .build(&app.kit);
+            },
+        );
         let cancel = Button::new(scene.t("Cancel"))
             .key(format!("{id}-cancel"))
             .kind(ButtonKind::Ghost)

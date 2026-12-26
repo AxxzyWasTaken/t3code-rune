@@ -4297,6 +4297,7 @@ dependencies = [
  "serde",
  "serde_json",
  "t3-cloud",
+ "t3-composer-menus",
  "t3-core",
  "t3-diff",
  "t3-images",

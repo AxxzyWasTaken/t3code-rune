@@ -12,11 +12,13 @@ use t3_prefs::{now_ms, parse_time, t, t_in, tr};
 use t3_ui::{Button, ButtonKind, ButtonSize, Icon, font, icon, text_area};
 
 use crate::act;
+use crate::compose;
 use crate::handoff;
 use crate::load;
 use crate::model::{Comment, Pending, Thread};
 use crate::reactions::{picker, reactions};
 use crate::state::{Key, Review, find, find_mut};
+use crate::suggest::Field;
 
 /// Comments drawn ahead of time, by id: markdown needs the view's context, and the diff draws its
 /// rows without one.
@@ -417,10 +419,18 @@ fn writer(app: &App, w: Writer) -> El {
     let Writer { get, cancel, submit, ready, .. } = w;
     let of = || (w.key.clone(), w.id.to_owned());
     let (edited, pressed, left, sent) = (of(), of(), of(), of());
-    let field = text_area(w.edit, w.label, w.rows, 12)
-        .placeholder(w.placeholder)
-        .on_edit_opt(move |app: &mut App| get(find_mut(app, &edited.0)?, &edited.1))
-        .on_key_preview(move |app: &mut App, event: &KeyEvent, tx: &mut Tx| match event.key {
+    let field = Field {
+        key: format!("{}-field", w.name),
+        edit: w.edit,
+        area: text_area(w.edit, w.label, w.rows, 12).placeholder(w.placeholder),
+        scope: find(app, w.key).and_then(|review| compose::scope(w.key, review)),
+        above: false,
+    }
+    .build(
+        app,
+        move |app| get(find_mut(app, &edited.0)?, &edited.1),
+        |_| {},
+        move |app, event: &KeyEvent, tx| match event.key {
             Press::Escape => {
                 cancel(app, &pressed.0, &pressed.1);
                 tx.motion(motion::LAYOUT);
@@ -431,9 +441,8 @@ fn writer(app: &App, w: Writer) -> El {
                 true
             }
             _ => false,
-        })
-        .build(&app.kit)
-        .key(format!("{}-field", w.name));
+        },
+    );
     let buttons = row()
         .w_full()
         .gap(6.0)

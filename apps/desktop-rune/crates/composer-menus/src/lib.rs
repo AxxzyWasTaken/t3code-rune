@@ -16,7 +16,7 @@
 mod catalog;
 mod edit;
 mod files;
-mod fold;
+pub mod fold;
 mod items;
 mod links;
 mod pulls;

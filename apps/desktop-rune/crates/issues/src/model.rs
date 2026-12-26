@@ -137,6 +137,8 @@ pub struct Capabilities {
     pub templates: bool,
     pub search: bool,
     pub comment_replies: bool,
+    /// Its people can be named with `@`.
+    pub mentions: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]

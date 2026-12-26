@@ -358,7 +358,8 @@ impl Tracker {
     fn detail(&self, at: usize) -> Value {
         let mut issue = self.issues[at].clone();
         let all = json!({ "create": true, "edit": true, "comment": true, "labels": true, "assignees": true,
-            "reactions": true, "templates": true, "search": true, "commentReplies": true, "setState": true });
+            "reactions": true, "templates": true, "search": true, "commentReplies": true, "mentions": true,
+            "setState": true });
         let more = json!({
             "writable": true, "capabilities": all, "viewerPermissions": all,
             "states": [
