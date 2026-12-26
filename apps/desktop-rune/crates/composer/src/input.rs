@@ -180,6 +180,9 @@ pub(crate) fn caret_moved(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
 }
 
 fn accepted(app: &mut App, tx: &mut Tx, Accepted { thread, edit }: &Accepted) {
+    if t3_attachments::asked_in(thread).is_some() {
+        return;
+    }
     let draft = app.get_mut::<Composer>().draft_mut(thread);
     if draft.edit.text.get(edit.range.clone()) != Some(&*edit.replaces) {
         return;

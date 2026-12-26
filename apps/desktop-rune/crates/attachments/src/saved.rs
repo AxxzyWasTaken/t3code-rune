@@ -11,6 +11,7 @@ use t3_core::{App, ThreadRef};
 use t3_prefs::{t, ui_state};
 use t3_store::{Attachment, Id};
 
+use crate::asked_in;
 use crate::image;
 use crate::intake::{self, Incoming};
 use crate::kind::MAX_IMAGE;
@@ -31,8 +32,9 @@ fn slot(thread: &ThreadRef) -> String {
 }
 
 pub fn save(app: &mut App, thread: &ThreadRef) {
-    // The files of a queued message being edited are not the thread's.
-    if app.get::<Attachments>().is_editing(thread) {
+    // The files of a queued message being edited are not the thread's, and what else is in an
+    // answer does not outlive the app either.
+    if app.get::<Attachments>().is_editing(thread) || asked_in(thread).is_some() {
         return;
     }
     let keep = |item: &Item| match (&item.state, &item.source) {

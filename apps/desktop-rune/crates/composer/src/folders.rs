@@ -9,6 +9,9 @@ use t3_ui::{Toast, toast};
 use crate::{Composer, EditorMotion, dictation, input};
 
 pub(crate) fn added(app: &mut App, tx: &mut Tx, FolderAdded { thread, link }: &FolderAdded) {
+    if t3_requests::name_folder(app, tx, thread, link) {
+        return;
+    }
     // The thread may have been left since.
     let gone = !app.get::<EditorMotion>().places.borrow().contains_key(thread);
     let busy = gone

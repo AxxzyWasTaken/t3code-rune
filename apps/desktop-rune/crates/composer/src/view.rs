@@ -50,7 +50,8 @@ pub fn drop_target(app: &App, thread: &ThreadRef, content: El) -> El {
     if crate::read_only(app, thread) {
         content
     } else {
-        t3_attachments::drop_target(app, thread, content)
+        let answer = t3_requests::answering(app, thread);
+        t3_attachments::drop_target(app, answer.as_ref().unwrap_or(thread), content)
     }
 }
 
@@ -66,7 +67,9 @@ fn for_thread(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, embedded: bool) -
     let is_home = !embedded && app.route == Route::Home;
     // The list hangs over the page, so opening it moves nothing. On the home page the room is
     // under the box and the heading over it.
-    let menu = t3_composer_menus::menu(app, cx, thread);
+    let answer = t3_requests::answering(app, thread);
+    let writes = answer.as_ref().unwrap_or(thread);
+    let menu = t3_composer_menus::menu(app, cx, writes);
     let (top, bottom) = if is_home { (Some(8.0), None) } else { (None, Some(8.0)) };
     let menu = el().key("menu").w_full().h(0.0).child(menu.pin(Some(0.0), top, Some(0.0), bottom));
     let surface = surface(app, cx, thread);
@@ -78,7 +81,7 @@ fn for_thread(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, embedded: bool) -
         .children(is_home.then(|| welcome::heading(app)))
         .child(t3_queue::stash(app, cx, thread))
         .children(t3_machines::handoff_notice(app, thread))
-        .children(dictation::notice(app, thread))
+        .children(dictation::notice(app, writes))
         .child(boxed);
     // Dropped files land on the page around it, which is one target for the whole thread.
     let frame = frame(thread).child(place);

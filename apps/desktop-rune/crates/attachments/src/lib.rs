@@ -17,6 +17,7 @@
 //! ```
 
 mod annotate;
+mod answers;
 mod drop;
 mod folder;
 mod image;
@@ -36,6 +37,7 @@ use t3_core::{App, Slot, ThreadRef, intent};
 use t3_prefs::{t, ui_state};
 use t3_store::Attachment;
 
+pub use answers::{answer_files, answer_place, answer_sent, asked_in, set_aside};
 pub use drop::{drop_target, is_dropping};
 pub use folder::{FolderAdded, attach_button};
 pub use kind::MAX_FILES;
@@ -69,7 +71,7 @@ pub fn choose(app: &App, tx: &mut Tx, thread: &ThreadRef) {
     });
 }
 
-/// Attaches local files and starts uploading them.
+/// Attaches local files and starts uploading them. Folders are named in the message instead.
 pub fn attach_files(app: &mut App, tx: &mut Tx, thread: &ThreadRef, paths: Vec<PathBuf>) {
     folder::sort(app, tx, thread, paths);
 }
