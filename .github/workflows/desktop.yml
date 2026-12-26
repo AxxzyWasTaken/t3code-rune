@@ -13,6 +13,8 @@ env:
   CARGO_INCREMENTAL: '0'
   CARGO_BUILD_JOBS: '3'
   CARGO_PROFILE_TEST_DEBUG: '0'
+  # The test programs would fill the disk of the build machine with symbols.
+  CARGO_PROFILE_TEST_STRIP: symbols
 
 jobs:
   check:
