@@ -22,6 +22,7 @@
 mod catalog;
 mod connection;
 mod connectors;
+mod disk;
 mod http;
 mod manifest;
 mod message;
@@ -46,6 +47,7 @@ pub use connection::{
     Blocked, ConnectionEvents, ConnectionStatus, Connector, Failure, FailureKind, Link, OnClose,
     Phase,
 };
+pub use disk::{path_on_server, shares_disk};
 pub use message::Message;
 pub use pairing::PairingTarget;
 pub use removal::Removed;

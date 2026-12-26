@@ -3698,6 +3698,8 @@ dependencies = [
  "rune-kit",
  "serde",
  "serde_json",
+ "t3-backend",
+ "t3-composer-menus",
  "t3-core",
  "t3-prefs",
  "t3-store",

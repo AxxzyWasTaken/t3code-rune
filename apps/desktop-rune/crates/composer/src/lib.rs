@@ -10,6 +10,7 @@ mod clones;
 mod commands;
 mod dictation;
 mod draft;
+mod folders;
 mod history;
 mod home;
 mod input;
@@ -122,6 +123,7 @@ pub fn register(app: &mut App) {
     clones::register(app);
     commands::register(app);
     dictation::register(app);
+    app.on(folders::added);
     home::register(app);
     input::register(app);
     stop::register(app);
