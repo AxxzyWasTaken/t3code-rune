@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use t3_prefs::client::BrowserViewport;
 
@@ -13,7 +13,7 @@ pub type TabId = Arc<str>;
 /// What `runtime` says for a tab this app opened by itself. The server never sends it.
 const WEB_VIEW: &str = "web-view";
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
     pub tab_id: TabId,
@@ -35,14 +35,14 @@ pub struct Session {
     pub updated_at: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Reveal {
     pub id: String,
     #[serde(default)]
     pub force: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "_tag")]
 pub enum Nav {
     #[default]
@@ -69,7 +69,7 @@ pub enum Nav {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Download {
     pub id: Option<String>,

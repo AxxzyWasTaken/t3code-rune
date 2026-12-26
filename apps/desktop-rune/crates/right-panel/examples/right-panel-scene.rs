@@ -302,6 +302,64 @@ mod tests {
     }
 
     #[test]
+    fn closed_tabs_come_back_in_order_and_in_their_own_thread() {
+        let size = (1280.0, 780.0);
+        let scene = rune::App::new(AppSpec::new("Closed tabs", size, App::default, view));
+        let handle = scene.handle();
+        let mut rt = scene.headless_runtime(size, Env::default());
+        rt.state.handle = Some(handle);
+        setup(&mut rt.state);
+        let Route::Thread(long) = rt.state.route.clone() else { unreachable!() };
+        let asking = ThreadRef { thread: "asking".into(), ..long.clone() };
+        let settle = |rt: &mut Runtime<App>| {
+            for _ in 0..16 {
+                rt.frame(0.016);
+            }
+        };
+        let reopen = |rt: &mut Runtime<App>| {
+            let mods = rune::Mods { cmd: true, ctrl: true, shift: true, ..rune::Mods::NONE };
+            let press = KeyEvent { key: rune::Key::Command('t'), mods };
+            let mut taken = false;
+            rt.update(|app, tx| taken = t3_prefs::keys::on_key(app, &press, tx));
+            settle(rt);
+            taken
+        };
+        let run = |rt: &mut Runtime<App>, command: &'static str| {
+            rt.update(|app, tx| assert!(app.run_command(command, tx)));
+            settle(rt);
+        };
+        let has = |rt: &Runtime<App>, id: &str| rt.find(&format!("panel-tab-{id}")).is_some();
+        let (reader, tokens) = ("file:src/lib.rs", "file:src/index/tokenizer.rs");
+        let show = |rt: &mut Runtime<App>, thread: &ThreadRef, panel: Panel| {
+            let open = OpenPanel { thread: thread.clone(), panel };
+            rt.update(|app, tx| app.emit(tx, open));
+            settle(rt);
+        };
+        let file = |path: &str| Panel::File { path: path.into(), line: None };
+        show(&mut rt, &long, Panel::Files);
+        show(&mut rt, &long, file("src/lib.rs"));
+        show(&mut rt, &long, Panel::Terminal { terminal: None });
+        // The terminal is not remembered. The file is the last tab that can come back.
+        run(&mut rt, "rightPanel.close");
+        run(&mut rt, "rightPanel.close");
+        assert!(!has(&rt, reader) && has(&rt, "files"));
+
+        rt.update(|app, tx| app.emit(tx, intent::Navigate(Route::Thread(asking.clone()))));
+        settle(&mut rt);
+        show(&mut rt, &asking, file("src/index/tokenizer.rs"));
+        run(&mut rt, "rightPanel.close");
+        assert!(!t3_right_panel::is_open(&rt.state, &asking));
+
+        assert!(reopen(&mut rt));
+        assert!(rt.state.route == Route::Thread(asking) && has(&rt, tokens));
+        assert!(reopen(&mut rt));
+        assert!(rt.state.route == Route::Thread(long) && has(&rt, reader));
+        assert!(!has(&rt, "terminal"));
+        // With nothing left the key goes on to whatever has focus.
+        assert!(!reopen(&mut rt));
+    }
+
+    #[test]
     fn find_targets_the_focused_conversation() {
         let (mut rt, main, side) = two_chats();
         for thread in [&side, &main] {

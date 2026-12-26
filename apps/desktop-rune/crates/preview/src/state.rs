@@ -382,15 +382,25 @@ pub fn select(app: &mut App, tx: &mut Tx, tab: &TabId) {
     sync(app, tx);
 }
 
+/// The person closed one page of a thread's browser. [`reopen`] brings it back.
+pub struct PageClosed {
+    pub thread: ThreadRef,
+    pub page: Session,
+}
+
 pub fn close(app: &mut App, tx: &mut Tx, tab: &TabId) {
     let Some(thread) = browser(app).shown.clone() else {
         return;
     };
     let tabs = &mut browser_mut(app).threads.entry(thread.clone()).or_default().tabs;
-    if tabs.own_mut(tab).is_some() {
+    let Some(page) = tabs.get(tab).cloned() else {
+        return;
+    };
+    if page.is_own() {
         tabs.remove(tab);
         web_tabs::end(app, tab);
-        return sync(app, tx);
+        sync(app, tx);
+        return app.emit(tx, PageClosed { thread, page });
     }
     tabs.close(tab);
     sync(app, tx);
@@ -400,8 +410,9 @@ pub fn close(app: &mut App, tx: &mut Tx, tab: &TabId) {
         if let Err(why) = reply {
             browser_mut(app).threads.entry(owner).or_default().tabs.close_failed(&tab);
             sync(app, tx);
-            failed(app, tx, "Unable to change the browser tab", &why.to_string());
+            return failed(app, tx, "Unable to change the browser tab", &why.to_string());
         }
+        app.emit(tx, PageClosed { thread: owner, page });
     });
 }
 
@@ -446,32 +457,69 @@ pub fn go(app: &mut App, tx: &mut Tx, url: &str) {
 
 /// Opens a new tab in a thread's browser.
 pub fn open(app: &mut App, tx: &mut Tx, thread: &ThreadRef, url: &str, profile: Option<String>) {
+    let settings = client::settings(app);
+    let like = Session {
+        profile_id: Some(profile.unwrap_or_else(|| settings.browser_default_profile_id.clone())),
+        viewport: settings.browser_default_viewport.clone(),
+        color_scheme: Some(settings.browser_default_appearance.as_str().into()),
+        zoom_factor: Some(settings.browser_default_zoom_factor),
+        ..Session::default()
+    };
+    open_like(app, tx, thread, url, like, |_, _| {});
+}
+
+/// Opens a closed page again, with the profile, size, zoom and appearance it had.
+pub fn reopen(
+    app: &mut App,
+    tx: &mut Tx,
+    thread: &ThreadRef,
+    page: Session,
+    on_failure: impl FnOnce(&mut App, &mut Tx) + Send + 'static,
+) {
+    let Some(url) = page.url().map(str::to_owned) else {
+        return start_tab(app, tx, thread, page.profile_id);
+    };
+    let like = Session {
+        profile_id: page.profile_id,
+        viewport: page.viewport,
+        color_scheme: page.color_scheme,
+        zoom_factor: page.zoom_factor,
+        ..Session::default()
+    };
+    open_like(app, tx, thread, &url, like, on_failure);
+}
+
+fn open_like(
+    app: &mut App,
+    tx: &mut Tx,
+    thread: &ThreadRef,
+    url: &str,
+    like: Session,
+    on_failure: impl FnOnce(&mut App, &mut Tx) + Send + 'static,
+) {
     if web_tabs::usable(app, &thread.environment) {
-        let settings = client::settings(app);
-        let opener = profile.map(|profile| Session {
-            profile_id: Some(profile),
-            viewport: settings.browser_default_viewport.clone(),
-            color_scheme: Some(settings.browser_default_appearance.as_str().into()),
-            zoom_factor: Some(settings.browser_default_zoom_factor),
-            ..Session::default()
-        });
-        return web_tabs::open(app, tx, thread, url, opener);
+        return web_tabs::open(app, tx, thread, url, Some(like));
     }
     let entry = browser_mut(app).threads.entry(thread.clone()).or_default();
     if std::mem::replace(&mut entry.opening, true) {
-        return;
+        return on_failure(app, tx);
     }
-    let settings = client::settings(app);
-    let viewport = serde_json::to_value(&settings.browser_default_viewport);
-    let input = json!({
+    let mut input = json!({
         "threadId": thread.thread,
         "runtime": "server",
-        "profileId": profile.as_ref().unwrap_or(&settings.browser_default_profile_id),
-        "zoomFactor": settings.browser_default_zoom_factor,
-        "colorScheme": settings.browser_default_appearance.as_str(),
-        "viewport": viewport.unwrap_or_default(),
+        "viewport": like.viewport,
         "url": url,
     });
+    // The server takes these as absent, not as null.
+    if let Some(profile) = like.profile_id {
+        input["profileId"] = profile.into();
+    }
+    if let Some(zoom) = like.zoom_factor {
+        input["zoomFactor"] = zoom.into();
+    }
+    if let Some(scheme) = like.color_scheme {
+        input["colorScheme"] = scheme.into();
+    }
     report_profiles(app, &thread.environment);
     let owner = thread.clone();
     app.call(&thread.environment, "preview.open", input, move |app, tx, reply| {
@@ -483,7 +531,10 @@ pub fn open(app: &mut App, tx: &mut Tx, thread: &ThreadRef, url: &str, profile: 
                 entry.blank = false;
                 sync(app, tx);
             }
-            Err(why) => failed(app, tx, "Unable to open browser", &why.to_string()),
+            Err(why) => {
+                failed(app, tx, "Unable to open browser", &why.to_string());
+                on_failure(app, tx);
+            }
         }
     });
     sync(app, tx);
@@ -597,6 +648,41 @@ mod tests {
         assert!(!threads[&thread("hidden")].blank);
         assert!(threads[&thread("other")].blank);
         assert!(browser(&app).address.text.is_empty());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_closed_page_opens_again_as_it_was() {
+        struct Heard(Vec<PageClosed>);
+        t3_web_view::pretend();
+        let mut app = App::default();
+        let tx = &mut Tx::default();
+        let dir = std::env::temp_dir().join(&*t3_store::new_id());
+        t3_store::register(&mut app);
+        t3_prefs::register_in(&mut app, &dir);
+        crate::register(&mut app);
+        app.insert(Heard(Vec::new()));
+        app.on::<PageClosed>(|app, _, closed| {
+            let PageClosed { thread, page } = closed;
+            let closed = PageClosed { thread: thread.clone(), page: page.clone() };
+            app.get_mut::<Heard>().0.push(closed);
+        });
+        let thread = ThreadRef { environment: "local".into(), thread: "one".into() };
+        crate::scene::own(&mut app, thread.environment.clone());
+        browser_mut(&mut app).shown = Some(thread.clone());
+        open(&mut app, tx, &thread, "https://example.org/", Some("work".into()));
+        adjust(&mut app, json!({ "zoomFactor": 1.5 }));
+        let tab = browser(&app).tab().unwrap().tab_id.clone();
+        close(&mut app, tx, &tab);
+        assert!(browser(&app).tab().is_none());
+
+        let closed = app.get_mut::<Heard>().0.pop().unwrap();
+        let saved = serde_json::to_value(&closed.page).unwrap();
+        let page = Session::deserialize(saved).unwrap();
+        reopen(&mut app, tx, &closed.thread, page, |_, _| unreachable!());
+        let tab = browser(&app).tab().unwrap();
+        assert_eq!(tab.url(), Some("https://example.org/"));
+        assert_eq!((tab.profile_id.as_deref(), tab.zoom_factor), (Some("work"), Some(1.5)));
     }
 
     #[test]

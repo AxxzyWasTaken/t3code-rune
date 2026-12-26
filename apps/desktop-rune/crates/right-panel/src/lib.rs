@@ -5,6 +5,7 @@ mod add;
 mod drag;
 mod frame;
 mod linked;
+mod reopen;
 mod state;
 mod subagents;
 mod tabs;
@@ -55,6 +56,7 @@ pub fn register(app: &mut App) {
     let width = ui_state::get(app, WIDTH).unwrap_or(frame::DEFAULT_WIDTH);
     app.insert(RightPanel { threads, width });
     app.insert_per_window::<Shown>();
+    reopen::register(app);
     app.fill(Slot::RightPanel, frame::docked);
     app.fill(Slot::Overlay("right-panel"), frame::sheet);
     app.on::<OpenPanel>(|app, tx, open| {

@@ -22,6 +22,8 @@ mod surface;
 mod toolbar;
 mod web_tabs;
 
+pub use sessions::Session as Page;
+
 use rune::{Cx, El, Tx, col};
 use t3_core::intent::{Connected, Disconnected, OpenPanel, Panel};
 use t3_core::{App, ThreadRef};
@@ -29,6 +31,7 @@ use t3_prefs::keys;
 
 pub use state::start_tab;
 use state::{Browser, browser};
+pub use state::{PageClosed, is_incognito, reopen};
 
 #[cfg(target_os = "macos")]
 pub use web_tabs::clear_profile;

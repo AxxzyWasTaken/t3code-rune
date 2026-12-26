@@ -76,6 +76,14 @@ impl Surface {
         }
     }
 
+    /// Whether it is a tab of this kind, from this conversation or another.
+    pub fn shows(&self, kind: &Surface) -> bool {
+        match self {
+            Self::FromChat { surface, .. } => surface.shows(kind),
+            _ => self == kind,
+        }
+    }
+
     /// The same for two surfaces that belong in one tab.
     pub fn id(&self) -> String {
         match self {
