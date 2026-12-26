@@ -11,7 +11,7 @@ mod prompt;
 
 use std::io;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rune::{QuitReason, Tx};
 use serde_json::{Map, Value};
@@ -26,8 +26,9 @@ use feed::{Policy, Release, Source};
 use install::{Download, Kind, Next};
 pub(crate) use prompt::check_from_menu;
 
-const FIRST_CHECK: Duration = Duration::from_secs(15);
-const EVERY: Duration = Duration::from_secs(60 * 60);
+const FIRST_CHECK: Duration = Duration::from_secs(1);
+const EVERY: Duration = Duration::from_secs(5 * 60);
+const ON_FOCUS: Duration = Duration::from_secs(60);
 const RETRY: Duration = Duration::from_secs(2 * 60);
 /// In `desktop-settings.json`.
 const AUTOMATIC: &str = "automaticUpdates";
@@ -59,6 +60,7 @@ pub struct Updates {
     /// As the release's author wrote them, in Markdown or HTML.
     pub notes: Option<String>,
     pub percent: u8,
+    receiving: bool,
     pub checked_at: Option<Timestamp>,
     /// Why it is off, or what went wrong last.
     pub message: Option<String>,
@@ -127,6 +129,7 @@ pub(crate) fn register(app: &mut App) {
         version: None,
         notes: None,
         percent: 0,
+        receiving: false,
         checked_at: None,
         message: None,
         refusal: None,
@@ -173,10 +176,13 @@ pub(crate) fn register(app: &mut App) {
     }
 }
 
-/// The hourly check stands still while the computer sleeps, so coming back also looks.
+/// Catch up on return from sleep or another app, without checking on every focus change.
 fn look_if_old(app: &mut App, tx: &mut Tx) {
     let Some(last) = updates(app).checked_at else { return };
-    if Timestamp::now().0 - last.0 >= EVERY.as_millis() as i64 && can_check(app) {
+    if Timestamp::now().0 - last.0 >= ON_FOCUS.as_millis() as i64
+        && updates(app).status != UpdateStatus::Ready
+        && can_check(app)
+    {
         look(app, tx, false, |_, _| {});
     }
 }
@@ -233,14 +239,17 @@ fn can_check(app: &App) -> bool {
     !matches!(updates(app).status, Off | Checking | Downloading | Installing)
 }
 
-/// Looks on its own after `wait`, then every hour.
+/// Skip a scheduled check if focus or a manual refresh just checked.
 fn later(app: &App, wait: Duration) {
     let Some(handle) = app.handle.clone() else { return };
     // Without a thread to wait on, the menu still checks when asked.
     let _ = rune::task::spawn_after("update-check", wait, move || {
         handle.update_if(|app: &mut App, tx: &mut Tx| {
             later(app, EVERY);
-            let can = can_check(app);
+            let recent = updates(app).checked_at.is_some_and(|last| {
+                (0..ON_FOCUS.as_millis() as i64).contains(&(Timestamp::now().0 - last.0))
+            });
+            let can = !recent && can_check(app);
             if can {
                 look(app, tx, true, |_, _| {});
             }
@@ -363,17 +372,18 @@ fn fetch(app: &mut App, tx: &mut Tx, asks: bool) {
     }
     let (Some(release), kind) = (updates.release.clone(), updates.kind) else { return };
     updates.percent = 0;
+    updates.receiving = false;
     updates.message = None;
     updates.asks = asks;
     change(app, tx, UpdateStatus::Downloading);
     let work = move || {
-        let mut shown = 0;
+        let mut shown = None;
         let progress = |done: u64, total: u64| {
-            let percent = (done.saturating_mul(10) / total.max(1) * 10) as u8;
-            if percent > shown {
-                shown = percent;
+            if let Some(percent) = download_progress(&mut shown, done, total, Instant::now()) {
                 handle.update(move |app: &mut App, tx: &mut Tx| {
-                    app.get_mut::<Updates>().percent = percent;
+                    let updates = app.get_mut::<Updates>();
+                    updates.receiving = true;
+                    updates.percent = percent;
                     change(app, tx, UpdateStatus::Downloading);
                 });
             }
@@ -384,6 +394,39 @@ fn fetch(app: &mut App, tx: &mut Tx, asks: bool) {
     if rune::task::spawn("update-download", work).is_err() {
         downloaded(app, tx, Err("Could not start the download.".into()));
     }
+}
+
+// Report the first bytes even below 1%. Reserve completion for the verified file.
+fn download_progress(
+    shown: &mut Option<(u8, Instant)>,
+    done: u64,
+    total: u64,
+    now: Instant,
+) -> Option<u8> {
+    let percent = (done.saturating_mul(100) / total.max(1)).min(99) as u8;
+    if let Some((previous, at)) = *shown
+        && (percent <= previous
+            || (previous > 0 && now.duration_since(at) < Duration::from_millis(200)))
+    {
+        return None;
+    }
+    *shown = Some((percent, now));
+    Some(percent)
+}
+
+#[test]
+fn progress_starts_with_the_first_chunk_and_waits_for_verification() {
+    let mut shown = None;
+    let now = Instant::now();
+    let mut report = |done, ms| {
+        download_progress(&mut shown, done, 100_000_000, now + Duration::from_millis(ms))
+    };
+    assert_eq!(report(8192, 0), Some(0));
+    assert_eq!(report(16384, 1), None);
+    assert_eq!(report(1_000_000, 10), Some(1));
+    assert_eq!(report(2_000_000, 20), None);
+    assert_eq!(report(3_000_000, 210), Some(3));
+    assert_eq!(report(100_000_000, 800), Some(99));
 }
 
 fn downloaded(app: &mut App, tx: &mut Tx, result: Result<Download, String>) {
@@ -502,7 +545,14 @@ fn show(app: &mut App) {
             t(
                 app,
                 "Downloading update ({percent}%)",
-                &[("percent", u32::from(updates.percent).into())],
+                &[(
+                    "percent",
+                    if updates.receiving && updates.percent == 0 {
+                        "<1".into()
+                    } else {
+                        u32::from(updates.percent).into()
+                    },
+                )],
             ),
         ),
         Ready | Installing if failed => {
