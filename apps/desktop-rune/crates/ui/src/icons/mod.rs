@@ -164,8 +164,12 @@ pub fn machine_icon(app: &App, kind: &str, size: f32) -> El {
 }
 
 pub fn app_icon(size: f32) -> El {
-    static MARK: LazyLock<Pixels> = LazyLock::new(|| {
-        Pixels::from_rgba(64, 64, include_bytes!("../../../../../../assets/mark.rgba").to_vec())
+    static MARK: LazyLock<rune::Pixels> = LazyLock::new(|| {
+        rune::Pixels::from_rgba(
+            64,
+            64,
+            include_bytes!("../../../../../../assets/mark.rgba").to_vec(),
+        )
     });
     el().size(size, size).pixels_fit(&MARK, SurfaceFit::Fit).a11y_hidden()
 }
