@@ -56,6 +56,11 @@ pub fn enter(app: &mut App, tx: &mut Tx, address: &str) {
     state::submit(app, tx);
 }
 
+/// Opens the page on screen in the browser agents work in, as the menu does.
+pub fn open_for_agents(app: &mut App, tx: &mut Tx) {
+    crate::agents::open(app, tx);
+}
+
 pub fn new_tab(app: &mut App, tx: &mut Tx) {
     state::new_tab(app, tx);
 }

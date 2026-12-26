@@ -9,7 +9,7 @@ use t3_ui::{Button, ButtonKind, ButtonSize, FieldSize, Icon, MenuItem, font, ico
 
 use crate::sessions::Session;
 use crate::state::{self, browser, browser_mut};
-use crate::{address, annotate, capture, live, toolbar, web_tabs};
+use crate::{address, agents, annotate, capture, live, toolbar, web_tabs};
 
 pub const ADDRESS: &str = "browser-address";
 
@@ -322,6 +322,12 @@ fn more(app: &App, tab: Option<&Session>, driven: bool) -> El {
             .item(zoom("Reset zoom", "preview.resetZoom", 0).detail(format!("{percent}%")))
             .separator();
         let menu = if tab.is_own() { menu.items(page_tools(app)).separator() } else { menu };
+        let menu = if tab.is_own() && agents::has_browser(app) {
+            let open = MenuItem::new(t(app, "Open in the agents' browser", &[]));
+            menu.item(open.disabled(tab.url().is_none()).on_select(agents::open)).separator()
+        } else {
+            menu
+        };
         let menu = match profile_name(app, tab) {
             Some(name) => menu.label(t3_prefs::t!(app, "Profile: {name}", name = name)),
             None => menu,

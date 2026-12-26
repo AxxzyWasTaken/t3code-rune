@@ -4,6 +4,7 @@
 //! automation host.
 
 mod address;
+mod agents;
 mod annotate;
 mod capture;
 mod chrome;

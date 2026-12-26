@@ -1,5 +1,6 @@
 //! The browser panel alone, on the server `scripts/test-server.sh` starts (run with `--realtime`).
-//! `OPEN` is the address to open. Without a server it shows a thread of the fixtures.
+//! `OPEN` is the address to open. With `AS=mac` it opens in the app as on a Mac, and then in the
+//! browser agents work in. Without a server it shows a thread of the fixtures.
 
 use rune::{Cx, El};
 use t3_core::{App, Environment, EnvironmentId, Route, ThreadRef, demo, intent};
@@ -74,6 +75,14 @@ fn live(app: &mut App, url: String, token: &str, folder: &std::path::Path) {
                 result.expect("a thread");
                 app.route = Route::Thread(thread.clone());
                 if let Ok(url) = std::env::var("OPEN") {
+                    if std::env::var("AS").is_ok_and(|who| who == "mac") {
+                        #[cfg(not(any(target_os = "macos", windows)))]
+                        t3_web_view::pretend();
+                        t3_preview::scene::own(app, thread.environment.clone());
+                        t3_ui::after(app, std::time::Duration::from_secs(6), |app, tx| {
+                            t3_preview::scene::open_for_agents(app, tx);
+                        });
+                    }
                     t3_preview::open_url(app, tx, &thread, &url);
                 }
             });

@@ -541,7 +541,7 @@ fn open_like(
 }
 
 /// The server keeps cookies per profile and has to know which ones exist.
-fn report_profiles(app: &App, environment: &str) {
+pub fn report_profiles(app: &App, environment: &str) {
     let settings = client::settings(app);
     let input = json!({
         "profiles": settings.browser_profiles,
