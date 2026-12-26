@@ -182,6 +182,7 @@ pub struct Files {
     pub asking_grants: HashSet<EnvironmentId>,
     pub find: Find,
     pub folders: crate::header::Folders,
+    pub explorer: crate::explorer::Explorer,
     pub spare_zoom: ImageZoom,
     images: Option<ImageCache>,
     /// Files the view asked for this frame, so that each is opened once.
@@ -243,7 +244,8 @@ impl Files {
         if let Some(file) = self.open.get(key) {
             file.used.set(self.clock.get());
         }
-        let due = self.open.get(key).is_none_or(|file| file.stale && !file.loading);
+        let due =
+            self.open.get(key).is_none_or(|file| file.stale && !file.loading && !file.has_draft());
         due && self.asked.borrow_mut().insert(key.clone())
     }
 
@@ -325,4 +327,34 @@ pub fn work_seen(app: &App, thread: &ThreadRef) -> Option<String> {
     });
     let settled = settled.map(|item| item.id.to_string()).unwrap_or_default();
     Some(format!("{settled}:{running}:{}", detail.checkpoints.len()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn returning_to_an_edited_file_defers_refresh_until_the_draft_is_resolved() {
+        let mut app = App::default();
+        let thread = ThreadRef { environment: "local".into(), thread: "chat".into() };
+        let key = FileKey {
+            environment: thread.environment.clone(),
+            cwd: "/work".into(),
+            path: "notes".into(),
+        };
+        let mut file = OpenFile::new(thread, Kind::Text);
+        file.content = Content::Text(Box::new(TextFile::new("draft".into(), 5)));
+        file.loading = true;
+        let mut files = Files::default();
+        files.open.insert(key.clone(), file);
+        app.insert(files);
+        crate::write::edited(&mut app, &mut Tx::default(), &key);
+        let files = app.get_mut::<Files>();
+        let file = files.file_mut(&key).unwrap();
+        assert!(!file.loading && file.request > 0);
+        file.stale = true;
+        assert!(!files.touch(&key));
+        files.text_mut(&key).unwrap().saves.discard();
+        assert!(files.touch(&key));
+    }
 }

@@ -189,10 +189,14 @@ pub fn sheet(app: &App, cx: &mut Cx<App>) -> El {
 fn contents(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, shown: &Tabs) -> El {
     let bar = crate::tabs::bar(app, cx, thread, shown);
     let body = match shown.active() {
-        // Keyed by thread too: the same kind of tab in two threads is not the same tab.
-        Some(surface) => col()
-            .key(format!("panel-body-{}-{}", storage_key(thread), surface.id()))
-            .child(body(app, cx, thread, surface)),
+        // Keyed by thread too: the same kind of tab in two threads is not the same tab. Files
+        // share a key, so the tree beside them holds still from one to the next.
+        Some(surface) => {
+            let tab = if surface.file().is_some() { "file".into() } else { surface.id() };
+            col()
+                .key(format!("panel-body-{}-{tab}", storage_key(thread)))
+                .child(body(app, cx, thread, surface))
+        }
         None => col().key("panel-launcher").child(add::launcher(app, thread)),
     };
     col().key("panel-contents").grow(1.0).min_w(0.0).h_full().child(bar).child(

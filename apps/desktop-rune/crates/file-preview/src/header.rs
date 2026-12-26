@@ -7,14 +7,14 @@ use std::sync::Arc;
 use rune::{Cx, El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
 use serde::Deserialize;
 use serde_json::json;
-use t3_core::App;
 use t3_core::intent::{OpenPanel, Panel};
+use t3_core::{App, ThreadRef};
 use t3_prefs::t;
 use t3_store::Store;
 use t3_ui::{Button, ButtonSize, Icon, Popover, busy_mark, file_icon, folder_icon, font, icon};
 
-use crate::actions;
 use crate::state::{FileKey, Files, OpenFile};
+use crate::{actions, explorer};
 
 const ROW: f32 = 28.0;
 
@@ -153,7 +153,13 @@ pub fn crumbs_key(key: &FileKey) -> String {
     format!("{}:crumbs", key.id())
 }
 
-pub fn view(app: &App, cx: &mut Cx<App>, key: &FileKey, file: Option<&OpenFile>) -> El {
+pub fn view(
+    app: &App,
+    cx: &mut Cx<App>,
+    thread: &ThreadRef,
+    key: &FileKey,
+    file: Option<&OpenFile>,
+) -> El {
     let project = (!key.is_host()).then(|| project_name(app, key, file));
     let crumbs = crumbs(&key.path, project.as_deref());
     let last = crumbs.len().saturating_sub(1);
@@ -173,15 +179,10 @@ pub fn view(app: &App, cx: &mut Cx<App>, key: &FileKey, file: Option<&OpenFile>)
         .h_full()
         .scroll_x()
         .child(strip);
-    let header = row()
-        .w_full()
-        .h(39.0)
-        .pl(8.0)
-        .pr(8.0)
-        .gap(8.0)
-        .items_center()
-        .child(strip)
-        .child(row().gap(2.0).children(actions::buttons(app, cx, key, file)));
+    let tree = (!key.is_host()).then(|| explorer::button(app, cx, thread));
+    let buttons = row().gap(2.0).children(actions::buttons(app, key, file)).children(tree);
+    let header =
+        row().w_full().h(39.0).pl(8.0).pr(8.0).gap(8.0).items_center().child(strip).child(buttons);
     let line = el().w_full().h(1.0).fill(app.colors.hairline);
     col().key("header").w_full().child(header).child(line)
 }

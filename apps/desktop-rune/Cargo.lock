@@ -3966,6 +3966,7 @@ dependencies = [
  "t3-cloud",
  "t3-core",
  "t3-documents",
+ "t3-files",
  "t3-markdown",
  "t3-prefs",
  "t3-settings-appearance",

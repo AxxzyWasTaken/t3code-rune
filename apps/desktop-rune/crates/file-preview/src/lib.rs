@@ -6,8 +6,7 @@
 //! from two threads of one project is one draft. [`crate::save::Saves`] decides when a draft is
 //! written; the server's revision check decides whether it may replace what is on disk.
 
-use rune::ScrollSpec;
-use rune::{Cx, El, Tx, col, el};
+use rune::{Cx, El, ScrollSpec, Transition, Tx, col, el, row};
 use t3_core::intent::{Connected, OpenPanel, Panel};
 use t3_core::{App, ThreadRef};
 use t3_store::DetailChanged;
@@ -17,6 +16,7 @@ mod archive;
 mod asset;
 mod database;
 mod editor;
+mod explorer;
 mod find;
 mod header;
 mod kind;
@@ -43,6 +43,7 @@ pub struct Editing(pub ThreadRef);
 
 pub fn register(app: &mut App) {
     app.insert(Files::default());
+    app.get_mut::<Files>().explorer = explorer::Explorer::saved(app);
     app.on::<Connected>(|app, tx, Connected(environment)| {
         let files = app.get_mut::<Files>();
         files.grants.remove(environment);
@@ -60,6 +61,12 @@ pub fn register(app: &mut App) {
                 file.stale = true;
                 file.seen = Some(seen.clone());
             }
+        }
+    });
+    app.on::<t3_files::Refreshed>(|app, _, t3_files::Refreshed(thread)| {
+        let Some(folder) = locate(app, thread, "") else { return };
+        for (key, file) in &mut app.get_mut::<Files>().open {
+            file.stale |= key.environment == folder.environment && key.cwd == folder.cwd;
         }
     });
     app.on::<OpenPanel>(|app, tx, open| {
@@ -87,13 +94,6 @@ pub fn is_pending(app: &App, thread: &ThreadRef, path: &str) -> bool {
     key.and_then(|key| app.get::<Files>().file(&key)).is_some_and(OpenFile::has_draft)
 }
 
-/// Reads the file again. Call it when the person refreshes the files list.
-pub fn refresh(app: &mut App, tx: &mut Tx, thread: &ThreadRef, path: &str) {
-    if let Some(key) = locate(app, thread, path) {
-        write::reload(app, tx, &key);
-    }
-}
-
 /// Saves waiting changes now. Call it when the file's tab closes.
 pub fn flush(app: &mut App, thread: &ThreadRef, path: &str) {
     if let Some(key) = locate(app, thread, path) {
@@ -111,13 +111,6 @@ pub fn panel(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, path: &str) -> El 
         let (key, thread) = (key.clone(), thread.clone());
         handle.update(move |app: &mut App, tx| load::load(app, tx, &key, &thread));
     }
-    let shown = key.clone();
-    // A file that comes back into view may have changed since it was read.
-    let page = page.key(key.id()).on_mount(move |app: &mut App, _| {
-        if let Some(file) = app.get_mut::<Files>().file_mut(&shown) {
-            file.stale |= !file.loading;
-        }
-    });
     let file = files.file(&key);
     let Some(grants) = files.grants.get(&key.environment) else {
         if !app.environments.contains_key(&key.environment) {
@@ -130,15 +123,38 @@ pub fn panel(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, path: &str) -> El 
         let message = t3_prefs::t(app, "This connection cannot read host files.", &[]);
         return page.child(states::failure(app, &key, message, false));
     }
-    let page = page.child(header::view(app, cx, &key, file));
-    let Some(file) = file else { return page.child(states::loading(app)) };
-    editor::settle_reveal(app, cx, &key, file);
-    let text = match &file.content {
-        Content::Text(text) => Some(&**text),
-        _ => None,
+    let header = header::view(app, cx, thread, &key, file);
+    let strips = file.map(|file| states::strips(app, &key, file)).unwrap_or_default();
+    let content = match file {
+        Some(file) => {
+            editor::settle_reveal(app, cx, &key, file);
+            body(app, cx, &key, file)
+        }
+        None => states::loading(app),
     };
+    let (shown, of) = (key.clone(), thread.clone());
+    let content = col()
+        .key(key.id())
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .transition(Transition::none())
+        .on_mount(move |app: &mut App, tx: &mut Tx| {
+            // A file that comes back into view may have changed since it was read.
+            if let Some(file) = app.get_mut::<Files>().file_mut(&shown) {
+                file.stale |= !file.loading;
+            }
+            if !shown.is_host() {
+                t3_files::follow(app, tx, &of, &shown.path);
+            }
+        })
+        .child(content);
+    // Outside the file's own key, so it holds still from one file to the next.
+    let tree = explorer::beside(app, cx, thread, &key);
+    let main = row().key(explorer::ROW).w_full().grow(1.0).min_h(0.0);
+    let main = main.child(content).children(tree);
     let keys = key.clone();
-    page.children(states::strips(app, &key, file, text)).child(body(app, cx, &key, file)).on_key(
+    page.child(header).children(strips).child(main).on_key(
         move |app: &mut App, event, tx: &mut Tx| {
             let has_text = app.get::<Files>().file(&keys).is_some_and(|file| {
                 matches!(file.content, Content::Large(_))

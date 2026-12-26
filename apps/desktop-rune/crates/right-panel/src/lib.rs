@@ -66,21 +66,19 @@ pub fn register(app: &mut App) {
     app.on::<t3_files::PreviewFile>(|app, tx, file| {
         let surface = Surface::File { path: file.path.clone() };
         let (owner, surface) = destination(app, &file.thread, surface);
-        if t3_file_preview::is_pending(app, &file.thread, &file.path) {
-            show(app, tx, &owner, surface);
-        } else {
-            update(app, tx, &owner, |tabs| tabs.preview(surface));
-        }
+        // The outgoing preview may have been edited in another chat sharing this folder.
+        let keep = preview_has_draft(app, &owner);
+        let pending = t3_file_preview::is_pending(app, &file.thread, &file.path);
+        update(app, tx, &owner, |tabs| {
+            if keep {
+                tabs.preview = None;
+            }
+            if pending { tabs.show(surface) } else { tabs.preview(surface) }
+        });
     });
     app.on::<t3_file_preview::Editing>(|app, tx, editing| {
-        let thread = &editing.0;
-        let owner = panel_owner(app, thread).clone();
-        let Some(tabs) = tabs(app, &owner) else { return };
-        let Some(preview) = tabs.preview.as_deref().and_then(|id| tabs.surface(id)) else { return };
-        if preview.source().as_ref().unwrap_or(&owner) == thread
-            && let Some(path) = preview.file()
-            && t3_file_preview::is_pending(app, thread, path)
-        {
+        let owner = panel_owner(app, &editing.0).clone();
+        if preview_has_draft(app, &owner) {
             update(app, tx, &owner, |tabs| tabs.preview = None);
         }
     });
@@ -148,6 +146,17 @@ pub fn register(app: &mut App) {
     for command in ["rightPanel.toggle", "rightPanel.toggleMaximized", "preview.toggle"] {
         keys::only_when(app, command, |app, _| current(app).is_some());
     }
+}
+
+fn preview_has_draft(app: &App, owner: &ThreadRef) -> bool {
+    let Some(tabs) = tabs(app, owner) else { return false };
+    let Some(preview) = tabs.preview.as_deref().and_then(|id| tabs.surface(id)) else {
+        return false;
+    };
+    let source = preview.source();
+    preview.file().is_some_and(|path| {
+        t3_file_preview::is_pending(app, source.as_ref().unwrap_or(owner), path)
+    })
 }
 
 /// Whether the thread's panel is open, docked or as a sheet.

@@ -36,6 +36,7 @@ fn setup(app: &mut App) {
     t3_store::register(app);
     t3_markdown::register(app);
     t3_documents::register(app);
+    t3_files::register(app);
     t3_file_preview::register(app);
     t3_settings_appearance::register(app);
     let light = std::env::var("THEME").is_ok_and(|theme| theme == "light");
@@ -44,6 +45,7 @@ fn setup(app: &mut App) {
     app.on::<intent::AddContext>(|_, _, context| {
         println!("context: {}\n{}", context.label, context.body);
     });
+    app.on::<t3_files::PreviewFile>(|app, _, file| app.get_mut::<Shown>().0 = file.path.clone());
     app.on::<intent::OpenPanel>(|app, _, open| {
         println!("open: {:?}", open.panel);
         if let intent::Panel::File { path, .. } = &open.panel {

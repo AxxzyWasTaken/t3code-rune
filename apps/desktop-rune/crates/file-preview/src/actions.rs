@@ -1,6 +1,6 @@
 //! The buttons at the end of the header.
 
-use rune::{Cx, El, Tx};
+use rune::{El, Tx};
 use t3_core::intent::{OpenPanel, Panel};
 use t3_core::{App, RpcError};
 use t3_prefs::{t, ui_state};
@@ -47,7 +47,7 @@ fn toggle_rendered(app: &mut App, key: &FileKey) {
     }
 }
 
-pub fn buttons(app: &App, _cx: &mut Cx<App>, key: &FileKey, file: Option<&OpenFile>) -> Vec<El> {
+pub fn buttons(app: &App, key: &FileKey, file: Option<&OpenFile>) -> Vec<El> {
     let Some(file) = file else { return Vec::new() };
     let mut buttons = Vec::new();
     let rendered = is_rendered(app, file);
@@ -117,14 +117,6 @@ pub fn buttons(app: &App, _cx: &mut Cx<App>, key: &FileKey, file: Option<&OpenFi
     let of = key.clone();
     let save = tool("save", Icon::Download, t(app, label, &[])).busy(file.saving_copy);
     buttons.push(save.on_press(move |_, tx| save_copy(tx, &of)).build(app));
-    if !key.is_host() {
-        let thread = file.thread.clone();
-        let files = tool("files", Icon::FolderTree, t(app, "Show file explorer", &[]));
-        let files = files.on_press(move |app, tx| {
-            app.emit(tx, OpenPanel { thread: thread.clone(), panel: Panel::Files });
-        });
-        buttons.push(files.build(app));
-    }
     buttons
 }
 

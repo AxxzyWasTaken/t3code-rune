@@ -22,6 +22,11 @@ pub fn edited(app: &mut App, tx: &mut Tx, key: &FileKey) {
     let files = app.get_mut::<Files>();
     if let Some(file) = files.file_mut(key) {
         file.marked = None;
+        // A refresh begun before this edit must not replace the draft or its saved text.
+        if file.loading {
+            file.request += 1;
+            file.loading = false;
+        }
     }
     let quitting = files.quit_deadline.is_some();
     let Some(text) = files.text_mut(key) else { return };
