@@ -11,7 +11,9 @@ Download a package from [Releases](https://github.com/vkpdeveloper/t3code-rune/r
 - **Mac with Apple silicon** - Open the DMG and drag the app to Applications. Builds without a Developer ID may be blocked. If you trust the download, try opening it once, then choose **System Settings > Privacy & Security > Open Anyway**.
 - **Windows x64** - Run the installer. Windows may warn that the publisher is unknown.
 
-Data goes in `~/.t3-code-rune` unless you set `T3CODE_HOME`. The app can handle `t3code://` links. Check your default handler if you also use the official app. Download new versions from Releases.
+The app downloads new versions from Releases by itself and asks you to restart. To turn that off, open **Settings > About > Automatic updates**. Versions before 0.1.3 do not update, so install a newer one by hand once.
+
+Data goes in `~/.t3-code-rune` unless you set `T3CODE_HOME`. The app can handle `t3code://` links. Check your default handler if you also use the official app.
 
 ## Build
 

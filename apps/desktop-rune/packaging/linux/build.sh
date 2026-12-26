@@ -69,9 +69,7 @@ if command -v appimagetool > /dev/null; then
   cp "$APP/usr/share/icons/hicolor/512x512/apps/$ID.png" "$APP/$ID.png"
   ln -s "$ID.png" "$APP/.DirIcon"
   # No version in the name: an update replaces the file under the name it has.
-  NAME=t3-code-rune
-  if [[ $TRACK == rune-nightly ]]; then NAME=t3-code-rune-Nightly; fi
-  FILES+=("$OUT/$NAME-$LINUX_ARCH.AppImage")
+  FILES+=("$OUT/t3-code-rune-$LINUX_ARCH.AppImage")
   ARCH=$LINUX_ARCH appimagetool "$APP" "${FILES[1]}"
 else
   echo "appimagetool not found, no AppImage was built" >&2
