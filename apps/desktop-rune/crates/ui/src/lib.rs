@@ -23,6 +23,7 @@ mod field;
 pub mod font;
 mod icons;
 mod layout;
+mod live_refresh;
 mod look;
 mod menu;
 pub mod motion;
@@ -43,6 +44,7 @@ pub use dialog::*;
 pub use field::*;
 pub use icons::*;
 pub use layout::*;
+pub use live_refresh::{keep_fresh, refresh_page};
 pub use menu::*;
 pub use popover::*;
 pub use qr::*;
@@ -61,6 +63,7 @@ pub use toggles::*;
 pub fn register(app: &mut App) {
     look::apply(app);
     app.insert_per_window::<state::Ui>();
+    live_refresh::register(app);
     app.on::<ModalChanged>(|app, _, _| state::close_all(app));
     app.fill(Slot::Overlay("ui"), look::overlay);
 }
