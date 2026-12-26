@@ -7,6 +7,7 @@ use std::sync::Arc;
 use rune::TextEdit;
 use rune_kit::diff::{Annotation, DiffMode, DiffState, FileDiff, LineRange, LineRef};
 use t3_core::{App, EnvironmentId, Subscription};
+use t3_diff::find::Find;
 use t3_diff::{DiffId, Outline};
 use t3_prefs::{client, ui_state};
 
@@ -117,6 +118,7 @@ pub enum Extra {
 pub struct Code {
     pub id: DiffId,
     pub state: DiffState,
+    pub find: Find,
     /// The host's own version of each file of `state`, in the same order.
     pub files: Vec<File>,
     pub hidden_tests: usize,
@@ -275,6 +277,7 @@ impl Review {
         // Setting files again drops what was unfolded in them, so only do it for a real change.
         if self.code.state.files() != shown {
             self.code.state.set_files(shown);
+            self.code.find.files_changed();
             for (index, file) in files.iter().enumerate() {
                 if let Some((object, text)) = self.code.texts.get(file.path())
                     && *object == file.object

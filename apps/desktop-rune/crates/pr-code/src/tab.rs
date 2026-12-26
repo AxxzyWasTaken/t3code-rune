@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use rune::{Cx, El, KeyEvent, ScrollSpec, Tx, col, el, row, text};
+use rune::{Cx, El, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::diff::{Annotation, DiffRowKind};
 use t3_core::{App, motion};
 use t3_prefs::{t, ui_state};
@@ -24,6 +24,10 @@ const NOTE_START: f32 = 34.0;
 const STEP: usize = 100;
 
 pub fn view(app: &App, cx: &mut Cx<App>, key: &Key) -> El {
+    t3_diff::find::keys(key, page(app, cx, key))
+}
+
+fn page(app: &App, cx: &mut Cx<App>, key: &Key) -> El {
     let id = format!("pr-code-{}-{}", key.environment, key.url);
     let width = cx.layout_size(id.as_str()).map_or_else(|| cx.window_width(), |[width, _]| width);
     let (opened, closed) = (key.clone(), key.clone());
@@ -355,7 +359,7 @@ fn near_threads(review: &Review) -> Vec<&Thread> {
 fn diff(app: &App, cx: &mut Cx<App>, key: &Key, review: &Review) -> El {
     let bodies = Bodies::draw(app, cx, review, &near_threads(review));
     let own = || key.clone();
-    let (get, get_mut, head, note, mark, line, select, fetch, rows, seen, keys) =
+    let (get, get_mut, head, note, mark, line, select, fetch, rows, seen, found) =
         (own(), own(), own(), own(), own(), own(), own(), own(), own(), own(), own());
     let (ask, heads) = (own(), own());
     let can_select = act::can_select(app, key, Place::Code);
@@ -396,7 +400,8 @@ fn diff(app: &App, cx: &mut Cx<App>, key: &Key, review: &Review) -> El {
                 std::mem::replace(&mut review.code.near, near.clone()) != near
             });
             load::load_visible(app, &rows) || moved
-        });
+        })
+        .text_highlights(move |app, file, at| t3_diff::find::marks(app, &found, file, at));
     if can_select {
         view = view
             .on_select(move |app, range, tx| {
@@ -409,11 +414,7 @@ fn diff(app: &App, cx: &mut Cx<App>, key: &Key, review: &Review) -> El {
             });
     }
     let view = view.build(app, &app.kit);
-    col().key("pr-code-diff-area").w_full().h_full().min_h(0.0).child(view).on_key(
-        move |app: &mut App, event: &KeyEvent, tx: &mut Tx| {
-            find_mut(app, &keys).is_some_and(|review| review.code.state.key(event, tx))
-        },
-    )
+    t3_diff::find::area(app, key, view).key("pr-code-diff-area")
 }
 
 /// What sits under a line.

@@ -7,6 +7,7 @@
 mod act;
 mod compose;
 mod drafts;
+mod find;
 mod folds;
 mod guide;
 mod handoff;

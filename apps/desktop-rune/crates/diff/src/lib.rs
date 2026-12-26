@@ -8,6 +8,7 @@ mod card;
 mod comment;
 mod editors;
 mod file;
+pub mod find;
 mod gap;
 mod head;
 mod inline;
