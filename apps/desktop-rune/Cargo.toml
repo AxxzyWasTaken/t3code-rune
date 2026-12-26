@@ -91,9 +91,14 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 
 [profile.release]
+opt-level = "s"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# Keep the renderer, text shaping and codecs optimized for speed.
+[profile.release.package."*"]
+opt-level = 3
 
 [profile.dev]
 debug = "line-tables-only"

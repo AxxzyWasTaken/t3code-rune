@@ -5,11 +5,21 @@ fn load(code: &str) -> Translator {
 }
 
 #[test]
+fn every_bundled_language_has_a_readable_catalog() {
+    for language in LANGUAGES {
+        assert!(!language.messages().is_empty(), "{}", language.code);
+    }
+}
+
+#[test]
 fn english_catalog_keys_are_what_this_computes() {
-    let catalog: HashMap<&str, Value> = serde_json::from_str(LANGUAGES[0].catalog).unwrap();
+    let catalog = LANGUAGES[0].messages();
     let known = catalog
         .iter()
-        .filter(|(key, value)| message::key(&message::from_catalog(value), None) == **key)
+        .filter(|(key, value)| {
+            let value = serde_json::from_str(value.get()).unwrap();
+            message::key(&message::from_catalog(&value), None) == key.as_ref()
+        })
         .count();
     // The rest have a context, which the catalog does not hold, or are elements.
     assert!(known > 9000, "{known} of {}", catalog.len());

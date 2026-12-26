@@ -1,6 +1,14 @@
 use std::{env, path::PathBuf, process::Command};
 
 fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+    // Ubuntu 24.04 supports RELR, so the loader can relocate the app's pointers
+    // from compact bitmaps instead of a 24-byte ELF entry for every pointer.
+    if env::var("TARGET").as_deref() == Ok("x86_64-unknown-linux-gnu")
+        && env::var("PROFILE").as_deref() == Ok("release")
+    {
+        println!("cargo:rustc-link-arg-bin=t3code=-Wl,-z,pack-relative-relocs");
+    }
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }

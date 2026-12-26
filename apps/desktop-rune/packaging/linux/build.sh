@@ -59,7 +59,7 @@ HOOK
 done
 chmod -R u=rwX,go=rX "$DEB"
 FILES=("$OUT/t3-code-rune-$VERSION-$DEB_ARCH.deb")
-dpkg-deb --root-owner-group --build "$DEB" "${FILES[0]}"
+dpkg-deb -Zxz -z9 --root-owner-group --build "$DEB" "${FILES[0]}"
 
 if command -v appimagetool > /dev/null; then
   APP=$WORK/AppDir
@@ -70,7 +70,9 @@ if command -v appimagetool > /dev/null; then
   ln -s "$ID.png" "$APP/.DirIcon"
   # No version in the name: an update replaces the file under the name it has.
   FILES+=("$OUT/t3-code-rune-$LINUX_ARCH.AppImage")
-  ARCH=$LINUX_ARCH appimagetool "$APP" "${FILES[1]}"
+  ARCH=$LINUX_ARCH appimagetool --comp zstd \
+    --mksquashfs-opt -b --mksquashfs-opt 1M \
+    --mksquashfs-opt -Xcompression-level --mksquashfs-opt 19 "$APP" "${FILES[1]}"
 else
   echo "appimagetool not found, no AppImage was built" >&2
 fi

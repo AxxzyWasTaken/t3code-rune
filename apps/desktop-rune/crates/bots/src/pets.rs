@@ -160,7 +160,7 @@ fn find<'a>(library: Option<&'a PetLibrary>, pet: &str, motion: &str) -> Option<
         let index = place(&own.states, motion).or_else(|| place(&own.states, near)).unwrap_or(0);
         return Some(Drawn { own: Some(&own.sheet), index, count: own.states.len().max(1) });
     }
-    t3_pets::sheet_png(pet)?;
+    t3_pets::sheet_bytes(pet)?;
     if let Some(index) = STATES.iter().position(|it| *it == motion) {
         return Some(Drawn { own: None, index, count: STATES.len() });
     }
@@ -190,7 +190,7 @@ fn built_in(app: &App, pet: &str, size: f32) -> Option<Image> {
     let cache = cache.get_or_insert_with(|| {
         ImageCache::new(Arc::new(move || handle.update(|_: &mut App, tx: &mut Tx| tx.instant())))
     });
-    let image = cache.load_scaled(t3_pets::sheet_png(name)?, sheet_side(size), 2.0);
+    let image = cache.load_scaled(t3_pets::sheet_bytes(name)?, sheet_side(size), 2.0);
     sheets.images.borrow_mut().insert(slot, image.clone());
     image.is_ready().then_some(image)
 }

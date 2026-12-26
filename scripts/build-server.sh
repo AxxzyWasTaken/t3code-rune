@@ -32,7 +32,12 @@ mkdir ../runtime
 node scripts/stage.mjs ../runtime prepare
 (cd ../runtime && vp install --prod --no-frozen-lockfile)
 node scripts/stage.mjs ../runtime finish
+node "$root/scripts/compress-office.mjs" ../runtime/apps/server/dist
 cd ..
+if [[ ${TARGET_PLATFORM:-$(node -p process.platform)} == linux ]]; then
+  # The official Linux binary includes debug symbols. Keep the dynamic exports for addons.
+  strip --strip-unneeded runtime/node
+fi
 if [[ -L "$root/server" || ( -e "$root/server" && ! -f "$root/server/.bundled" ) ]]; then
   echo "Move the existing server directory first." >&2
   exit 1

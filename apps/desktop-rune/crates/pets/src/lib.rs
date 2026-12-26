@@ -18,7 +18,7 @@ mod talk;
 mod view;
 mod wire;
 
-pub use sheets::{portrait, sheet_png};
+pub use sheets::{portrait, sheet_bytes};
 pub use speech::in_quiet_hours;
 
 use rune::Tx;
