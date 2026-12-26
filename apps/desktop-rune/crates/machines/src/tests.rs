@@ -132,17 +132,18 @@ fn a_machine_that_is_gone_stays_offline_while_the_server_retries() {
 }
 
 #[test]
-fn permissions_come_from_the_scopes_a_session_has() {
-    let parent = Some("orchestration:operate");
-    let older = json!({ "authenticated": true, "auth": {}, "scopes": ["orchestration:operate"] });
-    assert!(grants(&older, "settings:write", parent));
-    let current = json!({ "authenticated": true, "auth": { "serverUpdateScope": "x" },
-        "scopes": ["orchestration:operate"] });
-    assert!(!grants(&current, "settings:write", parent));
-    assert!(grants(&current, "orchestration:operate", None));
-    let narrowed = json!({ "authenticated": true, "permissions": [],
-        "scopes": ["orchestration:operate"] });
-    assert!(!grants(&narrowed, "orchestration:operate", None));
+fn machine_actions_follow_the_current_sessions_permissions() {
+    use t3_settings_connections::set_demo_permissions;
+
+    let mut app = t3_core::App::default();
+    assert_eq!(grants(&app, "home"), Default::default());
+    set_demo_permissions(&mut app, "home", &["orchestration:operate"]);
+    assert!(grants(&app, "home").operate);
+    assert!(!grants(&app, "home").change_settings);
+    assert!(!grants(&app, "other").operate);
+    set_demo_permissions(&mut app, "home", &["settings:write"]);
+    assert!(grants(&app, "home").change_settings);
+    assert!(!grants(&app, "home").operate);
 }
 
 #[test]

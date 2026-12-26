@@ -9,7 +9,7 @@ use std::time::Duration;
 use rune::Tx;
 use serde_json::{Value, json};
 use t3_core::{App, RpcError, ThreadRef};
-use t3_machines::live::Machines;
+use t3_machines::live::grants;
 use t3_prefs::server::{self, WorktreeCleanup};
 use t3_prefs::t;
 use t3_store::{Done, Store};
@@ -69,7 +69,7 @@ fn deletable(app: &App, thread: &ThreadRef) -> Option<Worktree> {
     let row = store.thread(thread)?;
     let path = row.worktree_path.as_deref()?.trim();
     let project = store.project(&thread.environment, &row.project_id)?;
-    let allowed = app.get::<Machines>().grants(&thread.environment).source_control;
+    let allowed = grants(app, &thread.environment).source_control;
     if path.is_empty()
         || !allowed
         || server::is_scratch(app, &thread.environment, &project.workspace_root)

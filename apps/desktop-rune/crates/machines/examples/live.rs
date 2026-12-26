@@ -32,6 +32,7 @@ fn main() -> Result<(), Error> {
     t3_ui::register(&mut rt.state);
     t3_prefs::register_in(&mut rt.state, &folder);
     t3_store::register(&mut rt.state);
+    t3_settings_connections::register(&mut rt.state);
     t3_machines::register(&mut rt.state);
     let environment = Environment {
         label: "Test".into(),
@@ -65,7 +66,7 @@ fn main() -> Result<(), Error> {
                 )
             })
             .collect();
-        let seen = format!("{seen:?} {:?}", machines.grants(&home));
+        let seen = format!("{seen:?} {:?}", t3_machines::live::grants(&rt.state, &home));
         if seen != last {
             println!("{:>5} ms  {seen}", started.elapsed().as_millis());
             last = seen;

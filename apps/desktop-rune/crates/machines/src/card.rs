@@ -123,7 +123,7 @@ fn heading(app: &App, machine: &Machine) -> El {
 fn options(app: &App, machine: &Machine) -> Option<El> {
     let entry = &machine.entry;
     let id = entry.card.as_ref()?.id.clone();
-    let may = app.get::<Machines>().grants(&entry.environment).change_settings;
+    let may = crate::live::grants(app, &entry.environment).change_settings;
     if entry.kind != EntryKind::Ssh || entry.via.is_some() || !may {
         return None;
     }

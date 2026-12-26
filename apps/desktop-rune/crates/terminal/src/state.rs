@@ -73,8 +73,12 @@ pub struct Terminals {
 }
 
 /// One server's list of terminals.
+#[derive(Default)]
 struct Feed {
-    _stream: Option<Subscription>,
+    connection: u64,
+    stream: Option<Subscription>,
+    /// Keep the old list for layout until a fresh snapshot tells us which shells are idle.
+    fresh: bool,
     manager: Option<String>,
     terminals: HashMap<Key, Summary>,
 }
@@ -168,29 +172,33 @@ fn reconcile(app: &mut App, thread: &ThreadRef, before: &HashSet<Key>) {
 
 /// Follows a server's list of terminals.
 pub fn connect(app: &mut App, environment: &EnvironmentId) {
-    let for_events = environment.clone();
-    let stream = app.subscribe(
-        environment,
-        "subscribeTerminalMetadata",
-        json!({}),
-        move |app, _: &mut Tx, event| {
-            if let StreamEvent::Values(values) = event {
-                values.iter().for_each(|value| heard(app, &for_events, value));
+    let feed = app.get_mut::<Terminals>().feeds.entry(environment.clone()).or_default();
+    feed.fresh = false;
+    feed.connection += 1;
+    let connection = feed.connection;
+    let id = environment.clone();
+    let hear = move |app: &mut App, tx: &mut Tx, event| {
+        let feed = app.get_mut::<Terminals>().feeds.get_mut(&id);
+        let Some(feed) = feed.filter(|feed| feed.connection == connection) else { return };
+        match event {
+            StreamEvent::Values(values) => {
+                values.iter().for_each(|value| heard(app, &id, value));
             }
-        },
-    );
-    let feeds = &mut app.get_mut::<Terminals>().feeds;
-    let feed = feeds.entry(environment.clone()).or_insert_with(|| Feed {
-        _stream: None,
-        manager: None,
-        terminals: HashMap::new(),
-    });
-    feed._stream = stream;
+            StreamEvent::End(_) => feed.fresh = false,
+        }
+        tx.animated();
+    };
+    let stream = app.subscribe(environment, "subscribeTerminalMetadata", json!({}), hear);
+    if let Some(feed) = app.get_mut::<Terminals>().feeds.get_mut(environment) {
+        feed.stream = stream;
+    }
 }
 
 pub fn disconnect(app: &mut App, environment: &str) {
     if let Some(feed) = app.get_mut::<Terminals>().feeds.get_mut(environment) {
-        feed._stream = None;
+        feed.connection += 1;
+        feed.stream = None;
+        feed.fresh = false;
     }
 }
 
@@ -209,15 +217,17 @@ fn summary(environment: &EnvironmentId, value: &Value) -> Option<(Key, Summary)>
 fn heard(app: &mut App, environment: &EnvironmentId, event: &Value) {
     let terminals = app.get_mut::<Terminals>();
     let Some(feed) = terminals.feeds.get_mut(environment) else { return };
-    let mut before: HashSet<Key> = feed.terminals.keys().cloned().collect();
+    let before;
     let mut threads: HashSet<ThreadRef> = HashSet::new();
     match event.get("type").and_then(Value::as_str) {
         Some("snapshot") => {
             let manager = event.get("managerId").and_then(Value::as_str).map(str::to_owned);
             if manager != feed.manager {
                 // A restarted server forgot its shells. The next attach starts them again.
-                before.clear();
+                before = HashSet::new();
                 feed.manager = manager;
+            } else {
+                before = feed.terminals.keys().cloned().collect();
             }
             let listed = event.get("terminals").and_then(Value::as_array);
             let listed = listed.into_iter().flatten();
@@ -225,17 +235,23 @@ fn heard(app: &mut App, environment: &EnvironmentId, event: &Value) {
                 listed.filter_map(|value| summary(environment, value)).collect();
             threads.extend(feed.terminals.keys().chain(fresh.keys()).map(|k| k.thread.clone()));
             feed.terminals = fresh;
+            feed.fresh = true;
         }
         Some("upsert") => {
             let found = event.get("terminal").and_then(|value| summary(environment, value));
             let Some((key, summary)) = found else { return };
-            if !feed.terminals.contains_key(&key) {
-                threads.insert(key.thread.clone());
+            // A prompt or busy-state change does not alter the layout.
+            if let Some(current) = feed.terminals.get_mut(&key) {
+                *current = summary;
+                return;
             }
+            before = feed.terminals.keys().cloned().collect();
+            threads.insert(key.thread.clone());
             feed.terminals.insert(key, summary);
         }
         Some("remove") => {
             let Some((key, _)) = summary(environment, event) else { return };
+            before = feed.terminals.keys().cloned().collect();
             feed.terminals.remove(&key);
             terminals.closing.remove(&key);
             threads.insert(key.thread);
@@ -277,6 +293,53 @@ fn number(id: &str) -> Option<u32> {
     id.strip_prefix("term-").or_else(|| id.strip_prefix("terminal-"))?.parse().ok()
 }
 
+fn current_feed<'a>(app: &'a App, thread: &ThreadRef) -> Option<&'a Feed> {
+    let feed = app.try_get::<Terminals>()?.feeds.get(&thread.environment)?;
+    feed.fresh.then_some(feed)
+}
+
+/// Whether a terminal is running a subprocess according to the latest metadata.
+pub fn is_busy(app: &App, thread: &ThreadRef, id: &Arc<str>) -> bool {
+    let Some(feed) = current_feed(app, thread) else { return false };
+    let key = Key { thread: thread.clone(), id: id.clone() };
+    feed.terminals.get(&key).is_some_and(|summary| summary.busy)
+}
+
+/// Reuse an idle shell unless the script needs a dedicated one. Until a fresh snapshot
+/// arrives, always choose a new id rather than risk interrupting a running command.
+pub fn script_terminal(app: &App, thread: &ThreadRef, dedicated: bool) -> Arc<str> {
+    let Some(feed) = current_feed(app, thread) else {
+        return format!("term-1-{}", t3_store::new_id()).into();
+    };
+    let mut taken = HashSet::new();
+    let mut idle = None;
+    let closing = &app.get::<Terminals>().closing;
+    for (key, terminal) in &feed.terminals {
+        if key.thread != *thread {
+            continue;
+        }
+        // Both term-3 and terminal-3-<uuid> occupy number 3.
+        let id = &key.id;
+        let Some(rest) = id.strip_prefix("term-").or_else(|| id.strip_prefix("terminal-")) else {
+            continue;
+        };
+        let Some(n) = rest.split('-').next().and_then(|s| s.parse::<u32>().ok()) else { continue };
+        taken.insert(n);
+        if !terminal.busy
+            && !dedicated
+            && !closing.contains(key)
+            && idle.is_none_or(|best| (n, id) < best)
+        {
+            idle = Some((n, id));
+        }
+    }
+    if let Some((_, id)) = idle {
+        return id.clone();
+    }
+    let free = (1..).find(|n| !taken.contains(n)).unwrap_or(1);
+    format!("term-{free}").into()
+}
+
 /// What runs in the terminal, or its number while it waits at a prompt.
 pub fn label(app: &App, key: &Key) -> String {
     let summary = app
@@ -315,4 +378,56 @@ pub fn folder(app: &App, key: &Key) -> Option<String> {
 
 pub fn key(place: &Place, id: &str) -> Key {
     Key { thread: place.thread.clone(), id: Arc::from(id) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scripts_use_only_a_current_terminal_snapshot_for_their_thread() {
+        let mut app = App::default();
+        app.insert(Terminals::default());
+        let thread = ThreadRef { environment: "local".into(), thread: "a".into() };
+        let env = &thread.environment;
+        connect(&mut app, env);
+        assert!(script_terminal(&app, &thread, false).starts_with("term-1-"));
+
+        heard(
+            &mut app,
+            env,
+            &json!({ "type": "snapshot", "terminals": [
+                { "threadId": "a", "terminalId": "term-1", "hasRunningSubprocess": true },
+                { "threadId": "b", "terminalId": "term-2" },
+            ] }),
+        );
+        assert!(is_busy(&app, &thread, &"term-1".into()));
+        assert_eq!(&*script_terminal(&app, &thread, false), "term-2");
+        heard(
+            &mut app,
+            env,
+            &json!({ "type": "upsert", "terminal": {
+                "threadId": "a", "terminalId": "terminal-2-0af3", "hasRunningSubprocess": false
+            }}),
+        );
+        assert_eq!(&*script_terminal(&app, &thread, false), "terminal-2-0af3");
+        assert_eq!(&*script_terminal(&app, &thread, true), "term-3");
+        heard(&mut app, env, &json!({ "type": "remove", "threadId": "a", "terminalId": "term-1" }));
+        assert_eq!(&*script_terminal(&app, &thread, true), "term-1");
+
+        heard(
+            &mut app,
+            env,
+            &json!({ "type": "upsert", "terminal": {
+                "threadId": "a", "terminalId": "terminal-2-0af3", "hasRunningSubprocess": true
+            }}),
+        );
+        assert!(is_busy(&app, &thread, &"terminal-2-0af3".into()));
+        assert_eq!(&*script_terminal(&app, &thread, false), "term-1");
+
+        disconnect(&mut app, env);
+        assert!(script_terminal(&app, &thread, false).starts_with("term-1-"));
+        connect(&mut app, env);
+        assert!(script_terminal(&app, &thread, false).starts_with("term-1-"));
+    }
 }

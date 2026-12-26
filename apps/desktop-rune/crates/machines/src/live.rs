@@ -8,7 +8,6 @@ use std::time::Duration;
 use rune::Tx;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use t3_cloud::Signer;
 use t3_core::intent::{Connected, Disconnected};
 use t3_core::{App, EnvironmentId, RpcError, StreamEvent, Subscription};
 use t3_prefs::{now_ms, server};
@@ -86,7 +85,6 @@ struct Server {
     /// Links as this following has them, with nothing from before.
     incoming_links: Vec<Linked>,
     host: Host,
-    grants: Grants,
 }
 
 /// The server's own reading of its machine, asked for only where no agent reports.
@@ -111,10 +109,6 @@ pub struct Grants {
 impl Machines {
     pub fn machine(&self, key: &str) -> Option<&Arc<Machine>> {
         self.groups.iter().find(|machine| machine.entry.key == key)
-    }
-
-    pub fn grants(&self, environment: &str) -> Grants {
-        self.servers.get(environment).map(|server| server.grants).unwrap_or_default()
     }
 
     pub(crate) fn linked_from(&self, environment: &str) -> impl Iterator<Item = &str> {
@@ -211,48 +205,22 @@ fn wait_for_window(app: &App) {
 
 fn meet(app: &mut App, environment: &EnvironmentId) {
     let Some(known) = app.environments.get(environment) else { return };
-    let (label, base) = (known.label.clone(), known.http_base.clone());
-    let signer = t3_cloud::signer(app, environment);
+    let label = known.label.clone();
     let server = app.get_mut::<Machines>().servers.entry(environment.clone()).or_default();
     server.label = label;
     server.connected = true;
-    server.grants = Grants::default();
-    let (Some(signer), Some(handle)) = (signer, app.handle.clone()) else { return };
-    let environment = environment.clone();
-    std::thread::spawn(move || {
-        let Ok(grants) = read_grants(&base, &signer) else { return };
-        handle.update(move |app: &mut App, _: &mut Tx| {
-            if let Some(server) = app.get_mut::<Machines>().servers.get_mut(&environment) {
-                server.grants = grants;
-            }
-        });
-    });
 }
 
-fn read_grants(base: &str, signer: &Signer) -> Result<Grants, ureq::Error> {
-    let ask = ureq::get(format!("{}/api/auth/session", base.trim_end_matches('/')));
-    let session: Value = signer.sign(ask).call()?.body_mut().read_json()?;
-    Ok(Grants {
-        change_settings: grants(&session, "settings:write", Some("orchestration:operate")),
-        operate: grants(&session, "orchestration:operate", None),
-        source_control: grants(&session, "source-control:write", Some("orchestration:operate")),
-    })
-}
-
-/// `parent` is the wider permission that covered this one on servers that did not have it yet.
-pub(crate) fn grants(session: &Value, scope: &str, parent: Option<&str>) -> bool {
-    let has = |list: &Value, scope: &str| {
-        list.as_array().is_some_and(|list| list.iter().any(|it| it == scope))
-    };
-    if session["authenticated"] != true {
-        return false;
+/// The access settings already follow this session, including changes to legacy scopes.
+/// Keep actions disabled until the session grants them.
+pub fn grants(app: &App, environment: &str) -> Grants {
+    let allowed =
+        |scope| t3_settings_connections::permission(app, environment, scope) == Some(true);
+    Grants {
+        change_settings: allowed("settings:write"),
+        operate: allowed("orchestration:operate"),
+        source_control: allowed("source-control:write"),
     }
-    if session["permissions"].is_array() {
-        return has(&session["permissions"], scope);
-    }
-    let is_current = session["auth"]["serverUpdateScope"].is_string();
-    has(&session["scopes"], scope)
-        || (!is_current && parent.is_some_and(|parent| has(&session["scopes"], parent)))
 }
 
 fn unfollow(server: &mut Server) {
@@ -546,12 +514,16 @@ pub fn feed(
     events: Vec<Value>,
     linked: Vec<Value>,
 ) {
+    t3_settings_connections::set_demo_permissions(
+        app,
+        environment,
+        &["settings:write", "orchestration:operate"],
+    );
     let machines = app.get_mut::<Machines>();
     machines.showing = true;
     let server = machines.servers.entry(environment.into()).or_default();
     server.label = label.into();
     server.connected = true;
-    server.grants = Grants { change_settings: true, operate: true, source_control: true };
     hear_machines(server, StreamEvent::Values(events));
     hear_linked(server, StreamEvent::Values(linked));
     refresh(app, tx);

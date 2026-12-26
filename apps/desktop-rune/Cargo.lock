@@ -4121,7 +4121,6 @@ dependencies = [
  "t3-sidebar-chrome",
  "t3-store",
  "t3-ui",
- "ureq",
 ]
 
 [[package]]
