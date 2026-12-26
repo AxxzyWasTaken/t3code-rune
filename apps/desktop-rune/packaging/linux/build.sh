@@ -59,7 +59,7 @@ HOOK
 done
 chmod -R u=rwX,go=rX "$DEB"
 FILES=("$OUT/t3-code-rune-$VERSION-$DEB_ARCH.deb")
-dpkg-deb --root-owner-group --build "$DEB" "${FILES[0]}"
+dpkg-deb -Zzstd -z10 --root-owner-group --build "$DEB" "${FILES[0]}"
 
 if command -v appimagetool > /dev/null; then
   APP=$WORK/AppDir
