@@ -365,6 +365,28 @@ fn basics(me: &mut Person) -> Result<(), Error> {
     me.picture("bracketed")?;
     me.write("\n")?;
     me.file("a bracketed paste runs once it is entered", "pasted.txt", "two\n")?;
+
+    me.write("clear; echo pick me\n")?;
+    me.pause(0.4)?;
+    me.press(Key::Command('a'), CTRL_SHIFT)?;
+    me.press(Key::Command('c'), CTRL)?;
+    let copied = me.clipboard.clone();
+    me.wait("Control+C copies a selection", 3, |_| {
+        copied.text().is_some_and(|text| text.contains("pick me"))
+    })?;
+    me.write("sleep 100\n")?;
+    me.pause(0.3)?;
+    me.press(Key::Command('c'), CTRL)?;
+    me.write("echo $? > again.txt\n")?;
+    me.file("Control+C stops a program with nothing selected", "again.txt", "130\n")?;
+
+    me.window.runtime_mut().set_key_platform(rune::KeyPlatform::Windows);
+    me.clipboard.set_text("echo three > windows.txt");
+    me.press(Key::Command('v'), CTRL)?;
+    me.window.runtime_mut().set_key_platform(rune::KeyPlatform::Linux);
+    me.pause(0.4)?;
+    me.write("\n")?;
+    me.file("Control+V pastes on Windows", "windows.txt", "three\n")?;
     Ok(())
 }
 
