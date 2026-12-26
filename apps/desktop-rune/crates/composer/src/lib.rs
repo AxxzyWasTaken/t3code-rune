@@ -43,6 +43,7 @@ use draft::Draft;
 pub use offline::Away;
 pub use reply::{lead, reply_to};
 pub use saved::save_all as save_drafts;
+pub use send::send_apart;
 pub use stop::{is_stopping, stop_background};
 pub use unsent::{Unsent, discard_unsent, unsent};
 pub use view::{drop_target, embedded};

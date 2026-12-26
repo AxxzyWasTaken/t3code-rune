@@ -14,6 +14,7 @@ mod frames;
 mod history;
 mod keyboard;
 mod live;
+mod note;
 mod overlays;
 mod pages;
 #[doc(hidden)]
@@ -32,9 +33,11 @@ use t3_core::intent::{Connected, Disconnected, OpenPanel, Panel};
 use t3_core::{App, ThreadRef};
 use t3_prefs::keys;
 
+pub use annotate::{NoteTools, Written, comment, comment_mut, connect_notes};
 pub use float::{FloatRequested, Revealed, float, float_current, panel_closed, view as floating};
 use state::{Browser, browser};
-pub use state::{PageClosed, is_incognito, reopen, select_tab, start_tab};
+pub use state::{PageClosed, is_incognito, reopen};
+pub use state::{select_tab, start_tab};
 
 #[cfg(any(target_os = "macos", windows))]
 pub use web_tabs::clear_profile;

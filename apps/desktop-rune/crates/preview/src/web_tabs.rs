@@ -305,6 +305,11 @@ fn hear(app: &mut App, tx: &mut Tx, thread: &ThreadRef, tab: &TabId, event: Even
                 annotate::pictured(app, tx, png);
             }
         }
+        Event::Picked(request, found) => {
+            if browser.shown.as_ref() == Some(thread) && browser.web.shown.as_ref() == Some(tab) {
+                annotate::picked(app, tx, &request, found.as_ref());
+            }
+        }
         Event::Key(event) => {
             if let Some(on_key) = app.on_key {
                 on_key(app, &event, tx);

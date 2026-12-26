@@ -1,5 +1,6 @@
 //! Sending: to a thread, to a new one, or to several at once.
 
+mod apart;
 mod tag;
 
 use std::time::Duration;
@@ -16,6 +17,8 @@ use t3_store::{
     Attachment, Id, ItemBody, NewMessage, NewThread, SendMode, Status, Store, Workspace, new_id,
 };
 use t3_ui::{Toast, after, toast};
+
+pub use apart::send_apart;
 
 use crate::draft::Draft;
 use crate::{Composer, balance, dictation, home, input, limits, queued, reply, stop};

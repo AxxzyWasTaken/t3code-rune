@@ -7,6 +7,7 @@
 mod events;
 mod host;
 mod input;
+mod pick;
 mod popup;
 
 use std::cell::{Cell, RefCell};

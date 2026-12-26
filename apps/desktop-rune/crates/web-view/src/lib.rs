@@ -167,6 +167,9 @@ pub enum Event {
     Found(bool),
     /// The PNG [`WebView::take_picture`] asked for. `None` when the page could not be drawn.
     Picture(Arc<str>, Option<Vec<u8>>),
+    /// What [`WebView::pick`] found: `tag`, `label`, `selector`, `html`, `styles` and `rect`, the
+    /// last as left, top, width and height.
+    Picked(Arc<str>, Option<Value>),
 }
 
 /// A window a page opened, waiting to be shown. It closes if nobody does.
@@ -321,6 +324,12 @@ impl WebView {
         self.page.take_picture(request);
     }
 
+    /// Finds the element at a point, in the page's own pixels. Answers with [`Event::Picked`].
+    pub fn pick(&self, request: Arc<str>, [x, y]: [f32; 2]) {
+        let script = include_str!("pick.js").trim_end().trim_end_matches(';');
+        self.page.evaluate(request, &format!("({script})({x}, {y})"));
+    }
+
     pub fn focus(&self) {
         self.page.focus();
     }
@@ -398,6 +407,12 @@ fn origin(url: &str) -> Option<String> {
 fn read_note(note: &str) -> Option<(String, Value)> {
     let mut note: Value = serde_json::from_str(note).ok()?;
     Some((note["kind"].as_str()?.to_owned(), note["data"].take()))
+}
+
+/// The answer to [`WebView::pick`], from the text its script gave back.
+fn picked(request: Arc<str>, answer: Option<String>) -> Event {
+    let found = answer.and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    Event::Picked(request, found.filter(Value::is_object))
 }
 
 fn selected_text(data: &Value) -> Option<&str> {

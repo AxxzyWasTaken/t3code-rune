@@ -4463,6 +4463,7 @@ dependencies = [
  "t3-requests",
  "t3-rpc",
  "t3-settings-appearance",
+ "t3-settings-system",
  "t3-sidebar-chrome",
  "t3-store",
  "t3-terminal",

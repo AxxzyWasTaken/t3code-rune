@@ -433,6 +433,7 @@ fn hear(app: &mut App, tx: &mut Tx, key: &str, event: Event) {
         | Event::OpenElsewhere(_)
         | Event::Popup(_)
         | Event::Closed
+        | Event::Picked(..)
         | Event::Downloaded(_)
         | Event::DownloadFailed(_)
         | Event::Found(_)

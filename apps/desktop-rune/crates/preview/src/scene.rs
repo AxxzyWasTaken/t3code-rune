@@ -112,9 +112,9 @@ pub fn close_find(app: &mut App) {
     web_tabs::close_find(app);
 }
 
-/// Marks a part of the page, as dragging over it does.
-pub fn mark(app: &mut App, tx: &mut Tx, from: [f32; 2], to: [f32; 2]) {
-    annotate::mark_for_scene(app, tx, from, to);
+/// Marks parts of the page and draws on it, as dragging over it does.
+pub fn mark(app: &mut App, tx: &mut Tx, regions: Vec<[f32; 4]>, strokes: Vec<Vec<[f32; 2]>>) {
+    annotate::mark_for_scene(app, tx, regions, strokes);
 }
 
 pub fn unmark(app: &mut App) {

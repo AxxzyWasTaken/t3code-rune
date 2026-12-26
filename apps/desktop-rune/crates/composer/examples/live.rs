@@ -46,6 +46,7 @@ impl Run {
                 t3_store::open_thread(app, thread);
             }
         });
+        t3_machines::register(state);
         t3_branch::register(state);
         t3_composer_menus::register(state);
         t3_model_picker::register(state);
@@ -249,6 +250,23 @@ fn run(url: &str, token: &str, folder: &Path) -> Result<(), Error> {
     })?;
     let of = thread.clone();
     run.wait("the agent runs", move |app| Run::status(app, &of) == Some(Status::Running))?;
+
+    println!("a note made on a page");
+    run.write("Half a thought");
+    let (of, page) = (thread.clone(), folder.join("page.png"));
+    std::fs::write(&page, DOT)?;
+    run.update(move |app, tx| {
+        let (label, body) = ("Make it red".into(), "Targets: 1 marked region".into());
+        t3_composer::send_apart(app, tx, &of, label, body, page);
+    });
+    let of = thread.clone();
+    run.wait("the server has the note and its picture", move |app| {
+        let sent = Run::messages(app, &of);
+        sent.iter().any(|(text, files)| text.starts_with("[Make it red](") && *files == 1)
+    })?;
+    say(run.written() == "Half a thought", "what was being written stays")?;
+    let of = thread.clone();
+    run.update(move |app, tx| t3_composer::set_text(app, tx, &of, ""));
 
     println!("while it runs");
     say(run.shows("Stop generation"), "Stop is offered")?;

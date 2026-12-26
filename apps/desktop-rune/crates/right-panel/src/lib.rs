@@ -5,6 +5,7 @@ mod add;
 mod drag;
 mod frame;
 mod linked;
+mod page_notes;
 mod reopen;
 mod state;
 mod subagents;
@@ -57,6 +58,7 @@ pub fn register(app: &mut App) {
     app.insert(RightPanel { threads, width });
     app.insert_per_window::<Shown>();
     reopen::register(app);
+    page_notes::register(app);
     app.fill(Slot::RightPanel, frame::docked);
     app.fill(Slot::Overlay("right-panel"), frame::sheet);
     app.on::<OpenPanel>(|app, tx, open| {

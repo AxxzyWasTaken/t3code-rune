@@ -20,6 +20,7 @@ t3-diff = { path = "../diff" }
 t3-files = { path = "../files" }
 t3-file-preview = { path = "../file-preview" }
 t3-preview = { path = "../preview" }
+t3-settings-system = { path = "../settings-system" }
 t3-device = { path = "../device" }
 t3-terminal = { path = "../terminal" }
 t3-pr-detail = { path = "../pr-detail" }

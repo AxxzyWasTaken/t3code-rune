@@ -34,7 +34,7 @@ use rune::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use rune::{El, NativeView};
 
 use crate::{
-    Browser, Content, Emit, Event, Framed, Popup, Profile, Stored, WantsKey, origin, rules,
+    Browser, Content, Emit, Event, Framed, Popup, Profile, Stored, WantsKey, origin, picked, rules,
 };
 use delegate::Delegate;
 use view::PageView;
@@ -222,6 +222,26 @@ impl Page {
                 None,
                 &our_world(mtm),
                 None,
+            );
+        }
+    }
+
+    /// Like [`Self::run`], for a script that gives back text.
+    pub fn evaluate(&self, request: std::sync::Arc<str>, script: &str) {
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        let shared = Rc::clone(&self.shared);
+        let done = RcBlock::new(move |answer: *mut AnyObject, _: *mut NSError| {
+            // SAFETY: WebKit passes a live object or null.
+            let answer = unsafe { answer.as_ref() }.and_then(|it| it.downcast_ref::<NSString>());
+            shared.tell(picked(request.clone(), answer.map(NSString::to_string)));
+        });
+        // SAFETY: plain call on a live object, on the main thread.
+        unsafe {
+            self.view.evaluateJavaScript_inFrame_inContentWorld_completionHandler(
+                &NSString::from_str(script),
+                None,
+                &our_world(mtm),
+                Some(&done),
             );
         }
     }

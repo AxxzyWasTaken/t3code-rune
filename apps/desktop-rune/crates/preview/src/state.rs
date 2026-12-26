@@ -37,6 +37,8 @@ pub struct Browser {
     pub address: TextEdit,
     pub device: DeviceFields,
     pub annotation: Option<Annotation>,
+    /// The note last seen open, whose recording ends with it.
+    pub noted: Option<t3_store::Id>,
     pub recording: Option<Recording>,
     pub reply: Reply,
     pub error_details: bool,
@@ -381,6 +383,7 @@ pub fn sync(app: &mut App, tx: &mut Tx) {
         }
     }
     web_tabs::settle(app);
+    crate::annotate::settle(app);
     if !browser(app).address.focused {
         reset_address(app);
     }
@@ -738,41 +741,6 @@ mod tests {
         assert!(browser(&app).address.text.is_empty());
     }
 
-    #[cfg(not(target_os = "macos"))]
-    #[test]
-    fn a_closed_page_opens_again_as_it_was() {
-        struct Heard(Vec<PageClosed>);
-        t3_web_view::pretend();
-        let mut app = App::default();
-        let tx = &mut Tx::default();
-        let dir = std::env::temp_dir().join(&*t3_store::new_id());
-        t3_store::register(&mut app);
-        t3_prefs::register_in(&mut app, &dir);
-        crate::register(&mut app);
-        app.insert(Heard(Vec::new()));
-        app.on::<PageClosed>(|app, _, closed| {
-            let PageClosed { thread, page } = closed;
-            let closed = PageClosed { thread: thread.clone(), page: page.clone() };
-            app.get_mut::<Heard>().0.push(closed);
-        });
-        let thread = ThreadRef { environment: "local".into(), thread: "one".into() };
-        crate::scene::own(&mut app, thread.environment.clone());
-        browser_mut(&mut app).shown = Some(thread.clone());
-        open(&mut app, tx, &thread, "https://example.org/", Some("work".into()));
-        adjust(&mut app, json!({ "zoomFactor": 1.5 }));
-        let tab = browser(&app).tab().unwrap().tab_id.clone();
-        close(&mut app, tx, &tab);
-        assert!(browser(&app).tab().is_none());
-
-        let closed = app.get_mut::<Heard>().0.pop().unwrap();
-        let saved = serde_json::to_value(&closed.page).unwrap();
-        let page = Session::deserialize(saved).unwrap();
-        reopen(&mut app, tx, &closed.thread, page, |_, _| unreachable!());
-        let tab = browser(&app).tab().unwrap();
-        assert_eq!(tab.url(), Some("https://example.org/"));
-        assert_eq!((tab.profile_id.as_deref(), tab.zoom_factor), (Some("work"), Some(1.5)));
-    }
-
     #[test]
     fn a_page_an_agent_opens_asks_to_be_seen_even_in_a_thread_never_looked_at() {
         use std::cell::RefCell;
@@ -813,6 +781,41 @@ mod tests {
         assert!(seen.borrow().is_empty());
         tell(&mut app, event("navigated", "quiet", asks("d", true)));
         assert_eq!(seen.take(), [("quiet".to_owned(), true)]);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_closed_page_opens_again_as_it_was() {
+        struct Heard(Vec<PageClosed>);
+        t3_web_view::pretend();
+        let mut app = App::default();
+        let tx = &mut Tx::default();
+        let dir = std::env::temp_dir().join(&*t3_store::new_id());
+        t3_store::register(&mut app);
+        t3_prefs::register_in(&mut app, &dir);
+        crate::register(&mut app);
+        app.insert(Heard(Vec::new()));
+        app.on::<PageClosed>(|app, _, closed| {
+            let PageClosed { thread, page } = closed;
+            let closed = PageClosed { thread: thread.clone(), page: page.clone() };
+            app.get_mut::<Heard>().0.push(closed);
+        });
+        let thread = ThreadRef { environment: "local".into(), thread: "one".into() };
+        crate::scene::own(&mut app, thread.environment.clone());
+        browser_mut(&mut app).shown = Some(thread.clone());
+        open(&mut app, tx, &thread, "https://example.org/", Some("work".into()));
+        adjust(&mut app, json!({ "zoomFactor": 1.5 }));
+        let tab = browser(&app).tab().unwrap().tab_id.clone();
+        close(&mut app, tx, &tab);
+        assert!(browser(&app).tab().is_none());
+
+        let closed = app.get_mut::<Heard>().0.pop().unwrap();
+        let saved = serde_json::to_value(&closed.page).unwrap();
+        let page = Session::deserialize(saved).unwrap();
+        reopen(&mut app, tx, &closed.thread, page, |_, _| unreachable!());
+        let tab = browser(&app).tab().unwrap();
+        assert_eq!(tab.url(), Some("https://example.org/"));
+        assert_eq!((tab.profile_id.as_deref(), tab.zoom_factor), (Some("work"), Some(1.5)));
     }
 
     #[test]

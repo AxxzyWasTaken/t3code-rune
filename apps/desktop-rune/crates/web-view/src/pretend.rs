@@ -173,6 +173,10 @@ impl Page {
         self.ask("picture");
     }
 
+    pub fn evaluate(&self, request: std::sync::Arc<str>, _: &str) {
+        self.ask(format!("evaluate {request}"));
+    }
+
     pub fn focus(&self) {
         self.ask("focus");
     }

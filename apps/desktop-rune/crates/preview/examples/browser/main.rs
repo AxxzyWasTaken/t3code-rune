@@ -189,7 +189,10 @@ fn steps() -> Vec<Step> {
                 "takes a picture of the page to mark",
                 |app, tx| {
                     scene::resize(app, &FILL);
-                    scene::mark(app, tx, [24.0, 90.0], [320.0, 180.0]);
+                    let wave = (0..60).map(|x| x as f32);
+                    let wave = wave.map(|x| [420.0 + x * 4.0, 130.0 + (x / 5.0).sin() * 24.0]);
+                    let regions = vec![[24.0, 90.0, 296.0, 90.0], [60.0, 220.0, 120.0, 60.0]];
+                    scene::mark(app, tx, regions, vec![wave.collect()]);
                 },
                 |app| {
                     let size = scene::marked(app);
