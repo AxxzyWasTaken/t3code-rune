@@ -12,11 +12,11 @@ use webview2_com::{
     LaunchingExternalUriSchemeEventHandler, NavigationCompletedEventHandler,
     NavigationStartingEventHandler, NewWindowRequestedEventHandler,
     PermissionRequestedEventHandler, ProcessFailedEventHandler, SourceChangedEventHandler,
-    StateChangedEventHandler,
+    StateChangedEventHandler, WindowCloseRequestedEventHandler,
 };
 use windows::core::{BOOL, HSTRING, Interface, Result};
 
-use super::{Shared, View, input, text, value};
+use super::{Shared, View, input, popup, text, value};
 use crate::{Event, State, free_download_path};
 
 pub fn settings(view: &View, framed: bool) -> Result<()> {
@@ -57,17 +57,8 @@ pub fn listen(shared: &Rc<Shared>, view: &View) -> Result<()> {
         web.add_NavigationStarting(&starting, token)?;
         let completed = on!(NavigationCompletedEventHandler, |shared, args| ends(&shared, &args));
         web.add_NavigationCompleted(&completed, token)?;
-        let window = on!(NewWindowRequestedEventHandler, |shared, args| {
-            // A second window becomes a tab, which the app opens. The page gets no handle to it, and
-            // cannot open one by itself. WebView2 leaves that to the app.
-            args.SetHandled(true)?;
-            let url = text(|out| args.Uri(out));
-            let pressed = value::<BOOL>(|out| args.IsUserInitiated(out)).as_bool();
-            if shared.framed.is_none() && pressed && !url.is_empty() {
-                shared.tell(Event::OpenElsewhere(url));
-            }
-            Ok(())
-        });
+        let window =
+            on!(NewWindowRequestedEventHandler, |shared, args| popup::open(&shared, &args));
         web.add_NewWindowRequested(&window, token)?;
         let permission = on!(PermissionRequestedEventHandler, |shared, args| {
             // The frame's own list leaves out what the page did not say it needs.
@@ -131,6 +122,14 @@ pub fn listen(shared: &Rc<Shared>, view: &View) -> Result<()> {
             }));
             return web.cast::<ICoreWebView2_11>()?.add_ContextMenuRequested(&menu, token);
         }
+        let later = Rc::downgrade(shared);
+        let closed = WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+            if let Some(shared) = later.upgrade() {
+                shared.tell(Event::Closed);
+            }
+            Ok(())
+        }));
+        web.add_WindowCloseRequested(&closed, token)?;
         // What the address bar and the tab show.
         let source = on!(SourceChangedEventHandler, |shared, _args| tell_state(&shared));
         web.add_SourceChanged(&source, token)?;
@@ -152,8 +151,7 @@ unsafe fn starts(shared: &Shared, args: &ICoreWebView2NavigationStartingEventArg
     if let Some(framed) = &shared.framed {
         return if framed.may_open(&url) { Ok(()) } else { unsafe { args.SetCancel(true) } };
     }
-    let scheme = url.split(':').next().unwrap_or_default().to_ascii_lowercase();
-    if !["http", "https", "about", "blob", "data"].contains(&scheme.as_str()) {
+    if !shows(&url) {
         let pressed = value::<BOOL>(|out| unsafe { args.IsUserInitiated(out) }).as_bool();
         leaves(shared, url, pressed);
         return unsafe { args.SetCancel(true) };
@@ -202,8 +200,14 @@ fn problem(error: COREWEBVIEW2_WEB_ERROR_STATUS) -> &'static str {
     }
 }
 
+/// Whether a page can go to `url`, as opposed to another app.
+pub fn shows(url: &str) -> bool {
+    let scheme = url.split(':').next().unwrap_or_default().to_ascii_lowercase();
+    ["http", "https", "about", "blob", "data"].contains(&scheme.as_str())
+}
+
 /// Mail, phone and other apps' links, only when the person pressed one.
-fn leaves(shared: &Shared, url: String, pressed: bool) {
+pub fn leaves(shared: &Shared, url: String, pressed: bool) {
     let scheme = url.split(':').next().unwrap_or_default().to_ascii_lowercase();
     let ours = ["file", "edge", "chrome", "devtools", "view-source", "javascript"];
     if shared.framed.is_none() && pressed && !ours.contains(&scheme.as_str()) {

@@ -22,7 +22,7 @@ use objc2_web_kit::{
     WKUserContentController, WKWebView, WKWebViewConfiguration, WKWindowFeatures,
 };
 
-use super::{Shared, panels};
+use super::{Shared, open_popup, panels};
 use crate::{Content, Event, Gone, State, free_download_path, read_note};
 
 pub struct Ivars {
@@ -143,20 +143,21 @@ define_class!(
     }
 
     unsafe impl WKUIDelegate for Delegate {
-        /// A second window becomes a tab, which the app opens. The page gets no handle to it.
+        /// The page keeps its hold on a second window, which the app shows as a tab.
         #[unsafe(method_id(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
         fn create_window(
             &self,
             _: &WKWebView,
-            _: &WKWebViewConfiguration,
+            config: &WKWebViewConfiguration,
             action: &WKNavigationAction,
             _: &WKWindowFeatures,
         ) -> Option<Retained<WKWebView>> {
-            let shared = &self.ivars().shared;
-            if let Some(url) = address(action).filter(|_| !shared.framed) {
-                shared.tell(Event::OpenElsewhere(url));
-            }
-            None
+            self.open_window(config, action)
+        }
+
+        #[unsafe(method(webViewDidClose:))]
+        fn did_close(&self, _: &WKWebView) {
+            self.ivars().shared.tell(Event::Closed);
         }
 
         #[unsafe(method(webView:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:))]
@@ -339,6 +340,26 @@ impl Delegate {
         allow(!is_page || stays)
     }
 
+    fn open_window(
+        &self,
+        config: &WKWebViewConfiguration,
+        action: &WKNavigationAction,
+    ) -> Option<Retained<WKWebView>> {
+        let shared = &self.ivars().shared;
+        if shared.framed {
+            return None;
+        }
+        // A sign-in often opens an empty window first and gives it an address after.
+        let url = address(action).unwrap_or_default();
+        if !url.is_empty() && !shows(&url) {
+            shared.tell(Event::OpenElsewhere(url));
+            return None;
+        }
+        let (popup, view) = open_popup(self.mtm(), config, &url);
+        shared.tell(Event::Popup(popup));
+        Some(view)
+    }
+
     fn browser_policy(&self, action: &WKNavigationAction) -> WKNavigationActionPolicy {
         let state = self.ivars();
         if unsafe { action.shouldPerformDownload() } {
@@ -346,11 +367,9 @@ impl Delegate {
         }
         let Some(url) = address(action) else { return WKNavigationActionPolicy::Cancel };
         let is_link = unsafe { action.navigationType() } == WKNavigationType::LinkActivated;
-        let scheme = url.split(':').next().unwrap_or_default().to_ascii_lowercase();
-        let shows = ["http", "https", "about", "blob", "data", "javascript"];
         let new_tab =
             unsafe { action.modifierFlags() }.contains(NSEventModifierFlags::Command) && is_link;
-        if shows.contains(&scheme.as_str()) && !new_tab {
+        if shows(&url) && !new_tab {
             let is_top =
                 unsafe { action.targetFrame() }.is_some_and(|frame| unsafe { frame.isMainFrame() });
             if is_top {
@@ -359,7 +378,7 @@ impl Delegate {
             return WKNavigationActionPolicy::Allow;
         }
         // Mail, phone and other apps' links, only when the person pressed one.
-        if is_link && scheme != "file" {
+        if is_link && scheme(&url) != "file" {
             state.shared.tell(Event::OpenElsewhere(url));
         }
         WKNavigationActionPolicy::Cancel
@@ -406,6 +425,15 @@ impl Delegate {
 fn address(action: &WKNavigationAction) -> Option<String> {
     let url = unsafe { action.request() }.URL()?;
     Some(url.absoluteString()?.to_string())
+}
+
+fn scheme(url: &str) -> String {
+    url.split(':').next().unwrap_or_default().to_ascii_lowercase()
+}
+
+/// Whether the web view shows this itself.
+fn shows(url: &str) -> bool {
+    ["http", "https", "about", "blob", "data", "javascript"].contains(&&*scheme(url))
 }
 
 fn without_fragment(url: &str) -> String {

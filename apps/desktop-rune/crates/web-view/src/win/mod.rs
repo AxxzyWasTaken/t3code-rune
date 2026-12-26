@@ -7,6 +7,7 @@
 mod events;
 mod host;
 mod input;
+mod popup;
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
@@ -38,6 +39,7 @@ use windows::core::{HSTRING, IUnknown, Interface, PCWSTR, PWSTR, Result};
 
 use crate::framed::{FramedPage, browser_arguments};
 use crate::{Content, Emit, Event, Profile, Stored, WantsKey};
+pub use popup::forget_popup;
 
 /// The first runtime with everything asked of it here. It updates itself, so older ones are rare.
 const OLDEST: u32 = 121;
@@ -98,12 +100,14 @@ struct Home {
 
 /// What the page's callbacks share with it.
 struct Shared {
-    emit: Emit,
-    slot: NativeView,
+    /// Empty until a window the page opened is shown. What it says before waits.
+    emit: RefCell<Option<Emit>>,
+    early: RefCell<Vec<Event>>,
+    slot: RefCell<NativeView>,
     home: Home,
     window: HWND,
     /// Takes the focus from whatever has it in Rune's part of the window.
-    blur: Box<dyn Fn()>,
+    blur: Rc<dyn Fn()>,
     view: RefCell<Option<View>>,
     making: Cell<bool>,
     waiting: RefCell<Vec<Later>>,
@@ -129,8 +133,51 @@ struct Shared {
 }
 
 impl Shared {
+    fn new(
+        slot: NativeView,
+        home: Home,
+        blur: Rc<dyn Fn()>,
+        framed: Option<Rc<FramedPage>>,
+    ) -> Self {
+        Self {
+            emit: RefCell::default(),
+            early: RefCell::default(),
+            slot: RefCell::new(slot),
+            window: home.window,
+            home,
+            blur,
+            view: RefCell::default(),
+            making: Cell::new(false),
+            waiting: RefCell::default(),
+            framed,
+            wants_key: RefCell::default(),
+            last_used: Cell::new(None),
+            last_opened: RefCell::default(),
+            loading: Cell::new(false),
+            downloads: Cell::new(false),
+            place: Cell::default(),
+            scale: Cell::new(1.0),
+            zoom: Cell::new(1.0),
+            dark: Cell::new(None),
+            background: Cell::new(None),
+            shown: Cell::new(0),
+            visual: Cell::new(0),
+            turns_without: Cell::new(0),
+            input: input::Input::default(),
+        }
+    }
+
     fn tell(&self, event: Event) {
-        (self.emit)(event);
+        let emit = self.emit.borrow().clone();
+        match emit {
+            Some(emit) => emit(event),
+            None => self.early.borrow_mut().push(event),
+        }
+    }
+
+    fn listen(&self, emit: Emit) {
+        self.early.take().into_iter().for_each(&*emit);
+        *self.emit.borrow_mut() = Some(emit);
     }
 
     /// Does it now, or once the web view is there.
@@ -193,13 +240,14 @@ impl Shared {
 
     /// Draws into the visual Rune has for it now. It gets a new one with a new graphics device.
     fn follow_visual(&self) {
-        let now = self.slot.dcomp_generation();
+        let now = self.slot.borrow().dcomp_generation();
         if self.visual.get() == now {
             return;
         }
         let Some(view) = self.view.borrow().clone() else { return };
         self.visual.set(now);
-        let (visual, device) = (self.slot.dcomp_visual(), self.slot.dcomp_device());
+        let slot = self.slot.borrow();
+        let (visual, device) = (slot.dcomp_visual(), slot.dcomp_device());
         // SAFETY: Rune keeps both alive while they have this number, on this thread.
         unsafe {
             let visual = visual.as_ref().and_then(|visual| IUnknown::from_raw_borrowed(visual));
@@ -215,7 +263,7 @@ impl Shared {
     /// A page that is still transparent or scrolled away has no visual, and needs none.
     fn set_on_screen(&self, on: bool) {
         self.turns_without.set(0);
-        if on && self.slot.dcomp_generation() == 0 {
+        if on && self.slot.borrow().dcomp_generation() == 0 {
             self.input.start_waiting(self.window);
         } else {
             self.input.stop_waiting(self.window);
@@ -311,32 +359,10 @@ impl Page {
                 }
                 Content::Browser(_) => None,
             };
-            Shared {
-                emit,
-                slot: slot.clone(),
-                home: Home { window, profile, private },
-                window,
-                blur: Box::new(move || handle.update(|_: &mut App, tx| tx.blur())),
-                view: RefCell::default(),
-                making: Cell::new(false),
-                waiting: RefCell::default(),
-                framed,
-                wants_key: RefCell::default(),
-                last_used: Cell::new(None),
-                last_opened: RefCell::default(),
-                loading: Cell::new(false),
-                downloads: Cell::new(false),
-                place: Cell::default(),
-                scale: Cell::new(1.0),
-                zoom: Cell::new(1.0),
-                dark: Cell::new(None),
-                background: Cell::new(None),
-                shown: Cell::new(0),
-                visual: Cell::new(0),
-                turns_without: Cell::new(0),
-                input: input::Input::default(),
-            }
+            let blur = Rc::new(move || handle.update(|_: &mut App, tx| tx.blur()));
+            Shared::new(slot.clone(), Home { window, profile, private }, blur, framed)
         });
+        shared.listen(emit);
         if is_framed && shared.framed.is_none() {
             return None;
         }
@@ -351,11 +377,6 @@ impl Page {
             Content::Browser(browser) => page.open(&browser.url),
         }
         Some(page)
-    }
-
-    /// No page gets a window of its own here. A new tab opens in its place.
-    pub fn popup(_: &NativeView, _: u64, _: Emit) -> Option<Self> {
-        None
     }
 
     /// Runs a script where the page cannot see it.
@@ -570,8 +591,6 @@ impl Shared {
         }
     }
 }
-
-pub fn forget_popup(_: u64) {}
 
 fn begin(shared: &Rc<Shared>, view: &View) -> Result<()> {
     events::settings(view, shared.framed.is_some())?;

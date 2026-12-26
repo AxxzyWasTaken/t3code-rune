@@ -29,6 +29,7 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use rune::{Color, El, KeyEvent, NativeView, Tx};
@@ -43,7 +44,7 @@ pub use mac::clear_profile;
 #[cfg(not(any(target_os = "macos", windows)))]
 use pretend as system;
 #[cfg(not(any(target_os = "macos", windows)))]
-pub use pretend::pretend;
+pub use pretend::{pretend, pretend_popup};
 pub use shortcuts::app_shortcuts;
 #[cfg(windows)]
 use win as system;
@@ -153,14 +154,39 @@ pub enum Event {
     },
     /// The page's process ended.
     Crashed,
-    /// The page asked for another window, or for an address another app opens.
+    /// The page asked for a window without a link to it, or for an address another app opens.
     OpenElsewhere(String),
+    /// The page opened another window, which is still linked to it. Show it with
+    /// [`WebView::popup`].
+    Popup(Popup),
+    /// The page closed itself.
+    Closed,
     Downloaded(PathBuf),
     DownloadFailed(String),
     /// Whether [`WebView::find`] found anything.
     Found(bool),
     /// The PNG [`WebView::take_picture`] asked for. `None` when the page could not be drawn.
     Picture(Arc<str>, Option<Vec<u8>>),
+}
+
+/// A window a page opened, waiting to be shown. It closes if nobody does.
+#[derive(Clone, Debug)]
+pub struct Popup(Arc<Waiting>);
+
+#[derive(Debug)]
+struct Waiting(u64);
+
+impl Popup {
+    fn next() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(Arc::new(Waiting(NEXT.fetch_add(1, Ordering::Relaxed))))
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        system::forget_popup(self.0);
+    }
 }
 
 /// Sends events to the app from whichever callback they arrive in.
@@ -182,6 +208,29 @@ impl WebView {
         content: Content,
         on: impl Fn(&mut App, &mut Tx, Event) + Send + Sync + 'static,
     ) -> Option<Self> {
+        Self::build(app, on, |slot, emit| {
+            #[cfg(windows)]
+            return system::Page::new(app, slot, content, emit);
+            #[cfg(not(windows))]
+            system::Page::new(slot, content, emit)
+        })
+    }
+
+    /// Shows a window that a page opened. The two can still reach each other, which is how a
+    /// sign-in reports back. `None` when it was shown before.
+    pub fn popup(
+        app: &App,
+        popup: &Popup,
+        on: impl Fn(&mut App, &mut Tx, Event) + Send + Sync + 'static,
+    ) -> Option<Self> {
+        Self::build(app, on, |slot, emit| system::Page::popup(slot, popup.0.0, emit))
+    }
+
+    fn build(
+        app: &App,
+        on: impl Fn(&mut App, &mut Tx, Event) + Send + Sync + 'static,
+        page: impl FnOnce(&NativeView, Emit) -> Option<system::Page>,
+    ) -> Option<Self> {
         let handle = app.handle.clone()?;
         let window = app.window().cloned();
         let on = Arc::new(on);
@@ -192,10 +241,7 @@ impl WebView {
             });
         });
         let slot = NativeView::new();
-        #[cfg(windows)]
-        let page = system::Page::new(app, &slot, content, emit)?;
-        #[cfg(not(windows))]
-        let page = system::Page::new(&slot, content, emit)?;
+        let page = page(&slot, emit)?;
         slot.set_occupied(true);
         Some(Self { slot, page, zoom: Cell::new(1.0) })
     }

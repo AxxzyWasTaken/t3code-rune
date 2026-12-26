@@ -17,6 +17,14 @@ pub fn pretend() {
     PRETEND.store(true, Ordering::Relaxed);
 }
 
+/// What a page sends when it opens a window.
+#[doc(hidden)]
+pub fn pretend_popup() -> Event {
+    Event::Popup(crate::Popup::next())
+}
+
+pub fn forget_popup(_: u64) {}
+
 pub fn supported() -> bool {
     PRETEND.load(Ordering::Relaxed)
 }
@@ -48,6 +56,16 @@ impl Page {
             Content::Browser(browser) => page.open(&browser.url),
         }
         Some(page)
+    }
+
+    /// A window another page opened. No page goes with it.
+    pub fn popup(_: &NativeView, _: u64, emit: Emit) -> Option<Self> {
+        supported().then(|| Self {
+            emit,
+            asked: RefCell::default(),
+            visited: RefCell::default(),
+            last_used: Cell::new(None),
+        })
     }
 
     fn ask(&self, what: impl Into<String>) {
