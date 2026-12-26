@@ -107,6 +107,7 @@ fn show(app: &mut App, key: &FileKey, request: u64, content: Content) {
     if let Some(file) = current(app, key, request) {
         file.loading = false;
         file.content = content;
+        app.get_mut::<Files>().make_room();
     }
 }
 

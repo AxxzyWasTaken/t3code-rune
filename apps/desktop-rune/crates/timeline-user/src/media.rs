@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rune::image::{Image, ImageError};
-use rune::{ImageCache, ImageId, MediaSource, Player, Tx, Waker};
+use rune::{ImageCache, ImageId, ImageLimits, MediaSource, Player, Tx, Waker};
 use serde_json::{Value, json};
 use t3_core::{App, EnvironmentId, RpcError, ThreadRef};
 use t3_store::Attachment;
@@ -102,7 +102,7 @@ struct Loaded {
     names: HashMap<Source, u64>,
     addresses: HashMap<Source, Address>,
     images: HashMap<(Source, u32), Held>,
-    posters: HashMap<Source, Player>,
+    posters: HashMap<Source, (Player, Instant)>,
 }
 
 struct Held {
@@ -124,7 +124,7 @@ pub(crate) enum Place {
     File(Arc<Path>),
 }
 
-const KEPT_BYTES: usize = 160 * 1024 * 1024;
+const KEPT_BYTES: usize = 48 * 1024 * 1024;
 /// Pictures drawn this recently stay whatever they weigh, or a full screen of them would reload
 /// on every frame.
 const IN_USE: Duration = Duration::from_secs(10);
@@ -191,7 +191,11 @@ pub fn image(app: &App, source: &Source, side: Option<f32>) -> Picture {
     let load = move |most: usize| read(&place, most).map(Arc::from).map_err(ImageError);
     let image = match side {
         Some(side) => cache.fetch_keyed_scaled(id, side.ceil(), SHARPNESS, load),
-        None => cache.fetch_keyed(id, load),
+        None => cache.fetch_keyed_with_limits(
+            id,
+            ImageLimits::new().with_stream_animations_over(4 << 20),
+            load,
+        ),
     };
     let ready = image.is_ready();
     loaded.images.insert(slot, Held { image: image.clone(), used: Instant::now() });
@@ -216,6 +220,11 @@ pub(crate) fn keep(app: &App, source: &Source, image: Image) {
     app.get::<Loads>().loaded.borrow_mut().images.entry(slot).or_insert(held);
 }
 
+/// Only the viewer requests originals. Keep the smaller timeline thumbnails for the return flight.
+pub(crate) fn release_original(app: &App, source: &Source) {
+    app.get::<Loads>().loaded.borrow_mut().images.remove(&(source.clone(), 0));
+}
+
 /// Tries again after a failure.
 pub fn retry(app: &App, source: &Source) {
     let mut loaded = app.get::<Loads>().loaded.borrow_mut();
@@ -234,7 +243,9 @@ fn trim(images: &mut HashMap<(Source, u32), Held>) {
         else {
             return;
         };
-        total -= images.remove(&oldest).map_or(0, |held| held.image.decoded_bytes());
+        // A decoder can finish between the two size reads.
+        total = total
+            .saturating_sub(images.remove(&oldest).map_or(0, |held| held.image.decoded_bytes()));
     }
 }
 
@@ -244,17 +255,27 @@ pub(crate) fn is_refused(app: &App, source: &Source) -> bool {
     matches!(loaded.addresses.get(source), Some(Address::Failed(_)))
 }
 
+pub(crate) fn trim_idle(app: &App) {
+    let mut loaded = app.get::<Loads>().loaded.borrow_mut();
+    trim(&mut loaded.images);
+    loaded.posters.retain(|_, (_, used)| used.elapsed() < IN_USE);
+}
+
 /// A video that is never played, only drawn: it shows its first frame. `Thumbnails` would be the
 /// tool for this, but it does not work on Linux.
 pub(crate) fn poster(app: &App, source: &Source) -> Option<Player> {
     let media = app.get::<Loads>();
-    let kept = media.loaded.borrow().posters.get(source).cloned();
-    kept.or_else(|| {
-        let still = player(app, source, false)?;
-        still.preload();
-        media.loaded.borrow_mut().posters.insert(source.clone(), still.clone());
-        Some(still)
-    })
+    if let Some((still, used)) = media.loaded.borrow_mut().posters.get_mut(source) {
+        *used = Instant::now();
+        return Some(still.clone());
+    }
+    let still = player(app, source, false)?;
+    still.preload();
+    let mut loaded = media.loaded.borrow_mut();
+    // Each poster holds a decoder. Keep those still in view during fast scrolling.
+    loaded.posters.retain(|_, (_, used)| used.elapsed() < IN_USE);
+    loaded.posters.insert(source.clone(), (still.clone(), Instant::now()));
+    Some(still)
 }
 
 pub(crate) fn player(app: &App, source: &Source, sound_only: bool) -> Option<Player> {
@@ -450,4 +471,25 @@ fn read(place: &Place, most: usize) -> Fetched {
         return Err("This image is too large to show.".to_owned());
     }
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leaving_an_original_keeps_its_thumbnail() {
+        let mut app = App::default();
+        app.insert(Loads::default());
+        let src = Source::file("photo.png");
+        let cache = ImageCache::new(Arc::new(|| {}));
+        let thumbnail = cache.rgba(1, 1, vec![255; 4]);
+        let original = cache.rgba(2, 2, vec![255; 16]);
+        let held = Held { image: thumbnail.clone(), used: Instant::now() };
+        app.get::<Loads>().loaded.borrow_mut().images.insert((src.clone(), 1), held);
+        keep(&app, &src, original.clone());
+        assert_eq!(any_loaded(&app, &src).unwrap().id(), original.id());
+        release_original(&app, &src);
+        assert_eq!(any_loaded(&app, &src).unwrap().id(), thumbnail.id());
+    }
 }

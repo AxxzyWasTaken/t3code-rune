@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use rune::{Image, ImageCache, TextEdit, Tx};
+use rune::{Image, ImageCache, ImageLimits, TextEdit, Tx};
 use rune_kit::{CodeLayoutHandle, ImageZoom};
 use t3_core::intent::AttachedFile;
 use t3_core::{App, EnvironmentId, ThreadRef};
@@ -23,6 +23,7 @@ use crate::sqlite::{Rows, Table};
 
 /// Files kept once nothing shows them. Drafts are kept whatever this says.
 const KEPT: usize = 12;
+const IDLE_BYTES: usize = 48 << 20;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FileKey {
@@ -55,7 +56,9 @@ impl FileKey {
     pub fn id(&self) -> String {
         match &self.attachment {
             Some(file) => format!("attachment:{}:{}", self.environment, file.id).replace('/', "|"),
-            None => format!("file:{}:{}", self.cwd, self.path).replace('/', "|"),
+            None => {
+                format!("file:{}:{}:{}", self.environment, self.cwd, self.path).replace('/', "|")
+            }
         }
     }
 
@@ -211,6 +214,8 @@ pub struct Files {
     pub explorer: crate::explorer::Explorer,
     pub spare_zoom: ImageZoom,
     images: Option<ImageCache>,
+    // The same path can be visible in several windows before its first read finishes.
+    pub mounted: HashMap<FileKey, usize>,
     /// Files the view asked for this frame, so that each is opened once.
     asked: RefCell<HashSet<FileKey>>,
     clock: Cell<u64>,
@@ -288,21 +293,66 @@ impl Files {
         self.asked.borrow_mut().remove(key);
     }
 
-    /// Lets go of the files nobody has looked at for longest.
-    pub fn make_room(&mut self) {
-        if self.open.len() <= KEPT {
-            return;
+    pub fn unmount(&mut self, key: &FileKey) {
+        if let Some(views) = self.mounted.get_mut(key) {
+            *views -= 1;
+            if *views == 0 {
+                self.mounted.remove(key);
+                self.make_room();
+            }
         }
-        let idle = self.open.iter().filter(|(_, file)| !file.has_draft());
-        let mut idle: Vec<_> = idle.map(|(key, file)| (file.used.get(), key.clone())).collect();
-        idle.sort_by_key(|(used, _)| *used);
-        for (_, key) in idle.into_iter().take(self.open.len() - KEPT) {
-            self.open.remove(&key);
+    }
+
+    /// Keep recent previews without letting a few large logs fill the cache.
+    pub fn make_room(&mut self) {
+        let mut idle: Vec<_> = self
+            .open
+            .iter()
+            .filter(|(key, file)| {
+                !self.mounted.contains_key(*key)
+                    && !file.has_draft()
+                    && !file.loading
+                    && !file.saving_copy
+            })
+            .map(|(key, file)| (file.used.get(), key.clone(), file.content.cache_bytes()))
+            .collect();
+        idle.sort_unstable_by_key(|(used, ..)| std::cmp::Reverse(*used));
+        let mut room = IDLE_BYTES;
+        let mut slots = KEPT;
+        for (_, key, bytes) in idle {
+            if slots > 0 && bytes <= room {
+                slots -= 1;
+                room -= bytes;
+            } else {
+                self.open.remove(&key);
+            }
         }
     }
 
     pub fn images(&mut self, app_waker: impl FnOnce() -> rune::Waker) -> &mut ImageCache {
-        self.images.get_or_insert_with(|| ImageCache::new(app_waker()))
+        self.images.get_or_insert_with(|| {
+            let limits = ImageLimits::new().with_stream_animations_over(4 << 20);
+            ImageCache::new(app_waker()).with_default_limits(limits)
+        })
+    }
+}
+
+impl Content {
+    // Count the main buffers. Undo state and native decoder allocations are outside this estimate.
+    fn cache_bytes(&self) -> usize {
+        match self {
+            Self::Large(file) => file.text.len() + file.lines() * size_of::<u32>(),
+            Self::Document(bytes) => bytes.len(),
+            Self::Database(db) => db.bytes.len(),
+            Self::Archive(view) => view.bytes as usize,
+            Self::Image { image, .. } => image.decoded_bytes(),
+            Self::Text(file) => {
+                file.loaded.capacity()
+                    + file.edit.text.len()
+                    + file.table.as_ref().map_or(0, |table| table.len())
+            }
+            _ => 0,
+        }
     }
 }
 
@@ -408,5 +458,36 @@ mod tests {
         assert!(!files.touch(&key));
         files.text_mut(&key).unwrap().saves.discard();
         assert!(files.touch(&key));
+    }
+
+    #[test]
+    fn oversized_previews_leave_after_the_last_view_but_drafts_stay() {
+        let mut files = Files::default();
+        let thread = ThreadRef { environment: "local".into(), thread: "chat".into() };
+        let key = FileKey {
+            environment: thread.environment.clone(),
+            cwd: "/".into(),
+            path: "log".into(),
+            attachment: None,
+        };
+        let mut file = OpenFile::new(thread, Kind::Text);
+        // Reserve the capacity without writing a large fixture.
+        let text = TextFile::new(String::with_capacity(IDLE_BYTES + 1), 0);
+        file.content = Content::Text(Box::new(text));
+        files.open.insert(key.clone(), file);
+        files.mounted.insert(key.clone(), 2);
+        files.unmount(&key);
+        assert!(files.file(&key).is_some());
+        files.unmount(&key);
+        assert!(files.file(&key).is_none());
+
+        let thread = ThreadRef { environment: key.environment.clone(), thread: "chat".into() };
+        let mut draft = OpenFile::new(thread, Kind::Text);
+        let mut text = TextFile::new(String::with_capacity(IDLE_BYTES + 1), 0);
+        text.saves.edited(std::time::Instant::now(), String::new);
+        draft.content = Content::Text(Box::new(text));
+        files.open.insert(key.clone(), draft);
+        files.make_room();
+        assert!(files.file(&key).unwrap().has_draft());
     }
 }

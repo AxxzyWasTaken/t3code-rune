@@ -37,6 +37,11 @@ pub fn register(app: &mut App) {
     let state = State::new(app);
     app.insert(state);
     app.on::<Connected>(|app, _, _| media::reconnected(app));
+    app.on::<Navigate>(|app, _, Navigate(route)| {
+        if !route.is_modal() {
+            app.get::<State>().media.trim();
+        }
+    });
     app.fill(Slot::Overlay("markdown"), open::overlay);
 }
 
@@ -126,7 +131,7 @@ pub fn searched(
 /// Changes when message `key` must be drawn again although its text is the same.
 pub fn revision(app: &App, key: &str) -> u64 {
     let state = app.get::<State>();
-    let choices = state.find(key).map_or(0, |message| message.choices.borrow().revision);
+    let choices = state.choices(key).revision;
     // The three only ever count up, so their sum changes whenever one of them does.
     choices + state.media.arrived.get() + state.formulas
 }

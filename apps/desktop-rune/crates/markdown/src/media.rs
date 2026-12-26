@@ -1,13 +1,13 @@
 //! Pictures and site icons, fetched and decoded away from the window.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use rune::image::Image;
-use rune::{AppHandle, ImageCache, Tx};
+use rune::{AppHandle, ImageCache, ImageLimits, Tx};
 use serde_json::{Value, json};
 use t3_core::intent::PictureSource;
 use t3_core::{App, EnvironmentId, ThreadRef};
@@ -21,8 +21,10 @@ use crate::state::State;
 const PICTURE_LIMIT: u64 = 32 * 1024 * 1024;
 const ICON_LIMIT: u64 = 256 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(20);
-/// Entries kept before the finished ones are forgotten and asked for again.
 const KEPT: usize = 200;
+const KEPT_BYTES: usize = 32 * 1024 * 1024;
+/// Let a screenful of pictures exceed the budget without constantly reloading them.
+const IN_USE: Duration = Duration::from_secs(10);
 
 enum File {
     Picture(Vec<u8>),
@@ -41,10 +43,10 @@ type Upload = (EnvironmentId, Value);
 
 enum Picture {
     Loading,
-    Ready(Image, Option<Upload>),
+    Ready(Image, Option<Upload>, Instant),
     /// It turned out to be a video, which is played rather than decoded here.
-    Video,
-    Failed,
+    Video(Instant),
+    Failed(Instant),
 }
 
 pub struct Media {
@@ -64,12 +66,15 @@ impl Media {
                 handle.update(|app: &mut App, _: &mut Tx| arrived(app));
             }
         }));
+        // Keep full resolution and playback, but decode large animations a few frames ahead.
+        let limits = ImageLimits::new().with_stream_animations_over(4 * 1024 * 1024);
+        let cache = cache.with_default_limits(limits);
         Self { handle, cache, pictures: RefCell::default(), arrived: Cell::new(0) }
     }
 
     pub fn get(&self, key: &str) -> Option<Image> {
         match self.pictures.borrow().get(key) {
-            Some(Picture::Ready(image, _)) => {
+            Some(Picture::Ready(image, ..)) => {
                 (image.is_ready() && image.error().is_none()).then(|| image.clone())
             }
             _ => None,
@@ -78,36 +83,80 @@ impl Media {
 
     pub fn upload(&self, key: &str) -> Option<Upload> {
         match self.pictures.borrow().get(key) {
-            Some(Picture::Ready(_, upload)) => upload.clone(),
+            Some(Picture::Ready(_, upload, _)) => upload.clone(),
             _ => None,
         }
     }
 
     pub fn is_video(&self, key: &str) -> bool {
-        matches!(self.pictures.borrow().get(key), Some(Picture::Video))
+        matches!(self.pictures.borrow().get(key), Some(Picture::Video(_)))
     }
 
     /// False when it is already here, on its way or known to be missing.
     fn begin(&self, key: &str) -> bool {
         let mut pictures = self.pictures.borrow_mut();
-        if pictures.contains_key(key) {
+        if let Some(known) = pictures.get_mut(key) {
+            if let Picture::Ready(_, _, used) | Picture::Video(used) | Picture::Failed(used) = known
+            {
+                *used = Instant::now();
+            }
             return false;
         }
         if pictures.len() >= KEPT {
-            pictures.retain(|_, picture| matches!(picture, Picture::Loading));
+            pictures.retain(
+                |_, picture| !matches!(picture, Picture::Failed(used) if used.elapsed() >= IN_USE),
+            );
         }
         pictures.insert(key.to_owned(), Picture::Loading);
         true
     }
 
     fn finish(&self, key: String, file: Option<File>, upload: Option<Upload>) {
+        let now = Instant::now();
         let picture = match file {
-            Some(File::Picture(bytes)) => Picture::Ready(self.cache.load(bytes), upload),
-            Some(File::Video) => Picture::Video,
-            None => Picture::Failed,
+            Some(File::Picture(bytes)) => {
+                let image = if key.starts_with("icon ") {
+                    self.cache.load_scaled(bytes, 16.0, 3.0)
+                } else {
+                    self.cache.load(bytes)
+                };
+                Picture::Ready(image, upload, now)
+            }
+            Some(File::Video) => Picture::Video(now),
+            None => Picture::Failed(now),
         };
         self.pictures.borrow_mut().insert(key, picture);
         self.arrived.set(self.arrived.get() + 1);
+    }
+
+    pub(super) fn trim(&self) {
+        self.trim_to(KEPT_BYTES);
+    }
+
+    fn trim_to(&self, budget: usize) {
+        let mut pictures = self.pictures.borrow_mut();
+        // Rune shares the backing pixels of identical images, even across threads.
+        let mut seen = HashSet::new();
+        let mut bytes = 0;
+        for (key, picture) in pictures.iter() {
+            bytes += key.capacity();
+            if let Picture::Ready(image, ..) = picture
+                && seen.insert(image.id())
+            {
+                bytes += image.decoded_bytes();
+            }
+        }
+        let count = pictures.len();
+        if count > KEPT || bytes > budget {
+            pictures.retain(|_, picture| match picture {
+                Picture::Loading => true,
+                Picture::Ready(image, _, used) => !image.is_ready() || used.elapsed() < IN_USE,
+                Picture::Failed(used) | Picture::Video(used) => used.elapsed() < IN_USE,
+            });
+            if pictures.len() < count {
+                self.arrived.set(self.arrived.get() + 1);
+            }
+        }
     }
 
     fn fetch(&self, key: String, url: String, limit: u64, upload: Option<Upload>) {
@@ -131,12 +180,13 @@ impl Media {
 /// Forgets what did not load, so it is asked for again.
 pub fn reconnected(app: &mut App) {
     let media = &app.get::<State>().media;
-    media.pictures.borrow_mut().retain(|_, picture| !matches!(picture, Picture::Failed));
+    media.pictures.borrow_mut().retain(|_, picture| !matches!(picture, Picture::Failed(_)));
     arrived(app);
 }
 
 fn arrived(app: &mut App) {
     let media = &app.get::<State>().media;
+    media.trim();
     media.arrived.set(media.arrived.get() + 1);
 }
 
@@ -229,4 +279,32 @@ pub fn written_out(url: &str) -> Option<Vec<u8>> {
         return engine.decode(paths::percent_decode(&data)).ok();
     }
     Some(paths::percent_decode(data).into_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn budget_counts_shared_pixels_once_and_keeps_visible_and_pending_pictures() {
+        let media = Media::new(&App::default());
+        let image = media.cache.rgba(4, 4, vec![255; 64]);
+        image.wait().unwrap();
+        let stale = Instant::now() - IN_USE;
+        for key in ["old", "new"] {
+            media
+                .pictures
+                .borrow_mut()
+                .insert(key.into(), Picture::Ready(image.clone(), None, stale));
+        }
+        assert!(!media.begin("new"));
+        assert!(media.begin("pending"));
+        let budget = image.decoded_bytes() + "oldnewpending".len();
+        media.trim_to(budget);
+        assert!(media.get("old").is_some());
+        media.trim_to(budget - 1);
+        assert!(media.get("old").is_none());
+        assert!(media.get("new").is_some());
+        assert!(!media.begin("pending"));
+    }
 }

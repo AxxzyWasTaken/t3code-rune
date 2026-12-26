@@ -74,6 +74,7 @@ pub struct Document {
     /// The file has more pages than are shown.
     cut: bool,
     worker: Worker,
+    views: usize,
     drawn: HashMap<usize, Drawn>,
     /// `None` fits the page to the width.
     zoom: Option<f32>,
@@ -102,6 +103,7 @@ impl Document {
             tops,
             cut,
             worker,
+            views: 0,
             drawn: HashMap::new(),
             zoom: None,
             viewport: [0.0; 2],
@@ -155,7 +157,7 @@ impl Document {
 
     /// Asks for the pages on screen, then their neighbours, and lets go of the far ones.
     fn fetch(&mut self) {
-        if self.viewport[0] <= 0.0 {
+        if self.views == 0 || self.viewport[0] <= 0.0 {
             return;
         }
         let shown = self.visible();
@@ -177,7 +179,7 @@ fn scroller(id: Id) -> String {
 }
 
 fn drawn(app: &mut App, tx: &mut Tx, id: Id, page: usize, drawn: Drawn) {
-    if let Some(doc) = state::pdf_mut(app, id) {
+    if let Some(doc) = state::pdf_mut(app, id).filter(|doc| doc.views > 0) {
         doc.drawn.insert(page, drawn);
         doc.version += 1;
         doc.fetch();

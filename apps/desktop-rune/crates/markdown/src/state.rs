@@ -16,6 +16,10 @@ use crate::view::Look;
 
 /// Messages kept before the ones not drawn for longest are dropped.
 const KEPT: usize = 256;
+/// Source bytes are a proxy for the memory also held by the rewritten text and parsed blocks.
+const SOURCE_BUDGET: usize = 8 * 1024 * 1024;
+/// Keep the most recent messages even on a screen full of unusually large replies.
+const RECENT: usize = 12;
 
 /// A block of a message: its run of Markdown, then its place among the blocks there.
 pub type Block = (usize, usize);
@@ -45,12 +49,14 @@ pub struct Message {
     /// Never used again for another message, as the renderer caches by it.
     pub id: u64,
     pub doc: RefCell<Doc>,
-    pub choices: RefCell<Rc<Choices>>,
     drawn: Cell<u64>,
 }
 
 pub struct State {
     messages: RefCell<HashMap<String, Rc<Message>>>,
+    // Remember a fold or wrap setting without pinning the entire parsed message.
+    choices: HashMap<String, Rc<Choices>>,
+    defaults: Rc<Choices>,
     next: Cell<u64>,
     turn: Cell<u64>,
     pub media: Rc<Media>,
@@ -106,6 +112,8 @@ impl State {
         }
         Self {
             messages: RefCell::default(),
+            choices: HashMap::new(),
+            defaults: Rc::default(),
             next: Cell::new(1),
             turn: Cell::new(0),
             media: Rc::new(Media::new(app)),
@@ -127,23 +135,32 @@ impl State {
             message.drawn.set(turn);
             return message.clone();
         }
-        if messages.len() >= KEPT {
-            let mut turns: Vec<u64> = messages.values().map(|m| m.drawn.get()).collect();
-            turns.sort_unstable();
-            let oldest = turns[KEPT / 4];
-            // What a person opened or folded is worth more than the room it takes.
-            messages.retain(|_, m| m.drawn.get() > oldest || m.choices.borrow().revision > 0);
+        if messages.len() > RECENT {
+            let bytes = messages.values().map(|m| m.doc.borrow().source_bytes()).sum::<usize>();
+            if messages.len() >= KEPT || bytes > SOURCE_BUDGET {
+                let mut recent: Vec<_> = messages.values().collect();
+                recent.sort_unstable_by_key(|m| std::cmp::Reverse(m.drawn.get()));
+                let mut total = 0;
+                let mut oldest = turn;
+                for (index, message) in recent.into_iter().enumerate() {
+                    total += message.doc.borrow().source_bytes();
+                    if index >= RECENT && (total > SOURCE_BUDGET || index >= KEPT * 3 / 4) {
+                        break;
+                    }
+                    oldest = message.drawn.get();
+                }
+                messages.retain(|_, m| m.drawn.get() >= oldest);
+            }
         }
         let id = self.next.get();
         self.next.set(id + 1);
-        let message = Rc::new(Message {
-            id,
-            doc: RefCell::default(),
-            choices: RefCell::default(),
-            drawn: Cell::new(turn),
-        });
+        let message = Rc::new(Message { id, doc: RefCell::default(), drawn: Cell::new(turn) });
         messages.insert(key.to_owned(), message.clone());
         message
+    }
+
+    pub fn choices(&self, key: &str) -> &Rc<Choices> {
+        self.choices.get(key).unwrap_or(&self.defaults)
     }
 
     pub fn find(&self, key: &str) -> Option<Rc<Message>> {
@@ -152,9 +169,8 @@ impl State {
 }
 
 pub fn choose(app: &mut App, key: &str, change: impl FnOnce(&mut Choices)) {
-    let Some(message) = app.get::<State>().find(key) else { return };
-    let mut choices = message.choices.borrow_mut();
-    let choices = Rc::make_mut(&mut choices);
+    let choices = app.get_mut::<State>().choices.entry(key.to_owned()).or_default();
+    let choices = Rc::make_mut(choices);
     change(choices);
     choices.revision += 1;
 }
@@ -185,4 +201,39 @@ pub fn piece(parts: &[Part], wanted: usize) -> Option<&Piece> {
         })
     }
     walk(parts, &mut { wanted })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inline::Rules;
+
+    #[test]
+    fn evicting_a_large_document_preserves_its_fold_choices() {
+        let mut app = App::default();
+        app.insert(State::new(&app));
+        let first = app.get::<State>().message("first");
+        let rules = Rules {
+            math: false,
+            files: false,
+            root: None,
+            folder: None,
+            page: None,
+            ahead: "",
+            threads: &|_| None,
+        };
+        // A fenced block keeps this fixture inexpensive to parse.
+        let text = format!("```\n{}\n```", "x".repeat(SOURCE_BUDGET));
+        first.doc.borrow_mut().update(&text, false, &rules, 0);
+        choose(&mut app, "first", |choices| {
+            choices.folded.insert((Mark::Code, (0, 0)));
+        });
+        let state = app.get::<State>();
+        for index in 0..=RECENT {
+            state.message(&index.to_string());
+        }
+        assert!(state.find("first").is_none());
+        assert_ne!(first.id, state.message("first").id);
+        assert!(state.choices("first").folded.contains(&(Mark::Code, (0, 0))));
+    }
 }
