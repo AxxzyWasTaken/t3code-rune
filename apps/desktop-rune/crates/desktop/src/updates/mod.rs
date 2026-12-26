@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use rune::{QuitReason, Tx};
 use serde_json::{Map, Value};
 use t3_core::App;
-use t3_prefs::t;
+use t3_prefs::{Arg, t};
 use t3_sidebar_chrome::{AppUpdate, UpdateStage};
 use t3_store::Timestamp;
 
@@ -88,6 +88,15 @@ const HOW_TO_UPDATE: &str = if cfg!(target_os = "macos") {
 };
 
 impl Updates {
+    /// Shared by the app update line and the multi-machine update progress.
+    pub fn percent_label(&self) -> Arg<'static> {
+        if self.receiving && self.percent == 0 {
+            "<1".into()
+        } else {
+            u32::from(self.percent).into()
+        }
+    }
+
     /// What the person does about a [`UpdateStatus::Manual`] update.
     pub fn how_to_update(&self) -> &'static str {
         self.refusal.unwrap_or(HOW_TO_UPDATE)
@@ -496,6 +505,7 @@ pub fn set_automatic(app: &mut App, tx: &mut Tx, on: bool) {
 #[doc(hidden)]
 pub fn pretend(app: &mut App, tx: &mut Tx, status: UpdateStatus, version: &str, percent: u8) {
     let updates = app.get_mut::<Updates>();
+    updates.receiving = status == UpdateStatus::Downloading;
     (updates.version, updates.percent) = (Some(version.to_owned()), percent);
     updates.message = None;
     updates.kind = Kind::AppImage;
@@ -542,18 +552,7 @@ fn show(app: &mut App) {
         Available => (UpdateStage::Available, versioned("Update {version} ready to download")),
         Downloading => (
             UpdateStage::Downloading(f32::from(updates.percent) / 100.0),
-            t(
-                app,
-                "Downloading update ({percent}%)",
-                &[(
-                    "percent",
-                    if updates.receiving && updates.percent == 0 {
-                        "<1".into()
-                    } else {
-                        u32::from(updates.percent).into()
-                    },
-                )],
-            ),
+            t(app, "Downloading update ({percent}%)", &[("percent", updates.percent_label())]),
         ),
         Ready | Installing if failed => {
             (UpdateStage::Ready, versioned("Install failed for {version}. Click to retry."))
