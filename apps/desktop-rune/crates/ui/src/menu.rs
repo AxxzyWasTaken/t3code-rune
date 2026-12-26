@@ -343,8 +343,9 @@ pub fn open_menu_at(app: &mut App, tx: &mut Tx, key: &str, point: [f32; 2]) {
 /// The kit shows popups at once; the app's grow out of what opened them.
 pub(crate) fn grow_from_trigger(layer: &mut Vec<El>) {
     let popups = std::mem::take(layer);
-    layer
-        .extend(popups.into_iter().map(|popup| motion::grow_from_anchor(popup).animated_changes()));
+    layer.extend(
+        popups.into_iter().map(|popup| popup.transition(motion::overlay()).animated_changes()),
+    );
 }
 
 /// The fill, border and shadow shared by everything that floats.
