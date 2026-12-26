@@ -24,6 +24,11 @@ pub struct Commenting {
     pub draft: Option<TextEdit>,
 }
 
+/// An agent finds lines by the file's path in the project, which an attachment has none of.
+fn can_quote(key: &FileKey) -> bool {
+    key.attachment.is_none()
+}
+
 fn quiet(app: &mut App, key: &FileKey) {
     let Some(text) = app.get_mut::<Files>().text_mut(key) else { return };
     let writing = text.commenting.as_ref().is_some_and(|it| it.draft.is_some());
@@ -33,7 +38,7 @@ fn quiet(app: &mut App, key: &FileKey) {
     text.commenting = None;
     text.moves += 1;
     let (moves, key) = (text.moves, key.clone());
-    if text.edit.selected().is_empty() {
+    if !can_quote(&key) || text.edit.selected().is_empty() {
         return;
     }
     after(app, REST, move |app, tx| {
@@ -70,7 +75,7 @@ pub fn select_lines(app: &mut App, key: &FileKey, anchor: usize, line: usize) {
     let bytes = text::line_bytes(&text.edit.text, lines.0, lines.1);
     text.edit.set_selection(bytes.start, bytes.end);
     text.moves += 1;
-    text.commenting = Some(Commenting { lines, draft: None });
+    text.commenting = can_quote(key).then_some(Commenting { lines, draft: None });
 }
 
 fn form_key(key: &FileKey) -> String {

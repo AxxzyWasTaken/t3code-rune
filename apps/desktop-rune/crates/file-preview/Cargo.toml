@@ -30,3 +30,6 @@ zip = { version = "9", default-features = false, features = [
   "aes-crypto",
   "deflate-flate2-zlib-rs",
 ] }
+
+[dev-dependencies]
+t3-rpc = { path = "../rpc" }

@@ -1,9 +1,12 @@
 //! One file of a real folder on a throwaway server:
 //! `FOLDER=/path FILE=src/main.rs [LINE=20] [SIZE=720x800] scripts/test-server.sh
 //! cargo run -p t3-file-preview --example file-preview-scene -- --realtime --at 3 --snap out.png`.
+//! With `ATTACH=<type>` the file is uploaded, as one on a message is, and shown from there.
 
 use rune::{Cx, El, Tx, col, el};
+use serde_json::json;
 use t3_core::{App, Environment, EnvironmentId, Route, ThreadRef, intent, session::Session};
+use t3_rpc::Client;
 use t3_settings_appearance::library::Mode;
 use t3_store::{
     ModelSelection, NewProject, NewThread, Store, create_project, create_thread, new_id,
@@ -13,6 +16,8 @@ struct Live(ThreadRef);
 
 /// The file on show, which links and folder menus change.
 struct Shown(String);
+
+struct Attached(Option<intent::AttachedFile>);
 
 fn main() {
     let size = std::env::var("SIZE").ok().and_then(|size| {
@@ -54,6 +59,9 @@ fn setup(app: &mut App) {
     });
     let session = Session::sign_in(&var("T3_URL"), &var("T3_TOKEN")).expect("signs in");
     let client = session.connect(|why| println!("closed: {why}")).expect("connects");
+    let attached = std::env::var("ATTACH").ok().map(|mime| upload(&session, &client, mime));
+    app.insert(Attached(attached));
+    app.on::<intent::AttachFiles>(|_, _, attach| println!("attach: {:?}", attach.paths));
     let home = EnvironmentId::from("local");
     let environment = Environment {
         label: "Test".into(),
@@ -66,6 +74,22 @@ fn setup(app: &mut App) {
     app.route = Route::Thread(thread.clone());
     app.insert(Live(thread));
     app.insert(Shown(var("FILE")));
+}
+
+fn upload(session: &Session, client: &Client, mime_type: String) -> intent::AttachedFile {
+    let path = std::path::Path::new(&var("FOLDER")).join(var("FILE"));
+    let bytes = std::fs::read(&path).expect("reads the file");
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let kind = if mime_type.starts_with("image/") { "image" } else { "file" };
+    let file =
+        json!({ "type": kind, "name": name, "mimeType": mime_type, "sizeBytes": bytes.len() });
+    let (tx, rx) = std::sync::mpsc::channel();
+    client.call("attachments.createUploadUrl", file, move |reply| drop(tx.send(reply)));
+    let place = rx.recv().expect("answers").expect("takes the file");
+    let to = format!("{}{}", session.http_base, place["relativeUrl"].as_str().expect("an address"));
+    ureq::post(to).header("content-type", &mime_type).send(&bytes).expect("uploads");
+    let id = place["attachmentId"].as_str().expect("an id").into();
+    intent::AttachedFile { id, name, mime_type, size: bytes.len() as u64 }
 }
 
 fn begin(app: &mut App, tx: &mut Tx) {
@@ -111,6 +135,9 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
     let thread = &app.get::<Live>().0;
     let store = app.get::<Store>();
     let page = col().key("page").w_full().h_full().on_mount(begin);
+    if let Some(file) = &app.get::<Attached>().0 {
+        return page.child(t3_file_preview::attachment(app, cx, thread, file.clone()));
+    }
     if store.thread(thread).is_some() {
         let file = t3_file_preview::panel(app, cx, thread, &app.get::<Shown>().0);
         return page.child(col().key("file").w_full().h_full().on_mount(open).child(file));

@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 
 use rune::{Anim, Cx, El, Live, Spring, SpringPair, Transition, Tx, col, el, row};
 use rune_kit::headless::Dialog;
+use t3_core::intent::AttachedFile;
 use t3_core::{App, ThreadRef, motion};
 use t3_prefs::{t, ui_state};
 use t3_ui::{SplitAxis, SplitHandle};
@@ -226,6 +227,11 @@ fn body(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, surface: &Surface) -> E
         Surface::Diff => t3_diff::panel(app, cx, thread),
         Surface::Files => t3_files::panel(app, cx, thread),
         Surface::File { path } => t3_file_preview::panel(app, cx, thread, path),
+        Surface::Attachment { id, name, mime_type, size } => {
+            let (id, name, mime_type) = (id.as_str().into(), name.clone(), mime_type.clone());
+            let file = AttachedFile { id, name, mime_type, size: *size };
+            t3_file_preview::attachment(app, cx, thread, file)
+        }
         Surface::Browser => t3_preview::panel(app, cx, thread),
         Surface::Device => t3_device::panel(app, cx, thread),
         Surface::Terminal => t3_terminal::panel(app, cx, thread),

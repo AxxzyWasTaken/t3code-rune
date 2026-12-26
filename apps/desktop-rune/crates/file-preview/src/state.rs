@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use rune::{Image, ImageCache, TextEdit, Tx};
 use rune_kit::{CodeLayoutHandle, ImageZoom};
+use t3_core::intent::AttachedFile;
 use t3_core::{App, EnvironmentId, ThreadRef};
 use t3_files::open_in::Target;
 use t3_store::{Item, ItemBody, Store};
@@ -29,6 +30,8 @@ pub struct FileKey {
     pub cwd: Arc<str>,
     /// Relative to `cwd`, or absolute for a file outside it.
     pub path: Arc<str>,
+    /// Set for a file on a message. Its path is only a name, and it is in no folder.
+    pub attachment: Option<Arc<AttachedFile>>,
 }
 
 impl FileKey {
@@ -42,18 +45,29 @@ impl FileKey {
         Target::file(&self.environment, self.absolute(), line)
     }
 
+    /// Whether it is outside the project.
     pub fn is_host(&self) -> bool {
-        kind::is_host_path(&self.path)
+        self.attachment.is_some() || kind::is_host_path(&self.path)
     }
 
     /// The start of every element key in this file's panel. Rune reads a slash as a step into an
     /// element, so there are none.
     pub fn id(&self) -> String {
-        format!("file:{}:{}", self.cwd, self.path).replace('/', "|")
+        match &self.attachment {
+            Some(file) => format!("attachment:{}:{}", self.environment, file.id).replace('/', "|"),
+            None => format!("file:{}:{}", self.cwd, self.path).replace('/', "|"),
+        }
     }
 
     pub fn name(&self) -> &str {
-        kind::file_name(&self.path)
+        let Some(file) = &self.attachment else { return kind::file_name(&self.path) };
+        // A name supplied by another machine must stay inside the download folder.
+        let name = kind::file_name(&file.name);
+        match name {
+            "" | "." | ".." => "file",
+            _ if name.contains(':') => "file",
+            _ => name,
+        }
     }
 }
 
@@ -64,6 +78,7 @@ pub fn locate(app: &App, thread: &ThreadRef, path: &str) -> Option<FileKey> {
         environment: thread.environment.clone(),
         cwd: cwd.into(),
         path: kind::workspace_path(cwd, path).into(),
+        attachment: None,
     })
 }
 
@@ -92,6 +107,8 @@ pub struct OpenFile {
     /// A revealed line shows the source whatever the saved view is.
     pub source: bool,
     pub saving_copy: bool,
+    /// Being added to the next message.
+    pub adding: bool,
     used: Cell<u64>,
 }
 
@@ -137,6 +154,8 @@ pub struct TextFile {
     pub moves: u64,
     /// The text as the table view reads it, made when that view opens.
     pub table: Option<Arc<[u8]>>,
+    /// An attached page as it reads. A project's own pages open in the browser.
+    pub page: Option<t3_documents::Html>,
 }
 
 pub struct ArchiveView {
@@ -241,6 +260,15 @@ impl Files {
         }
     }
 
+    /// Whether this connection may read the file. None until the server has said.
+    pub fn may_read(&self, key: &FileKey) -> Option<bool> {
+        // Whoever may read a message may read what is attached to it.
+        if key.attachment.is_some() {
+            return Some(true);
+        }
+        self.grants.get(&key.environment).map(|grants| grants.read)
+    }
+
     pub fn can_write(&self, key: &FileKey) -> bool {
         !key.is_host() && self.grants.get(&key.environment).is_some_and(|it| it.write)
     }
@@ -295,6 +323,7 @@ impl OpenFile {
             marked: None,
             source: false,
             saving_copy: false,
+            adding: false,
             used: Cell::new(u64::MAX),
         }
     }
@@ -306,6 +335,12 @@ impl OpenFile {
             Content::Text(text) => Some(text.commenting.as_ref()?.lines),
             _ => None,
         })
+    }
+
+    /// Reads it again when it next shows. An attachment never changes, so once is enough.
+    pub fn outdate(&mut self, key: &FileKey) {
+        self.stale |= key.attachment.is_none()
+            || matches!(self.content, Content::Loading | Content::Failed(_));
     }
 
     pub fn has_draft(&self) -> bool {
@@ -357,6 +392,7 @@ mod tests {
             environment: thread.environment.clone(),
             cwd: "/work".into(),
             path: "notes".into(),
+            attachment: None,
         };
         let mut file = OpenFile::new(thread, Kind::Text);
         file.content = Content::Text(Box::new(TextFile::new("draft".into(), 5)));

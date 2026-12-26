@@ -14,7 +14,7 @@ use t3_store::Store;
 use t3_ui::{Button, ButtonSize, Icon, Popover, busy_mark, file_icon, folder_icon, font, icon};
 
 use crate::state::{FileKey, Files, OpenFile};
-use crate::{actions, explorer};
+use crate::{actions, attachment, explorer};
 
 const ROW: f32 = 28.0;
 
@@ -160,6 +160,20 @@ pub fn view(
     key: &FileKey,
     file: Option<&OpenFile>,
 ) -> El {
+    let place = match &key.attachment {
+        Some(attached) => attachment::title(app, attached),
+        None => trail(app, key, file),
+    };
+    let tree = (!key.is_host()).then(|| explorer::button(app, cx, thread));
+    let buttons = row().gap(2.0).children(actions::buttons(app, thread, key, file)).children(tree);
+    let header =
+        row().w_full().h(39.0).pl(8.0).pr(8.0).gap(8.0).items_center().child(place).child(buttons);
+    let line = el().w_full().h(1.0).fill(app.colors.hairline);
+    col().key("header").w_full().child(header).child(line)
+}
+
+/// The way to the file, folder by folder.
+fn trail(app: &App, key: &FileKey, file: Option<&OpenFile>) -> El {
     let project = (!key.is_host()).then(|| project_name(app, key, file));
     let crumbs = crumbs(&key.path, project.as_deref());
     let last = crumbs.len().saturating_sub(1);
@@ -170,8 +184,7 @@ pub fn view(
             strip = strip.child(between(app, key, project.as_deref(), at, label, path));
         }
     }
-    let strip = el()
-        .key(crumbs_key(key))
+    el().key(crumbs_key(key))
         .role("navigation")
         .label(t(app, "File path", &[]))
         .grow(1.0)
@@ -180,13 +193,7 @@ pub fn view(
         .scroll_x()
         .scroll_x_wheel(true)
         .scroll_edge_fade(12.0)
-        .child(strip);
-    let tree = (!key.is_host()).then(|| explorer::button(app, cx, thread));
-    let buttons = row().gap(2.0).children(actions::buttons(app, key, file)).children(tree);
-    let header =
-        row().w_full().h(39.0).pl(8.0).pr(8.0).gap(8.0).items_center().child(strip).child(buttons);
-    let line = el().w_full().h(1.0).fill(app.colors.hairline);
-    col().key("header").w_full().child(header).child(line)
+        .child(strip)
 }
 
 fn crumb(

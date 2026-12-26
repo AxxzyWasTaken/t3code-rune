@@ -360,6 +360,33 @@ mod tests {
     }
 
     #[test]
+    fn an_attachment_from_a_side_chat_keeps_its_own_machine() {
+        let (mut rt, main, _) = two_chats();
+        let side = ThreadRef { environment: "remote".into(), thread: "other".into() };
+        rt.update(|app, tx| {
+            app.emit(tx, OpenPanel { thread: main.clone(), panel: Panel::Subagent(side.clone()) });
+        });
+        for _ in 0..16 {
+            rt.frame(0.016);
+        }
+        assert_eq!(ChatPane::Side.thread(&rt.state), Some(&side));
+        let file = intent::AttachedFile {
+            id: "report-1".into(),
+            name: "report.zip".into(),
+            mime_type: "application/zip".into(),
+            size: 2048,
+        };
+        let panel = Panel::Attachment(file);
+        rt.update(|app, tx| app.emit(tx, OpenPanel { thread: side.clone(), panel }));
+        for _ in 0..16 {
+            rt.frame(0.016);
+        }
+        assert!(t3_right_panel::is_open(&rt.state, &main));
+        assert!(rt.find("attachment:remote:report-1").is_some());
+        assert!(rt.a11y_json().contains("report.zip"));
+    }
+
+    #[test]
     fn find_targets_the_focused_conversation() {
         let (mut rt, main, side) = two_chats();
         for thread in [&side, &main] {

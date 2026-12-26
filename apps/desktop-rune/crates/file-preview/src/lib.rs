@@ -7,13 +7,14 @@
 //! written; the server's revision check decides whether it may replace what is on disk.
 
 use rune::{Cx, El, ScrollSpec, Transition, Tx, col, el, row};
-use t3_core::intent::{Connected, OpenPanel, Panel};
+use t3_core::intent::{AttachedFile, Connected, OpenPanel, Panel};
 use t3_core::{App, ThreadRef};
 use t3_store::DetailChanged;
 
 mod actions;
 mod archive;
 mod asset;
+mod attachment;
 mod database;
 mod editor;
 mod explorer;
@@ -49,16 +50,18 @@ pub fn register(app: &mut App) {
         files.grants.remove(environment);
         files.asking_grants.remove(environment);
         // What was asked before the connection dropped will not be answered.
-        for (_, file) in files.open.iter_mut().filter(|(key, _)| key.environment == *environment) {
-            (file.stale, file.loading) = (true, false);
+        for (key, file) in files.open.iter_mut().filter(|(key, _)| key.environment == *environment)
+        {
+            file.outdate(key);
+            file.loading = false;
         }
         write::resume(app, tx, environment);
     });
     app.on::<DetailChanged>(|app, _, DetailChanged(thread)| {
         let Some(seen) = work_seen(app, thread) else { return };
-        for file in app.get_mut::<Files>().open.values_mut() {
+        for (key, file) in &mut app.get_mut::<Files>().open {
             if file.thread == *thread && file.seen.as_ref() != Some(&seen) {
-                file.stale = true;
+                file.outdate(key);
                 file.seen = Some(seen.clone());
             }
         }
@@ -112,8 +115,23 @@ pub fn flush(app: &mut App, thread: &ThreadRef, path: &str) {
 }
 
 pub fn panel(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, path: &str) -> El {
-    let page = col().w_full().h_full().min_h(0.0).fill(app.colors.canvas);
-    let Some(key) = locate(app, thread, path) else { return page.child(states::loading(app)) };
+    match locate(app, thread, path) {
+        Some(key) => page(app, cx, thread, key),
+        None => blank(app).child(states::loading(app)),
+    }
+}
+
+/// A file on one of the thread's messages.
+pub fn attachment(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, file: AttachedFile) -> El {
+    page(app, cx, thread, FileKey::attachment(thread, file))
+}
+
+fn blank(app: &App) -> El {
+    col().w_full().h_full().min_h(0.0).fill(app.colors.canvas)
+}
+
+fn page(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: FileKey) -> El {
+    let page = blank(app);
     let files = app.get::<Files>();
     if files.touch(&key)
         && let Some(handle) = &app.handle
@@ -122,14 +140,14 @@ pub fn panel(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, path: &str) -> El 
         handle.update(move |app: &mut App, tx| load::load(app, tx, &key, &thread));
     }
     let file = files.file(&key);
-    let Some(grants) = files.grants.get(&key.environment) else {
+    let Some(may_read) = files.may_read(&key) else {
         if !app.environments.contains_key(&key.environment) {
             let message = t3_prefs::t(app, "This environment is not connected.", &[]);
             return page.child(states::failure(app, &key, message, false));
         }
         return page.child(states::checking(app));
     };
-    if !grants.read {
+    if !may_read {
         let message = t3_prefs::t(app, "This connection cannot read host files.", &[]);
         return page.child(states::failure(app, &key, message, false));
     }
@@ -151,8 +169,9 @@ pub fn panel(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, path: &str) -> El 
         .transition(Transition::none())
         .on_mount(move |app: &mut App, tx: &mut Tx| {
             // A file that comes back into view may have changed since it was read.
-            if let Some(file) = app.get_mut::<Files>().file_mut(&shown) {
-                file.stale |= !file.loading;
+            let file = app.get_mut::<Files>().file_mut(&shown);
+            if let Some(file) = file.filter(|file| !file.loading) {
+                file.outdate(&shown);
             }
             if !shown.is_host() {
                 t3_files::follow(app, tx, &of, &shown.path);
@@ -168,7 +187,8 @@ pub fn panel(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, path: &str) -> El 
         move |app: &mut App, event, tx: &mut Tx| {
             let has_text = app.get::<Files>().file(&keys).is_some_and(|file| {
                 matches!(file.content, Content::Large(_))
-                    || matches!(file.content, Content::Text(_)) && !actions::is_rendered(app, file)
+                    || matches!(file.content, Content::Text(_))
+                        && !actions::is_rendered(app, &keys, file)
             });
             has_text && editor::on_key(app, tx, &keys, event)
         },
@@ -179,7 +199,7 @@ fn body(app: &App, cx: &mut Cx<App>, key: &FileKey, file: &OpenFile) -> El {
     match &file.content {
         Content::Loading => states::loading(app),
         Content::Failed(failed) => states::failed(app, key, failed),
-        Content::Text(text) if actions::is_rendered(app, file) => {
+        Content::Text(text) if actions::is_rendered(app, key, file) => {
             rendered(app, cx, key, file, text)
         }
         Content::Text(text) => editor::view(app, cx, key, file, text),
@@ -197,6 +217,12 @@ fn body(app: &App, cx: &mut Cx<App>, key: &FileKey, file: &OpenFile) -> El {
 }
 
 fn rendered(app: &App, cx: &mut Cx<App>, key: &FileKey, file: &OpenFile, text: &TextFile) -> El {
+    let scroll = format!("{}:rendered:scroll", key.id());
+    let width = 760.0;
+    if let Some(page) = &text.page {
+        let width = cx.layout_size(&scroll).map_or(width, |[wide, _]| (wide - 48.0).min(width));
+        return document(scroll, el().w(width).child(page.draw(app, width, 1.0)));
+    }
     if let Some(bytes) = text.table.as_ref().filter(|_| file.kind == Kind::Table) {
         let viewer = t3_documents::viewer(app, cx, &key.path, bytes);
         return el().w_full().grow(1.0).min_h(0.0).child(viewer);
@@ -211,9 +237,14 @@ fn rendered(app: &App, cx: &mut Cx<App>, key: &FileKey, file: &OpenFile, text: &
     };
     let path = key.absolute();
     let folder = path.rfind(['/', '\\']).map_or("", |at| &path[..at]);
-    let page = t3_markdown::document(app, cx, &id, source, Some(&file.thread), folder);
-    let page = el().w_full().max_w(760.0).child(page);
+    // An attachment lies in no folder, so its links to files lead nowhere.
+    let thread = key.attachment.is_none().then_some(&file.thread);
+    let page = t3_markdown::document(app, cx, &id, source, thread, folder);
+    document(scroll, el().w_full().max_w(width).child(page))
+}
+
+fn document(key: String, page: El) -> El {
     let page = col().w_full().items_center().px(24.0).py(20.0).child(page);
-    let scroll = el().key(format!("{id}:scroll")).w_full().grow(1.0).min_h(0.0);
+    let scroll = el().key(key).w_full().grow(1.0).min_h(0.0);
     scroll.scroll(ScrollSpec::default()).child(page)
 }

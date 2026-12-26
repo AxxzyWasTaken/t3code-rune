@@ -50,11 +50,9 @@ pub fn register(app: &mut App) {
     app.insert(media::Loads::default());
     app.insert(playback::Sounds::default());
     app.insert(viewer::Viewer::default());
-    app.insert(preview::Preview::default());
     app.insert(actions::Edits::default());
     app.insert(Folds::default());
     app.fill(Slot::Overlay("media-viewer"), viewer::overlay);
-    app.fill(Slot::Overlay("message-file"), preview::overlay);
     app.fill(Slot::Overlay("edit-from-here"), actions::overlay);
     app.on::<Connected>(|app, _, Connected(environment)| media::reconnected(app, environment));
     app.on::<OpenPicture>(viewer::open_picture);
