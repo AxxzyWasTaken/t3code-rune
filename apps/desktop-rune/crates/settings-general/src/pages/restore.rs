@@ -83,12 +83,17 @@ fn changed(app: &App) -> Vec<String> {
     links.into_iter().chain(items).chain(images).map(|label| t(app, label, &[])).collect()
 }
 
-pub fn button(app: &App) -> El {
-    Button::new(t(app, "Restore device defaults", &[]))
+pub fn button(app: &App, compact: bool) -> El {
+    let label = t(app, "Restore device defaults", &[]);
+    let button = if compact {
+        Button::icon(Icon::RotateCcw, label)
+    } else {
+        Button::new(label).lead(Icon::RotateCcw)
+    };
+    button
         .key("restore-defaults")
         .kind(ButtonKind::GhostMuted)
         .size(ButtonSize::Sm)
-        .lead(Icon::RotateCcw)
         .disabled(changed(app).is_empty())
         .on_press(|app, tx| {
             let settings = changed(app).join(", ");

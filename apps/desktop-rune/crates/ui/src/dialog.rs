@@ -257,9 +257,9 @@ pub fn page_modal(app: &App, cx: &Cx<App>, key: &str, label: &str, content: El) 
     // The window's own buttons are drawn over everything, so the panel starts below them.
     let chrome = cx.chrome_insets();
     let top = gap.max(chrome.top).max(chrome.height);
-    let enter = Transition::opacity()
-        .combined(Transition::scale_anchor(0.96, rune::Vec2::new(0.5, 0.5)))
-        .springs(motion::OVERLAY);
+    // Scaling an entire settings page moves every line of text while it opens.
+    let mut enter = Transition::opacity().springs(motion::OVERLAY);
+    enter.insertion.opacity = 0.8;
     let panel = surface(app, col(), 16.0)
         .w_full()
         .h_full()

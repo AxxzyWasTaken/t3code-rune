@@ -11,13 +11,13 @@ pub const ROWS: Spring = Spring::new(0.18, 0.0);
 /// Rows and panes making room for each other.
 pub const LAYOUT: Spring = Spring::new(0.34, 0.06);
 /// Menus, popovers, dialogs and toasts: a little life going in, none going out.
-pub const OVERLAY: SpringPair = SpringPair::new(Spring::new(0.28, 0.22), Spring::new(0.16, 0.0));
+pub const OVERLAY: SpringPair = SpringPair::new(Spring::new(0.18, 0.05), Spring::new(0.12, 0.0));
 /// Side panels, drawers and pages.
 pub const PANEL: SpringPair = SpringPair::new(Spring::new(0.32, 0.08), Spring::new(0.22, 0.0));
 /// Delay between neighbours when a short list arrives together.
-pub const STAGGER: f32 = 0.018;
+pub const STAGGER: f32 = 0.012;
 /// Later rows share the last delay, so a long list never feels slow.
-pub const STAGGER_LIMIT: usize = 8;
+pub const STAGGER_LIMIT: usize = 4;
 
 pub fn stagger(index: usize) -> f32 {
     index.min(STAGGER_LIMIT) as f32 * STAGGER
@@ -25,9 +25,10 @@ pub fn stagger(index: usize) -> f32 {
 
 /// Grows out of the control that opened it. `anchor` is the origin, from 0 to 1 on each axis.
 pub fn popup(anchor_x: f32, anchor_y: f32) -> Transition {
-    Transition::opacity()
-        .combined(Transition::scale_anchor(0.92, Vec2::new(anchor_x, anchor_y)))
-        .springs(OVERLAY)
+    // Start legible, and fade out in place so text stays sharp on dismissal.
+    let mut enter = Transition::scale_anchor(0.98, Vec2::new(anchor_x, anchor_y));
+    enter.insertion.opacity = 0.8;
+    Transition::asymmetric(enter, Transition::opacity()).springs(OVERLAY)
 }
 
 /// A new message, tool row or card settling into the timeline.

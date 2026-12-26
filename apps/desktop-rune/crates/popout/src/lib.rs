@@ -99,6 +99,7 @@ pub fn open(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     let title = title(app, thread);
     let spec = SharedWindowSpec::new(key.clone(), title, SIZE, view)
         .min_size(MIN_SIZE)
+        .font_smoothing(t3_ui::font::smoothing(client::settings(app).font_smoothing))
         .on_ime(t3_terminal::on_ime)
         .poll(|app: &mut App, _, tx: &mut Tx| app.catch_up(tx))
         .on_close(|app: &mut App, tx: &mut Tx| {

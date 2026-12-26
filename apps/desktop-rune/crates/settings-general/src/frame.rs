@@ -61,7 +61,7 @@ pub fn frame(app: &App, cx: &mut Cx<App>, section: &'static str, content: El) ->
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .child(header(app, section))
+        .child(header(app, section, cx.window_width() < 480.0))
         .child(page(app, section, content));
     let body =
         row().w_full().grow(1.0).min_h(0.0).child(nav::view(app, section, narrow)).child(page);
@@ -90,7 +90,7 @@ fn on_key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-fn header(app: &App, section: &'static str) -> El {
+fn header(app: &App, section: &'static str, compact: bool) -> El {
     let c = &app.colors;
     let here = sections::find(section);
     let title = here.map_or_else(String::new, |section| t(app, section.label, &[]));
@@ -110,7 +110,7 @@ fn header(app: &App, section: &'static str) -> El {
         .truncate()
         .shrink()
         .role("heading");
-    let restore = (section == "general").then(|| pages::restore::button(app));
+    let restore = (section == "general").then(|| pages::restore::button(app, compact));
     let close = Button::icon(Icon::X, t(app, "Close settings", &[]))
         .key("settings-close")
         .kind(ButtonKind::GhostMuted)
@@ -128,7 +128,11 @@ fn header(app: &App, section: &'static str) -> El {
         .w_full()
         .max_w(PAGE_WIDTH)
         .h_full()
-        .pr(if section == "general" { 176.0 } else { 32.0 })
+        .pr(match (section, compact) {
+            ("general", true) => 64.0,
+            ("general", false) => 176.0,
+            _ => 32.0,
+        })
         .gap(4.0)
         .items_center()
         .children(back)

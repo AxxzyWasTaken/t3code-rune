@@ -16,12 +16,12 @@ fn main() {
         on_key: Some(t3_desktop::keep_from_menu),
         ..AppSpec::new("T3 Code Rune", (width, height), App::default, view)
     };
-    let app = t3_desktop::configure(rune::App::new(spec)).on_key_capture(
-        |app: &mut App, key: &KeyEvent, tx: &mut Tx| {
+    let app = rune::App::new(spec).font_smoothing(t3_ui::font::smoothing(true));
+    let app =
+        t3_desktop::configure(app).on_key_capture(|app: &mut App, key: &KeyEvent, tx: &mut Tx| {
             (!t3_palette::is_open(app) && t3_wrapped::on_key(app, key, tx))
                 || app.on_key.is_some_and(|f| f(app, key, tx))
-        },
-    );
+        });
     let app = app.on_quit_request(t3_file_preview::before_quit);
     let app = t3_popout::configure(app.on_ime(t3_terminal::on_ime));
     let app = t3_native::configure(t3_notify::configure(app));
