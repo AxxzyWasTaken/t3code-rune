@@ -59,8 +59,16 @@ impl Bundle {
         self.folder.join("previous.app")
     }
 
-    /// Where a download goes. Nothing in the folder is needed by then.
+    /// Decide at launch. A folder created later belongs to the next download.
+    pub fn needs_cleanup(&self) -> bool {
+        self.folder.exists()
+    }
+
+    /// Never remove the rollback copy if startup cleanup failed.
     pub fn staging(&self) -> Result<PathBuf, String> {
+        if self.previous().exists() {
+            return Err("The previous update has not finished yet.".into());
+        }
         let _ = fs::remove_dir_all(&self.folder);
         fs::create_dir_all(&self.folder).map_err(|error| explain(&error.to_string()))?;
         Ok(self.folder.join("update.zip"))
@@ -349,12 +357,29 @@ mod tests {
     }
 
     #[test]
+    fn early_download_survives_startup_cleanup() {
+        let place = place("early", "true");
+        let bundle = &place.bundle;
+        fs::remove_dir_all(&bundle.folder).unwrap();
+        let cleanup = bundle.needs_cleanup();
+        let download = bundle.staging().unwrap();
+        fs::write(&download, "new release").unwrap();
+        if cleanup {
+            bundle.settle();
+        }
+        assert_eq!(fs::read_to_string(download).unwrap(), "new release");
+    }
+
+    #[test]
     fn the_old_app_goes_only_once_the_new_one_works() {
         let place = place("works", "true");
         let bundle = &place.bundle;
         bundle.replace(&place.new_app()).unwrap();
         assert_eq!((version(&bundle.app), version(&bundle.previous())), ("2".into(), "1".into()));
         bundle.mark_started();
+        assert!(bundle.needs_cleanup());
+        assert!(bundle.staging().is_err());
+        assert_eq!(version(&bundle.previous()), "1");
         assert_eq!(bundle.settle(), Ended::Updated);
         assert_eq!(version(&bundle.app), "2");
         assert!(!bundle.folder.exists());

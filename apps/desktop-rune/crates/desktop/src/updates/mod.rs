@@ -61,6 +61,8 @@ pub struct Updates {
     pub notes: Option<String>,
     pub percent: u8,
     receiving: bool,
+    #[cfg(target_os = "macos")]
+    settling: bool,
     pub checked_at: Option<Timestamp>,
     /// Why it is off, or what went wrong last.
     pub message: Option<String>,
@@ -139,6 +141,8 @@ pub(crate) fn register(app: &mut App) {
         notes: None,
         percent: 0,
         receiving: false,
+        #[cfg(target_os = "macos")]
+        settling: false,
         checked_at: None,
         message: None,
         refusal: None,
@@ -206,29 +210,45 @@ pub(crate) fn mark_started() {
 
 /// Lets go of the old app once this one has worked for a moment.
 #[cfg(target_os = "macos")]
-fn settle(app: &App) {
+fn settle(app: &mut App) {
     const WORKS: Duration = Duration::from_secs(3);
-    t3_ui::after(app, WORKS, |app, tx| {
-        let handle = app.handle.clone();
-        let work = move || {
-            let Some(bundle) = bundle::Bundle::own() else { return };
-            let ended = bundle.settle();
-            let is_unknown = bundle.is_unknown_to_system();
-            let Some(handle) = handle else { return };
-            handle.update(move |app: &mut App, tx: &mut Tx| {
-                app.get_mut::<Updates>().is_unknown_to_system = is_unknown;
-                if ended == bundle::Ended::PutBack {
-                    let words = "The new version did not start, so this one was put back.";
-                    let notice = t3_ui::Toast::error(t(app, "Update failed", &[]));
-                    let words = t(app, words, &[]);
-                    t3_ui::toast(app, tx, notice.description(words).persistent());
+    let Some(handle) = app.handle.clone() else { return };
+    let Some(bundle) = bundle::Bundle::own() else { return };
+    let cleanup = bundle.needs_cleanup();
+    let started = handle.clone();
+    let work = move || {
+        let ended = if cleanup { bundle.settle() } else { bundle::Ended::Nothing };
+        let is_unknown = bundle.is_unknown_to_system();
+        handle.update(move |app: &mut App, tx: &mut Tx| {
+            let updates = app.get_mut::<Updates>();
+            updates.is_unknown_to_system = is_unknown;
+            updates.settling = false;
+            if cleanup && updates.status == UpdateStatus::Downloading {
+                start_download(app, tx);
+            }
+            if ended == bundle::Ended::PutBack {
+                let words = "The new version did not start, so this one was put back.";
+                let notice = t3_ui::Toast::error(t(app, "Update failed", &[]));
+                let words = t(app, words, &[]);
+                t3_ui::toast(app, tx, notice.description(words).persistent());
+            }
+        });
+    };
+    // The window must still be responsive before we dismiss the rollback copy.
+    let check = move || {
+        started.update(move |app: &mut App, tx: &mut Tx| {
+            if rune::task::spawn("update-settle", work).is_err() {
+                let updates = app.get_mut::<Updates>();
+                updates.settling = false;
+                if cleanup && updates.status == UpdateStatus::Downloading {
+                    downloaded(app, tx, Err("Could not finish the previous update.".into()));
                 }
-            });
-        };
-        if rune::task::spawn("update-settle", work).is_err() {
-            tx.animated();
-        }
-    });
+            }
+        });
+    };
+    if rune::task::spawn_after("update-started", WORKS, check).is_ok() {
+        app.get_mut::<Updates>().settling = cleanup;
+    }
 }
 
 fn own_reason(updates: &Updates) -> Option<&'static str> {
@@ -374,17 +394,30 @@ pub fn prepare(app: &mut App, tx: &mut Tx) {
 }
 
 fn fetch(app: &mut App, tx: &mut Tx, asks: bool) {
-    let Some(handle) = app.handle.clone() else { return };
-    let updates = app.get_mut::<Updates>();
-    if updates.status != UpdateStatus::Available {
+    if app.handle.is_none() {
         return;
     }
-    let (Some(release), kind) = (updates.release.clone(), updates.kind) else { return };
+    let updates = app.get_mut::<Updates>();
+    if updates.status != UpdateStatus::Available || updates.release.is_none() {
+        return;
+    }
     updates.percent = 0;
     updates.receiving = false;
     updates.message = None;
     updates.asks = asks;
     change(app, tx, UpdateStatus::Downloading);
+    // Keep the early manifest check. Only staging shares the previous Mac update's folder.
+    #[cfg(target_os = "macos")]
+    if self::updates(app).settling {
+        return;
+    }
+    start_download(app, tx);
+}
+
+fn start_download(app: &mut App, tx: &mut Tx) {
+    let Some(handle) = app.handle.clone() else { return };
+    let updates = updates(app);
+    let (Some(release), kind) = (updates.release.clone(), updates.kind) else { return };
     let work = move || {
         let mut shown = None;
         let progress = |done: u64, total: u64| {
