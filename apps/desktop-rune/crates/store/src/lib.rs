@@ -156,14 +156,8 @@ impl Store {
 
     /// The subagents, forks and side chats directly under a thread, oldest first.
     pub fn children(&self, parent: &ThreadRef) -> Vec<&Arc<Thread>> {
-        let mine = |thread: &&Arc<Thread>| {
-            thread.lineage.parent_thread_id.as_ref() == Some(&parent.thread)
-                && !thread.is_archived()
-        };
-        let shell = self.shell(&parent.environment);
-        let mut threads: Vec<_> = shell.into_iter().flat_map(Shell::threads).filter(mine).collect();
-        threads.sort_by_key(|thread| (thread.created_at, thread.id.clone()));
-        threads
+        let Some(shell) = self.shell(&parent.environment) else { return Vec::new() };
+        shell.children(&parent.thread)
     }
 
     /// What a thread's row shows. Ready when the thread is unknown.
