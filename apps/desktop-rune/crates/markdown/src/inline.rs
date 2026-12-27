@@ -766,7 +766,10 @@ pub enum Read<'a> {
 /// Reads `[words](destination "title")` at the start of `text`.
 pub fn read_link(text: &str) -> Read<'_> {
     let bytes = text.as_bytes();
-    let (mut depth, mut at) = (0, 0);
+    if !text.starts_with('[') {
+        return Read::Not;
+    }
+    let (mut depth, mut at) = (1, 1);
     let close = loop {
         match bytes.get(at) {
             None => return Read::Unfinished,

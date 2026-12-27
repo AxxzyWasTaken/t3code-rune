@@ -89,7 +89,13 @@ fn field_label(key: &str) -> String {
     }
     let words = out.split(' ').enumerate().map(|(index, word)| match word {
         "api" | "url" | "id" => word.to_uppercase(),
-        word if index == 0 => word[..1].to_uppercase() + &word[1..],
+        word if index == 0 => {
+            let mut letters = word.chars();
+            letters
+                .next()
+                .map(|first| first.to_uppercase().chain(letters).collect())
+                .unwrap_or_default()
+        }
         word => word.to_owned(),
     });
     words.collect::<Vec<_>>().join(" ")
@@ -164,6 +170,13 @@ mod tests {
         for bad in ["op://v/i", "op://v/i/f/g/h", "op:// v/i/f", "https://v/i/f", "op://v/i/f?x"] {
             assert!(!is_reference(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn field_names_can_start_with_unicode() {
+        assert_eq!(field_label("équipeToken"), "Équipe token");
+        assert_eq!(field_label("鍵"), "鍵");
+        assert_eq!(field_label(""), "");
     }
 
     #[test]

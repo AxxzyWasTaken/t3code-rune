@@ -76,6 +76,17 @@ fn math_marks_are_words_when_math_is_off() {
 }
 
 #[test]
+fn inline_code_with_digits_after_unicode_stays_code() {
+    let message = "Changed `1→2` to `3→4` in `café2`.";
+    reads(message, message);
+}
+
+#[test]
+fn a_link_label_starting_with_bang_is_not_always_an_image() {
+    reads("[!→[x]](https://a.dev)", "[!→[x]](<https://a.dev>)");
+}
+
+#[test]
 fn files_with_the_same_name_show_their_folder() {
     let doc = read("`src/a/mod.rs:3` and `src/b/mod.rs`", false);
     let text = written(&doc.parts);
