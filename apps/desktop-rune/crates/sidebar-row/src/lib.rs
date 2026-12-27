@@ -31,6 +31,7 @@ pub use group::{GroupHeading, NewThread, Section, group_row};
 pub use group_dialog::add as add_to_group;
 pub use menu::can_mark_unread;
 pub use snooze::{ask as custom_snooze, choices as snooze_choices};
+pub use status::working_icon;
 pub use worktree::delete_thread;
 
 /// Supplied by the sidebar, as bots themselves use the row through appearance settings.
@@ -50,6 +51,8 @@ pub struct RowLook {
 pub enum Place {
     #[default]
     List,
+    /// The shelf already shows the working sign.
+    Working,
     /// Under a group's heading, hanging off its line. `active` when the group holds the open thread.
     Group { last: bool, active: bool },
     /// Under a project's heading, on one line. `foreign` rows stand elsewhere, so they show which
@@ -104,7 +107,7 @@ pub fn lazy_row(app: &App, thread: &ThreadRef, look: RowLook) -> El {
     row::build(app, thread, look)
 }
 
-/// The sign a thread's row carries at its start, 16 wide. None when there is nothing new.
+/// The sign a thread's row carries, 16 wide. None when there is nothing new.
 pub fn mark(app: &App, thread: &ThreadRef) -> Option<El> {
     status::facts(app, thread)?.mark(app).map(|mark| mark.draw())
 }

@@ -116,6 +116,7 @@ fn list_row(app: &App, list: &Rc<List>, index: usize) -> El {
             let place = match group {
                 Some(group) => Place::Group { last, active: holds_open_thread(app, group) },
                 None if list.in_folders => Place::Folder { foreign: *section != Section::Active },
+                None if *section == Section::Working => Place::Working,
                 None => Place::List,
             };
             thread_row(app, thread, place)

@@ -8,8 +8,9 @@ use t3_ui::{Icon, font, icon, machine_icon};
 
 use crate::layout::{Item, Token};
 use crate::pull_requests::{self, has_badge};
+use crate::row::Shape;
 use crate::status::Facts;
-use crate::{RowLook, actions};
+use crate::{Place, RowLook, actions};
 
 /// Everything a row is drawn from.
 pub struct RowView<'a> {
@@ -17,6 +18,7 @@ pub struct RowView<'a> {
     pub target: &'a ThreadRef,
     pub facts: Facts<'a>,
     pub look: RowLook,
+    pub shape: Shape,
     pub driver: &'a str,
     pub provider_name: &'a str,
     pub machine: Machine<'a>,
@@ -212,14 +214,24 @@ impl RowView<'_> {
                 .child(icon(Icon::AlarmClock, 12.0).color(c.text_faint))
                 .child(text(left).font(numbers(font::SMALL)).color(c.text_muted));
         }
-        if let Some(mark) = facts.mark(self.app).filter(|mark| mark.in_words) {
-            return text(mark.label).font(font::SMALL_MEDIUM).color(mark.color);
+        let mark = facts.mark(self.app);
+        if let Some(mark) = &mark
+            && mark.in_words
+        {
+            return text(mark.label.clone()).font(font::SMALL_MEDIUM).color(mark.color);
         }
         let (words, color) = match facts.since() {
             Some(since) => (facts.duration(self.app, since), c.text_muted),
             None => (facts.ago(self.app), c.text_faint),
         };
-        text(words).font(numbers(font::SMALL)).color(color)
+        let time = text(words).font(numbers(font::SMALL)).color(color);
+        if let Some(mark) = mark
+            && self.shape == Shape::Card
+            && !(self.look.place == Place::Working && mark.is_working_sign())
+        {
+            return row().gap(2.0).items_center().child(mark.draw()).child(time);
+        }
+        time
     }
 }
 
