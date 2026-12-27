@@ -24,11 +24,11 @@ use crate::{effort, rail};
 
 pub const SEARCH: &str = "model-picker-search";
 const HEIGHT: f32 = 346.0;
-const LIST_WIDTH: f32 = 480.0;
+const LIST_WIDTH: f32 = 440.0;
 const MIN_LIST_WIDTH: f32 = 360.0;
 /// FloatingPlacement leaves 8 points on either side of the popup.
 const MARGINS: f32 = 16.0;
-const EFFORT_WIDTH: f32 = 192.0;
+const EFFORT_WIDTH: f32 = 160.0;
 /// The search row and the heading of the levels beside it share one rule.
 pub const HEAD: f32 = 42.0;
 

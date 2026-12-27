@@ -335,7 +335,7 @@ fn model_row(app: &App, it: &ModelRow, is_at: bool, show_provider: bool, compact
     let label = if compact && source.is_some() {
         col().w_full().gap(2.0).child(name.w_full()).children(source)
     } else {
-        row().w_full().gap(8.0).items_center().child(name).children(source.map(|s| s.w(96.0)))
+        row().w_full().gap(8.0).items_center().child(name).children(source.map(|s| s.max_w(96.0)))
     };
     let note = it
         .notice

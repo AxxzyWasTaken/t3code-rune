@@ -193,15 +193,15 @@ pub fn column(app: &App, subject: &Subject, stacked: bool) -> El {
     let head = row()
         .w_full()
         .h(HEAD)
-        .px(14.0)
-        .gap(8.0)
+        .px(10.0)
+        .gap(6.0)
         .items_center()
         .justify_between()
         .border_sides([0.0, 0.0, 1.0, 0.0], c.hairline)
         .child(text(heading).font(font::BODY).color(c.text_muted).truncate())
-        .children(
-            model.map(|name| text(name).font(font::BODY).color(c.text_faint).truncate().shrink()),
-        );
+        .children(model.map(|name| {
+            text(name).font(font::SMALL).color(c.text_faint).truncate_middle().shrink()
+        }));
 
     col().w_full().h_full().child(head).child(scroller.grow(1.0))
 }
