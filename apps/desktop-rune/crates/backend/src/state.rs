@@ -14,6 +14,7 @@ use crate::connection::{
     Blocked, Connection, ConnectionStatus, Connector, Failure, Link, Phase, Update,
 };
 use crate::connectors::{Credential, OwnServer, Paired, attached_server};
+use crate::copy_threads::Copier;
 use crate::http::Descriptor;
 use crate::message::Message;
 use crate::own_server::{add_own_server, save_settings, start_server, stop_server};
@@ -149,6 +150,7 @@ pub struct Backend {
     pub questions: VecDeque<PasswordQuestion>,
     pub answer: rune::TextEdit,
     pub serial: u64,
+    pub copier: Copier,
     /// Runs file and keyring writes one after another, off the UI thread.
     writer: Sender<Job>,
 }
@@ -169,6 +171,7 @@ impl Backend {
             questions: VecDeque::new(),
             answer: rune::TextEdit::default(),
             serial: 0,
+            copier: Copier::new(home.as_ref().ok()),
             writer,
             home,
         }

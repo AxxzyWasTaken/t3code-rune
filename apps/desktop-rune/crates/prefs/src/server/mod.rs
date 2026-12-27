@@ -233,6 +233,15 @@ pub fn has_setting(app: &App, environment: &str, key: &str) -> bool {
     server(app, environment).is_some_and(|server| server.confirmed.contains_key(key))
 }
 
+/// Whether agents on a server can use the apps on its computer, which Drift needs too. That takes
+/// our own server, on a Mac.
+pub fn has_computer_use(app: &App, environment: &str) -> bool {
+    let is_mac = config(app, environment)
+        .and_then(|config| config.get("environment"))
+        .is_some_and(|environment| environment["platform"]["os"] == "darwin");
+    is_mac && has_setting(app, environment, "enableAgentComputerUse")
+}
+
 /// Whether any connected server has a setting.
 pub fn any_has_setting(app: &App, key: &str) -> bool {
     app.environments.keys().any(|environment| has_setting(app, environment, key))
@@ -658,5 +667,31 @@ fn receive(app: &mut App, tx: &mut Tx, environment: &EnvironmentId, update: Upda
     }
     if config {
         app.emit(tx, ServerConfigChanged { environment: environment() });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn computer_use_takes_a_server_that_has_it_on_a_mac() {
+        let object = |value: Value| value.as_object().cloned().unwrap_or_default();
+        for (os, settings, expected) in [
+            ("darwin", json!({"enableAgentComputerUse": false}), true),
+            ("darwin", json!({}), false),
+            ("linux", json!({"enableAgentComputerUse": true}), false),
+        ] {
+            let mut app = App::default();
+            app.insert(Servers::default());
+            let server = Server {
+                loaded: true,
+                config: object(json!({"environment": {"platform": {"os": os}}})),
+                confirmed: object(settings),
+                ..Server::default()
+            };
+            app.get_mut::<Servers>().by_id.insert("one".into(), server);
+            assert_eq!(has_computer_use(&app, "one"), expected);
+        }
     }
 }

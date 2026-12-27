@@ -105,13 +105,9 @@ const COMPUTER_USE: &str = "enableAgentComputerUse";
 
 /// The chosen servers that have the setting `key`.
 fn machines(app: &App, key: &str, only_macs: bool) -> Vec<Machine> {
-    let is_mac = |id: &EnvironmentId| {
-        let environment = server::config(app, id).and_then(|config| config.get("environment"));
-        environment.is_some_and(|environment| environment["platform"]["os"] == "darwin")
-    };
     let connected = Scoped::new(app).having(app, key).map(|scoped| scoped.environments());
     let connected = connected.unwrap_or_default();
-    let wanted = connected.into_iter().filter(|id| !only_macs || is_mac(id));
+    let wanted = connected.into_iter().filter(|id| !only_macs || server::has_computer_use(app, id));
     wanted.map(|id| (id.clone(), scope::environment_label(app, &id))).collect()
 }
 
