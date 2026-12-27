@@ -115,6 +115,8 @@ fn draw_words(note: &Note, files: &Files, marks: Option<Marks>) -> El {
             .dialect(dialect)
             .highlights(marks.unwrap_or_default())
             .selectable(true)
+            // A long address would run out of the bubble.
+            .wrap_anywhere(true)
             .on_link_tx(move |app: &mut App, url: &str, tx: &mut Tx| {
                 if !url.starts_with(SCHEME) {
                     follow(app, tx, &opened, url);
