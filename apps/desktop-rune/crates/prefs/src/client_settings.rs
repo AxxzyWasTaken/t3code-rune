@@ -260,7 +260,7 @@ settings! {
         pets_speak_brief: bool = true,
         thread_popout_windows_enabled: bool = false,
         /// Only this app has it.
-        thread_tabs_enabled: bool = false,
+        thread_tabs_enabled: bool = true,
         tool_call_visibility: ToolCallVisibility = ToolCallVisibility::ShowAll,
         open_threads_at_last_user_message: bool = false,
         screen_reader_announcements: ScreenReaderAnnouncements = ScreenReaderAnnouncements::Status,

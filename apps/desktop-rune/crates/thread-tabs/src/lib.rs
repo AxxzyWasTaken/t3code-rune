@@ -1,4 +1,4 @@
-//! Tabs of threads above the conversation, turned on in Labs. Opening a thread shows it in the one
+//! Tabs of threads above the conversation, which Labs can turn off. Opening a thread shows it in the one
 //! preview tab, and doing anything to it keeps that tab. They follow the page rather than lead it:
 //! whatever navigates to a thread ends up in a tab.
 //!

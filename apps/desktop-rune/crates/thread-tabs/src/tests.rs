@@ -17,10 +17,7 @@ struct Window {
 
 impl Window {
     fn open() -> Self {
-        let folder = std::env::temp_dir().join(&*t3_store::new_id());
-        let mut window = Self::start(folder);
-        client::update(&mut window.app, &mut window.tx, |it| it.thread_tabs_enabled = true);
-        window
+        Self::start(std::env::temp_dir().join(&*t3_store::new_id()))
     }
 
     fn start(folder: PathBuf) -> Self {
@@ -252,7 +249,8 @@ fn tabs_come_back_after_a_restart_with_their_words() {
 
 #[test]
 fn nothing_changes_while_they_are_off() {
-    let mut window = Window::start(std::env::temp_dir().join(&*t3_store::new_id()));
+    let mut window = Window::open();
+    client::update(&mut window.app, &mut window.tx, |it| it.thread_tabs_enabled = false);
     let [a, b, ..] = &window.threads()[..] else { panic!("too few threads") };
     window.go(a);
     window.app.emit(&mut window.tx, OpenBehind(b.clone()));
