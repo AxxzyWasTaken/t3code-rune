@@ -99,7 +99,6 @@ impl Drop for Window {
     }
 }
 
-/// Goes from the empty page, whose tab is the preview, to `first`.
 fn at(first: &ThreadRef) -> Window {
     let mut window = Window::open();
     window.go(first);
@@ -112,16 +111,14 @@ fn some_threads() -> Vec<ThreadRef> {
 }
 
 #[test]
-fn a_thread_that_was_written_in_keeps_its_tab() {
+fn visiting_threads_keeps_each_tab_open_without_typing() {
     let [a, b, c, ..] = &some_threads()[..] else { panic!("too few threads") };
     let mut window = at(a);
     window.go(b);
-    window.expect(&[b], b);
-    window.write("look at this");
     window.go(c);
-    window.expect(&[b, c], c);
+    window.expect(&[a, b, c], c);
     window.go(a);
-    window.expect(&[b, a], a);
+    window.expect(&[a, b, c], a);
 }
 
 #[test]
@@ -173,7 +170,6 @@ fn closing_goes_to_the_neighbour_and_can_be_undone() {
     for behind in [c, b] {
         window.app.emit(&mut window.tx, OpenBehind(behind.clone()));
     }
-    // The first is still only a preview, which one opened behind it leaves alone.
     window.expect(&[a, b, c], a);
     window.go(b);
     window.press('w', false);
@@ -187,7 +183,7 @@ fn closing_goes_to_the_neighbour_and_can_be_undone() {
 }
 
 #[test]
-fn an_empty_tab_leaves_nothing_behind() {
+fn empty_tabs_stay_open_until_closed() {
     let [a, b, ..] = &some_threads()[..] else { panic!("too few threads") };
     let mut window = at(a);
     window.press('t', false);
@@ -196,13 +192,16 @@ fn an_empty_tab_leaves_nothing_behind() {
     window.expect(&[a], a);
     assert!(!t3_composer::is_unsent(&window.app, &blank));
 
-    // The last tab makes room for an empty one, which cannot be closed and gives way.
+    // Closing the last tab opens a blank thread that also stays open.
     window.press('w', false);
     let blank = window.here();
     window.expect(&[&blank], &blank);
     window.press('w', false);
     window.expect(&[&blank], &blank);
     window.go(b);
+    window.expect(&[&blank, b], b);
+    window.press('1', false);
+    window.press('w', false);
     window.expect(&[b], b);
     assert!(!t3_composer::is_unsent(&window.app, &blank));
 }
@@ -243,7 +242,6 @@ fn tabs_come_back_after_a_restart_with_their_words() {
     t3_prefs::flush(&window.app);
     let again = Window::start(window.folder.clone());
     assert_eq!(tabs(&again.app).open, [a.clone(), written.clone()]);
-    assert_eq!(tabs(&again.app).preview.as_ref(), Some(a));
     assert_eq!(t3_composer::text(&again.app, &written), "still here");
 }
 
@@ -349,7 +347,6 @@ fn a_split_view_comes_back_after_a_restart() {
     let [a, b, ..] = &some_threads()[..] else { panic!("too few threads") };
     let mut window = at(a);
     super::split(&mut window.app, &mut window.tx, b, true);
-    window.write("so that the preview stays");
     t3_prefs::flush(&window.app);
     let mut again = Window::start(window.folder.clone());
     again.go(a);

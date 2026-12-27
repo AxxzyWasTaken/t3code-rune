@@ -10,7 +10,7 @@ use t3_core::{App, EnvironmentId, RpcError, ThreadRef};
 
 use crate::model::Thread;
 use crate::wire::{Id, Timestamp};
-use crate::{ShellChanged, Store, ThreadCommand, live, next_revision};
+use crate::{ShellChanged, Store, live, next_revision};
 
 type Reply = Box<dyn FnOnce(&mut App, &mut Tx, Result<Value, RpcError>)>;
 type Lane = (EnvironmentId, Id);
@@ -77,9 +77,6 @@ pub(crate) fn send(
     {
         shell.show(job.id, thread.thread.clone(), change);
         app.emit(tx, ShellChanged(thread.environment.clone()));
-    }
-    if job.payload["type"] != "thread.visit" {
-        app.emit(tx, ThreadCommand(thread.clone()));
     }
     push(app, tx, (thread.environment.clone(), thread.thread.clone()), job);
 }

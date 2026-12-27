@@ -6,8 +6,6 @@ use t3_core::ThreadRef;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tabs {
     pub open: Vec<ThreadRef>,
-    /// Only looked at so far, so the next thread takes its place.
-    pub preview: Option<ThreadRef>,
     /// On screen, or the last that was while a page without a tab is.
     pub active: Option<ThreadRef>,
     /// Tabs whose threads show side by side, the left one first. They stand next to each other.
@@ -40,7 +38,6 @@ impl Tabs {
     fn mark_pinned(&mut self, thread: &ThreadRef, pinned: bool) {
         let partner = self.partner(thread).map(|(partner, _)| partner.clone());
         for tab in [Some(thread.clone()), partner].into_iter().flatten() {
-            self.keep(&tab);
             self.pinned.retain(|it| *it != tab);
             if pinned {
                 self.pinned.push(tab);
@@ -102,31 +99,18 @@ impl Tabs {
         last.and_then(|last| self.index(last)).map_or(self.open.len(), |at| at + 1)
     }
 
-    /// Goes to a thread. Without a tab it gets the preview, which there is one of.
     pub fn show(&mut self, thread: &ThreadRef) {
-        if self.index(thread).is_none() {
-            match self.preview.as_ref().and_then(|preview| self.index(preview)) {
-                Some(at) => self.open[at] = thread.clone(),
-                None => self.open.insert(self.after_active(), thread.clone()),
-            }
-            self.preview = Some(thread.clone());
-        }
+        self.add(thread, None);
         self.active = Some(thread.clone());
     }
 
-    /// Adds a tab that stays, at a place or beside the active one, without going to it.
+    /// Opens a tab in the background, beside the active tab unless given a position.
     pub fn add(&mut self, thread: &ThreadRef, at: Option<usize>) {
         if self.index(thread).is_some() {
-            return self.keep(thread);
+            return;
         }
         let at = at.unwrap_or_else(|| self.after_active()).min(self.open.len());
         self.open.insert(at, thread.clone());
-    }
-
-    pub fn keep(&mut self, thread: &ThreadRef) {
-        if self.preview.as_ref() == Some(thread) {
-            self.preview = None;
-        }
     }
 
     /// The other half of an active tab that closes becomes active, or else the tab after it, or the
@@ -140,7 +124,6 @@ impl Tabs {
             let next = partner.or_else(|| after.iter().find(stays));
             self.active = next.or_else(|| before.iter().rev().find(stays)).cloned();
         }
-        self.preview.take_if(|preview| closing.contains(preview));
         self.open.retain(|tab| !closing.contains(tab));
         self.gather(None);
     }
@@ -177,7 +160,7 @@ impl Tabs {
         if self.index(to).is_some() {
             return self.close(std::slice::from_ref(from));
         }
-        let names = self.open.iter_mut().chain(&mut self.preview).chain(&mut self.active);
+        let names = self.open.iter_mut().chain(&mut self.active);
         let names = names.chain(self.pairs.iter_mut().flatten()).chain(&mut self.pinned);
         names.filter(|name| *name == from).for_each(|name| *name = to.clone());
     }
@@ -201,28 +184,14 @@ mod tests {
     }
 
     #[test]
-    fn looking_around_reuses_one_tab_until_it_is_kept() {
+    fn new_tabs_open_after_the_active_tab_and_revisiting_keeps_the_order() {
         let mut tabs = tabs("abc", "a");
         tabs.show(&at("x"));
-        assert_eq!(order(&tabs), "axbc");
         tabs.show(&at("y"));
-        assert_eq!((order(&tabs), tabs.active.clone()), ("aybc".into(), Some(at("y"))));
-        tabs.show(&at("c"));
-        assert_eq!((order(&tabs), tabs.preview.clone()), ("aybc".into(), Some(at("y"))));
-        tabs.keep(&at("y"));
-        tabs.show(&at("z"));
-        assert_eq!((order(&tabs), tabs.preview), ("aybcz".into(), Some(at("z"))));
-    }
-
-    #[test]
-    fn a_tab_added_on_purpose_leaves_the_preview_alone() {
-        let mut tabs = tabs("ab", "a");
+        assert_eq!(order(&tabs), "axybc");
         tabs.show(&at("x"));
-        tabs.add(&at("n"), Some(usize::MAX));
-        tabs.show(&at("n"));
-        assert_eq!((order(&tabs), tabs.preview.clone()), ("axbn".into(), Some(at("x"))));
-        tabs.add(&at("x"), None);
-        assert_eq!((order(&tabs), tabs.preview), ("axbn".into(), None));
+        assert_eq!(tabs.active, Some(at("x")));
+        assert_eq!(order(&tabs), "axybc");
     }
 
     #[test]
@@ -289,9 +258,8 @@ mod tests {
     #[test]
     fn pinned_tabs_stay_in_front_and_a_split_view_is_pinned_whole() {
         let mut tabs = tabs("abcd", "c");
-        tabs.preview = Some(at("c"));
         tabs.set_pinned(&at("c"), true);
-        assert_eq!((order(&tabs), tabs.preview.clone()), ("cabd".into(), None));
+        assert_eq!(order(&tabs), "cabd");
         // One dragged past the pinned ones, or opened from one, ends up after them.
         tabs.move_to(3, 0);
         assert_eq!(order(&tabs), "cdab");
@@ -320,10 +288,9 @@ mod tests {
     #[test]
     fn a_thread_that_moves_machine_keeps_its_tab() {
         let mut tabs = tabs("abc", "b");
-        tabs.preview = Some(at("b"));
         tabs.rename(&at("b"), &at("x"));
         assert_eq!(order(&tabs), "axc");
-        assert_eq!((tabs.active.clone(), tabs.preview.clone()), (Some(at("x")), Some(at("x"))));
+        assert_eq!(tabs.active, Some(at("x")));
         tabs.rename(&at("a"), &at("c"));
         assert_eq!(order(&tabs), "xc");
     }
