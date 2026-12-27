@@ -175,9 +175,10 @@ pub fn thread_copy(app: &App) -> Option<ThreadCopy> {
 }
 
 /// Copies those threads into [`LOCAL`], which restarts for it, and says how it went. Threads that
-/// were copied before are left alone. The first time that app's settings come along.
+/// were copied before are left alone. The first time that app's settings come along. Asks first when
+/// an agent is working here.
 pub fn copy_threads(app: &mut App, tx: &mut Tx) {
-    copy_threads::start(app, tx);
+    copy_threads::ask(app, tx);
 }
 
 /// Forgets a saved environment and its token. The local server can only be turned off.

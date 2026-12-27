@@ -12,7 +12,8 @@ use rune::{AppHandle, Tx};
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use t3_core::App;
 use t3_prefs::t;
-use t3_ui::{Toast, toast};
+use t3_store::Store;
+use t3_ui::{Confirm, Toast, confirm, toast};
 
 use crate::LOCAL;
 use crate::copy_settings::{self, CopiedSettings};
@@ -83,7 +84,29 @@ pub fn status(app: &App) -> Option<ThreadCopy> {
     Some(backend.copier.status)
 }
 
-pub fn start(app: &mut App, tx: &mut Tx) {
+/// The server restarts to copy, which matters only while an agent works.
+pub fn ask(app: &mut App, tx: &mut Tx) {
+    let local = crate::connection(app, LOCAL).and_then(|local| local.environment.as_ref());
+    let is_working = app
+        .get::<Store>()
+        .threads()
+        .any(|(environment, thread)| Some(environment) == local && thread.is_working());
+    if !is_working {
+        start(app, tx);
+        return;
+    }
+    let question = Confirm::new(t(app, "Copy threads from T3 Code?", &[]))
+        .body(t(
+            app,
+            "T3 Code Rune restarts its server to copy them. Running agents stop when it restarts.",
+            &[],
+        ))
+        .action(t(app, "Copy", &[]))
+        .cancel_label(t(app, "Cancel", &[]));
+    confirm(app, tx, question.on_confirm(start));
+}
+
+fn start(app: &mut App, tx: &mut Tx) {
     if status(app).is_none_or(|status| status == ThreadCopy::Copying) {
         return;
     }

@@ -19,10 +19,10 @@ use t3_core::{App, EnvironmentId, Route, RpcError};
 use t3_prefs::{server, t};
 use t3_settings_general::scope::{self, Kind};
 use t3_sidebar_chrome::{self as chrome, Member, ProjectGroup};
-use t3_store::{ProjectChange, Store, update_project};
+use t3_store::{ProjectChange, update_project};
 use t3_ui::{
-    Button, ButtonKind, ButtonSize, Confirm, Empty, Icon, MenuItem, SettingsRow, SettingsSection,
-    Toast, Tone, confirm, context_menu, font, notice, toast,
+    Button, ButtonKind, ButtonSize, Empty, Icon, MenuItem, SettingsRow, SettingsSection, Toast,
+    Tone, context_menu, font, notice, toast,
 };
 
 use super::{on_open, page, untitled, words};
@@ -215,34 +215,11 @@ fn copy_threads(app: &App, environment: Option<&EnvironmentId>) -> Option<El> {
         .key("projects-copy-threads")
         .size(ButtonSize::Sm)
         .busy(copying)
-        .on_press(ask_to_copy);
+        .on_press(t3_backend::copy_threads);
     let row = SettingsRow::new("copy-threads", t(app, "Copy threads from T3 Code", &[]))
         .description(t(app, about, &[]))
         .control(copy.build(app));
     Some(row.build(app))
-}
-
-/// The server restarts to copy, which matters only while an agent works.
-fn ask_to_copy(app: &mut App, tx: &mut Tx) {
-    let local = t3_backend::connection(app, t3_backend::LOCAL);
-    let local = local.and_then(|local| local.environment.as_ref());
-    let is_working = app
-        .get::<Store>()
-        .threads()
-        .any(|(environment, thread)| Some(environment) == local && thread.is_working());
-    if !is_working {
-        t3_backend::copy_threads(app, tx);
-        return;
-    }
-    let question = Confirm::new(t(app, "Copy threads from T3 Code?", &[]))
-        .body(t(
-            app,
-            "T3 Code Rune restarts its server to copy them. Running agents stop when it restarts.",
-            &[],
-        ))
-        .action(t(app, "Copy", &[]))
-        .cancel_label(t(app, "Cancel", &[]));
-    confirm(app, tx, question.on_confirm(t3_backend::copy_threads));
 }
 
 fn list(app: &App) -> Option<El> {
