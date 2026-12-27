@@ -139,6 +139,12 @@ pub fn hover_card(
     hovers(trigger.key(trigger_key))
 }
 
+/// Puts away the open [`hover_card`], and one about to open: its trigger was pressed.
+pub fn close_hover_card(app: &mut App) {
+    let ui = app.get_mut::<Ui>();
+    (ui.hovering, ui.hover_card) = (None, None);
+}
+
 /// Opens after a rest, and closes late enough for the pointer to cross from trigger to card.
 fn hover(app: &mut App, key: &str, over: bool, tx: &mut Tx) {
     let ui = app.get_mut::<Ui>();

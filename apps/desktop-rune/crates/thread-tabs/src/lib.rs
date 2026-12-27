@@ -21,7 +21,7 @@ use t3_core::intent::{Navigate, NewTab};
 use t3_core::{App, ChatPane, EnvironmentId, Route, Split, ThreadRef};
 use t3_prefs::client::{self, ClientSettingsChanged};
 use t3_prefs::{keys, ui_state};
-use t3_sidebar_row::{Leaving, OpenBehind};
+use t3_sidebar_row::{Leaving, OpenBehind, OpenBeside};
 use t3_store::{Id, ShellChanged, Store, ThreadCommand, Timestamp, quiet, visit};
 
 pub use split::page;
@@ -52,6 +52,8 @@ struct Saved {
     preview: Option<(EnvironmentId, Id)>,
     #[serde(default)]
     pairs: Vec<[(EnvironmentId, Id); 2]>,
+    #[serde(default)]
+    pinned: Vec<(EnvironmentId, Id)>,
 }
 
 pub fn register(app: &mut App) {
@@ -60,7 +62,8 @@ pub fn register(app: &mut App) {
     let open: Vec<ThreadRef> = saved.open.into_iter().map(thread).collect();
     let listed = open.iter().cloned().collect();
     let pairs = saved.pairs.into_iter().map(|pair| pair.map(thread)).collect();
-    let tabs = Tabs { open, preview: saved.preview.map(thread), active: None, pairs };
+    let pinned = saved.pinned.into_iter().map(thread).collect();
+    let tabs = Tabs { open, preview: saved.preview.map(thread), active: None, pairs, pinned };
     let share = ui_state::get(app, split::SHARE).unwrap_or(0.5);
     app.insert(ThreadTabs { tabs, listed, share, ..ThreadTabs::default() });
     app.insert_per_window::<Split>();
@@ -69,6 +72,7 @@ pub fn register(app: &mut App) {
     app.on::<NewThreadShown>(|app, tx, _| follow(app, tx));
     app.on::<ClientSettingsChanged>(|app, tx, changed| {
         if changed.before.thread_tabs_enabled != client::settings(app).thread_tabs_enabled {
+            t3_ui::close(app, tx, view::MENU);
             follow(app, tx);
         }
     });
@@ -86,6 +90,11 @@ pub fn register(app: &mut App) {
     app.on::<OpenBehind>(|app, tx, OpenBehind(thread)| {
         if is_on(app) {
             update(app, tx, |tabs| tabs.add(thread, None));
+        }
+    });
+    app.on::<OpenBeside>(|app, tx, OpenBeside(thread)| {
+        if is_on(app) {
+            split(app, tx, thread, true);
         }
     });
     app.on::<NewTab>(|app, tx, NewTab { environment, project }| {
@@ -109,6 +118,19 @@ pub fn register(app: &mut App) {
     app.command("tabs.next", |app, tx| step(app, tx, true));
     app.command("tabs.previous", |app, tx| step(app, tx, false));
     app.command("tabs.split", toggle_split);
+    app.command("tabs.pin", |app, tx| {
+        if let Some(thread) = focused(app, tx).filter(|_| !tx.key_repeat()) {
+            toggle_pinned(app, tx, &thread);
+        }
+    });
+    app.command("tabs.focusLeft", |app, tx| focus_side(app, tx, false));
+    app.command("tabs.focusRight", |app, tx| focus_side(app, tx, true));
+    app.command("tabs.moveLeft", |app, tx| move_side(app, tx, false));
+    app.command("tabs.moveRight", |app, tx| move_side(app, tx, true));
+    // Elsewhere the keys are the text field's.
+    for command in ["tabs.focusLeft", "tabs.focusRight", "tabs.moveLeft", "tabs.moveRight"] {
+        keys::only_when(app, command, |app, _| Split::thread(app).is_some());
+    }
     app.command("tabs.jump.1", |app, tx| jump(app, tx, 0));
     app.command("tabs.jump.2", |app, tx| jump(app, tx, 1));
     app.command("tabs.jump.3", |app, tx| jump(app, tx, 2));
@@ -188,9 +210,15 @@ fn update(app: &mut App, tx: &mut Tx, change: impl FnOnce(&mut Tabs)) {
         open: tabs.open.iter().map(name).collect(),
         preview: tabs.preview.as_ref().map(name),
         pairs: tabs.pairs.iter().map(|pair| pair.each_ref().map(name)).collect(),
+        pinned: tabs.pinned.iter().map(name).collect(),
     };
     if let Some(active) = tabs.active.as_ref().filter(|_| tabs.active != before.active) {
         tx.scroll_into_view_in(view::STRIP, view::tab_key(active));
+    }
+    let moved_on = tabs.active != before.active;
+    let menu = app.get::<ThreadTabs>().strip.menu_thread();
+    if moved_on || menu.is_some_and(|thread| saved.open.iter().all(|it| *it != name(thread))) {
+        t3_ui::close(app, tx, view::MENU);
     }
     ui_state::set(app, SAVED, &saved);
     show_split(app, tx);
@@ -262,6 +290,58 @@ fn toggle_split(app: &mut App, tx: &mut Tx) {
 fn separate(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     update(app, tx, |tabs| tabs.separate(thread));
     show(app, tx, thread);
+}
+
+/// Goes to a thread on screen in either half. Shortcuts and the tools above act on the page's own
+/// thread, so the other half trades places with it and both stay where they are on screen.
+fn focus_pane(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
+    if Split::thread(app) == Some(thread) {
+        show(app, tx, thread);
+    }
+    t3_composer::focus(app, tx, thread);
+}
+
+/// The thread on one side of the split view on screen.
+fn on_side(app: &App, right: bool) -> Option<ThreadRef> {
+    let here = shown(app)?;
+    let (other, other_is_right) = tabs(app).partner(&here)?;
+    Some(if other_is_right == right { other.clone() } else { here })
+}
+
+fn focus_side(app: &mut App, tx: &mut Tx, right: bool) {
+    if let Some(thread) = on_side(app, right) {
+        focus_pane(app, tx, &thread);
+    }
+}
+
+/// Moves the half the keyboard is in to a side, and the other half to the other.
+fn move_side(app: &mut App, tx: &mut Tx, right: bool) {
+    if let Some(thread) = focused(app, tx).filter(|it| on_side(app, right).as_ref() != Some(it)) {
+        swap(app, tx, &thread);
+    }
+}
+
+/// Each keeps its width.
+fn swap(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
+    update(app, tx, |tabs| tabs.swap(thread));
+    let share = 1.0 - app.get::<ThreadTabs>().share;
+    split::set_share(app, share, true);
+}
+
+fn toggle_pinned(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
+    let pinned = !tabs(app).is_pinned(thread);
+    update(app, tx, |tabs| tabs.set_pinned(thread, pinned));
+}
+
+/// Shows an open tab where an empty new thread is, which goes.
+fn take_place(app: &mut App, tx: &mut Tx, blank: &ThreadRef, thread: &ThreadRef) {
+    let Some((other, is_right)) = tabs(app).partner(blank) else { return };
+    let other = other.clone();
+    let pair = [other.clone(), thread.clone()];
+    let pair = if is_right { [thread.clone(), other.clone()] } else { pair };
+    update(app, tx, |tabs| tabs.pair(pair, &other));
+    show(app, tx, thread);
+    close(app, tx, std::slice::from_ref(blank));
 }
 
 /// Puts a new thread, set up like this one, on its right.

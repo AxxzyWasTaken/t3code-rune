@@ -66,6 +66,9 @@ pub struct SelectThread {
 /// Someone middle-clicked a row, as they would a link in a browser.
 pub struct OpenBehind(pub ThreadRef);
 
+/// Someone clicked a row with Alt held, to see it beside the open thread.
+pub struct OpenBeside(pub ThreadRef);
+
 /// Someone right-clicked a marked row, at this window point.
 pub struct SelectionMenu {
     pub thread: ThreadRef,
@@ -104,6 +107,11 @@ pub fn lazy_row(app: &App, thread: &ThreadRef, look: RowLook) -> El {
 /// The sign a thread's row carries at its start, 16 wide. None when there is nothing new.
 pub fn mark(app: &App, thread: &ThreadRef) -> Option<El> {
     status::facts(app, thread)?.mark(app).map(|mark| mark.draw())
+}
+
+/// The colour and words of [`mark`], for a place too small for it or with room for more.
+pub fn news(app: &App, thread: &ThreadRef) -> Option<(rune::Color, String)> {
+    status::facts(app, thread)?.mark(app).map(|mark| (mark.color, mark.label))
 }
 
 /// The icon of a thread's project, 16 wide.

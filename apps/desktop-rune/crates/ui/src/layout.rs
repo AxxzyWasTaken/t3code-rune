@@ -91,6 +91,7 @@ pub struct SplitHandle {
     range: RangeInclusive<f32>,
     after: bool,
     reset: Option<f32>,
+    gap: Option<f32>,
     resize: Option<Resize>,
 }
 
@@ -102,7 +103,16 @@ impl SplitHandle {
         size: f32,
         range: RangeInclusive<f32>,
     ) -> Self {
-        Self { key: key.into(), axis, size, range, after: false, reset: None, resize: None }
+        Self {
+            key: key.into(),
+            axis,
+            size,
+            range,
+            after: false,
+            reset: None,
+            gap: None,
+            resize: None,
+        }
     }
 
     /// The resized pane comes after the handle: a right panel or a bottom drawer.
@@ -114,6 +124,12 @@ impl SplitHandle {
     /// The size a double click returns to.
     pub fn reset(mut self, size: f32) -> Self {
         self.reset = Some(size);
+        self
+    }
+
+    /// Fills a gap this wide between two cards, with a small grip in place of the line.
+    pub fn gap(mut self, width: f32) -> Self {
+        self.gap = Some(width);
         self
     }
 
@@ -142,6 +158,23 @@ impl SplitHandle {
                 col().h(1.0).w_full(),
                 Cursor::ResizeRow,
             )
+        };
+        let handle = match self.gap {
+            Some(width) if across => handle.w(width).center(),
+            Some(width) => handle.h(width).center(),
+            None => handle,
+        };
+        let (line, grab) = match self.gap {
+            Some(width) => {
+                let (long, thick) = (32.0, 3.0);
+                let (w, h) = if across { (thick, long) } else { (long, thick) };
+                let grip = el().size(w, h).radius(thick / 2.0).fill(c.text.alpha(0.3));
+                let middle = (width - 9.0) / 2.0;
+                let grab =
+                    if across { grab.absolute(middle, 0.0) } else { grab.absolute(0.0, middle) };
+                (grip.group_fill(c.accent), grab)
+            }
+            None => (line, grab),
         };
         let (size, range, after, reset, resize) =
             (self.size, self.range, self.after, self.reset, self.resize);

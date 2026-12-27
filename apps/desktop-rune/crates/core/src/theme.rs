@@ -51,6 +51,12 @@ impl Colors {
         self.canvas.luminance() < self.text.luminance()
     }
 
+    /// The window around a page that stands on it as a card.
+    pub fn frame(&self) -> Color {
+        let ink = if self.is_dark() { 0.0095 } else { 0.13 };
+        self.canvas.mix(self.text, ink)
+    }
+
     /// The shadow of whatever floats. A light page needs far less of it.
     pub fn shade(&self) -> Color {
         Color::BLACK.alpha(if self.is_dark() { 0.5 } else { 0.14 })
