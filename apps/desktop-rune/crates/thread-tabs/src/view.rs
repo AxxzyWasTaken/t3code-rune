@@ -11,7 +11,7 @@ use rune::{
 use t3_core::{App, Route, Slot, Split, ThreadRef, motion};
 use t3_prefs::{keys, t};
 use t3_store::Store;
-use t3_ui::{Button, ButtonSize, Icon, Menu, MenuItem, Placement, font, icon};
+use t3_ui::{Button, ButtonKind, ButtonSize, Icon, Menu, MenuItem, Placement, font, icon};
 
 use crate::{
     ThreadTabs, close, focus_pane, is_on, keep, new_tab, project_of, separate, show, split,
@@ -155,6 +155,11 @@ fn bot(app: &App) -> bool {
     matches!(&app.route, Route::Thread(thread) if t3_bots::is_bot_thread(app, thread))
 }
 
+/// Whether the bar has the tools of the thread on screen.
+pub fn has_tools(app: &App) -> bool {
+    visible(app) && !bot(app) && !app.is_elsewhere()
+}
+
 /// A bot's work bar has its own controls. All other threads use the strip as their header.
 pub fn header(app: &App, cx: &mut Cx<App>) -> Option<El> {
     if visible(app) && !bot(app) { None } else { app.slot(&Slot::Header, cx) }
@@ -228,8 +233,20 @@ pub fn strip(app: &App, cx: &mut Cx<App>) -> Option<El> {
         .child(list)
         .child(add.no_window_drag().shrink_by(0.0));
     let available = cx.layout_size("thread-tab-line").map_or(cx.window_width(), |[w, _]| w);
-    let threads = shown.as_ref().filter(|_| !bot(app) && !app.is_elsewhere());
+    let threads = shown.as_ref().filter(|_| has_tools(app));
     let tools = threads.and_then(|thread| t3_header::tab_tools(app, cx, thread, available));
+    // Always here, so that the panel is closed where it was opened.
+    let panel = threads.map(|thread| {
+        let button = Button::icon(Icon::PanelRight, t(app, "Toggle right panel", &[]))
+            .key("rightPanel.toggle")
+            .kind(ButtonKind::GhostMuted)
+            .size(ButtonSize::Compact)
+            .pressed(t3_right_panel::is_open_beside(app, thread))
+            .on_press(|app, tx| {
+                app.run_command("rightPanel.toggle", tx);
+            });
+        with_keys(app, button, "rightPanel.toggle").build(app).no_window_drag().shrink_by(0.0)
+    });
     let halves = threads.map(|_| {
         let is_split = Split::thread(app).is_some();
         let label = if is_split { "Close split view" } else { "Split view" };
@@ -248,6 +265,7 @@ pub fn strip(app: &App, cx: &mut Cx<App>) -> Option<El> {
         .items_center()
         .child(room)
         .children(tools)
+        .children(panel)
         .children(halves);
     menu(app);
     carried(app);

@@ -12,7 +12,7 @@ use t3_ui::{Button, ButtonSize, FieldSize, Icon, Menu, MenuItem, font, icon, inp
 
 use crate::reopen::closing;
 use crate::state::{Surface, Tabs};
-use crate::{Shown, add, drag, storage_key, titles, update};
+use crate::{Shown, add, drag, frame, storage_key, titles, update};
 
 pub const STRIP: &str = "panel-tab-strip";
 const GAP: f32 = 2.0;
@@ -60,7 +60,12 @@ pub fn bar(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, shown: &Tabs) -> El 
             app.run_command(id, tx);
         })
     };
-    let toggle = Button::icon(Icon::PanelRight, t(app, "Toggle right panel", &[])).pressed(true);
+    // A sheet covers the button above.
+    let has_button = !crate::has_button_above(app) || frame::is_sheet(app, cx, shown);
+    let toggle = has_button.then(|| {
+        let toggle = Button::icon(Icon::PanelRight, t(app, "Toggle right panel", &[]));
+        command(toggle.pressed(true), "rightPanel.toggle").build(app)
+    });
     let strip = (!shown.surfaces.is_empty()).then(|| strip(app, cx, thread, shown));
     let has_tabs = strip.is_some();
     let scroll_by = |left: bool| {
@@ -93,7 +98,7 @@ pub fn bar(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, shown: &Tabs) -> El 
         .gap(2.0)
         .items_center()
         .child(command(maximize, "rightPanel.toggleMaximized").build(app))
-        .child(command(toggle, "rightPanel.toggle").build(app));
+        .children(toggle);
     let tabs = row()
         .key("panel-tabs")
         .grow(1.0)

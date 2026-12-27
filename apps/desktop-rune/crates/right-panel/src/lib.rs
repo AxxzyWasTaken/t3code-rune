@@ -20,7 +20,7 @@ use t3_core::intent::{Navigate, OpenPanel};
 use t3_core::{App, ChatPane, Route, Slot, Split, ThreadRef};
 use t3_prefs::{keys, ui_state};
 
-pub use frame::{Drawer, HALF_WIDTH, drawer, drawer_width};
+pub use frame::{Drawer, HALF_WIDTH, drawer, drawer_width, leaves_card};
 use state::{Surface, Tabs};
 
 const THREADS: &str = "rightPanel.thread.";
@@ -209,6 +209,18 @@ fn preview_has_draft(app: &App, owner: &ThreadRef) -> bool {
     preview.file().is_some_and(|path| {
         t3_file_preview::is_pending(app, source.as_ref().unwrap_or(owner), path)
     })
+}
+
+/// Supplied by the tabs, whose bar runs over the panel and has its button while this is true.
+pub struct ButtonAbove(pub fn(&App) -> bool);
+
+fn has_button_above(app: &App) -> bool {
+    app.try_get::<ButtonAbove>().is_some_and(|above| (above.0)(app))
+}
+
+/// Whether the panel is open for a thread or, in a split view, for the other half.
+pub fn is_open_beside(app: &App, thread: &ThreadRef) -> bool {
+    beside(app, thread).is_some()
 }
 
 /// Whether the thread's panel is open, docked or as a sheet.
