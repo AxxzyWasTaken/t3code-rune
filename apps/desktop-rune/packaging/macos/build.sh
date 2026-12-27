@@ -7,6 +7,8 @@
 # changes the files, so make the .zip from the stapled app and write the manifest after it.
 source "$(dirname "${BASH_SOURCE[0]}")/../common.sh"
 HERE=$ROOT/apps/desktop-rune/packaging/macos
+if [[ $ARCH == x64 ]]; then MAC_ARCH=x86_64 SUFFIX=-mac-x64
+else MAC_ARCH=arm64 SUFFIX=-mac; fi
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -34,12 +36,15 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$SET" -o "$APP/Contents/Resources/icon.icns"
 
+# A program for the other processor would only fail once someone opens the app.
+lipo "$APP/Contents/MacOS/t3code" -verify_arch "$MAC_ARCH"
 IDENTITY=${SIGN_IDENTITY:--}
 SIGN=(codesign --force --options runtime --sign "$IDENTITY")
 if [[ $IDENTITY != - ]]; then SIGN+=(--timestamp); fi
 # Inside out: the app's signature covers the programs in it.
 find "$APP/Contents/Resources" -type f -print0 | while IFS= read -r -d '' file; do
   if file -b "$file" | grep -q '^Mach-O'; then
+    lipo "$file" -verify_arch "$MAC_ARCH" || { echo "$file is not for $MAC_ARCH" >&2; exit 1; }
     "${SIGN[@]}" --entitlements "$HERE/entitlements.plist" "$file"
   fi
 done
@@ -53,4 +58,4 @@ if [[ $IDENTITY != - ]]; then codesign --sign "$IDENTITY" --timestamp "$DMG"; fi
 # The app updates itself from the .zip. People download the .dmg.
 ZIP=$OUT/t3-code-rune-$VERSION-$ARCH.zip
 ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
-write_manifest "-mac" "$ZIP" "$DMG"
+write_manifest "$SUFFIX" "$ZIP" "$DMG"
