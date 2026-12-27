@@ -1,6 +1,7 @@
 //! The row of tabs along the top of the window. The one on screen opens into the page below it, and
 //! a split view is one tab with two halves.
 
+use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -14,8 +15,8 @@ use t3_store::Store;
 use t3_ui::{Button, ButtonKind, ButtonSize, Icon, Menu, MenuItem, Placement, font, icon};
 
 use crate::{
-    ThreadTabs, close, focus_pane, is_on, keep, new_tab, project_of, separate, show, split,
-    split_with_new, swap, tabs, toggle_pinned, toggle_split, update,
+    ThreadTabs, close, drop_on, focus_pane, is_on, keep, new_tab, project_of, separate, show,
+    split, split_with_new, swap, tabs, toggle_pinned, toggle_split, update,
 };
 
 pub const STRIP: &str = "thread-tab-strip";
@@ -54,15 +55,28 @@ pub struct Strip {
     /// one's button comes to lie under it.
     held: Option<f32>,
     dragging: Option<Dragging>,
+    /// The half of the page a thread from the sidebar is held over, true for the right one.
+    beside: Option<bool>,
+    /// Where the halves are, or would be. None while the page has no room for two.
+    halves: Cell<Option<split::Halves>>,
     scrolled: f32,
     /// Whose menu is open, and the element it stands beside.
     menu: Option<(ThreadRef, String)>,
 }
 
 impl Strip {
-    /// The half of the page a tab is held over, true for the right one.
+    /// The half of the page a tab or a thread is held over, true for the right one.
     pub fn over(&self) -> Option<bool> {
-        self.dragging.as_ref()?.over
+        self.dragging.as_ref().map_or(self.beside, |held| held.over)
+    }
+
+    fn half_at(&self, at: [f32; 2]) -> Option<bool> {
+        self.halves.get()?.at(at)
+    }
+
+    /// The same for a thread from the sidebar, which is only on its way until it reaches the page.
+    fn half_from_list(&self, at: [f32; 2]) -> Option<bool> {
+        self.half_at(at).filter(|_| self.halves.get().is_some_and(|halves| halves.spans(at[0])))
     }
 
     pub fn menu_thread(&self) -> Option<&ThreadRef> {
@@ -166,10 +180,11 @@ pub fn header(app: &App, cx: &mut Cx<App>) -> Option<El> {
 }
 
 pub fn strip(app: &App, cx: &mut Cx<App>) -> Option<El> {
+    let strip = &app.get::<ThreadTabs>().strip;
     if !visible(app) {
+        strip.halves.set(None);
         return None;
     }
-    let strip = &app.get::<ThreadTabs>().strip;
     let open = &tabs(app).open;
     // The feet of the outer tabs are inside the list, or it would cut them off.
     let room = cx.layout_size(ROOM).map_or(f32::INFINITY, |[width, _]| width - PLUS - 2.0 * FOOT);
@@ -185,7 +200,7 @@ pub fn strip(app: &App, cx: &mut Cx<App>) -> Option<El> {
             place.width(share).max(least)
         })
         .collect();
-    let page = shown.as_ref().and_then(|_| split::halves(app, cx));
+    strip.halves.set(shown.as_ref().and_then(|_| split::Halves::of(app, cx)));
     let all = open.iter().enumerate().map(|(index, thread)| {
         if let Some(field) = t3_header::tab_rename(app, thread) {
             let line = row().key(tab_key(thread)).size(widths[index], TAB).px(6.0).items_center();
@@ -194,7 +209,7 @@ pub fn strip(app: &App, cx: &mut Cx<App>) -> Option<El> {
             return line.shrink_by(0.0).children(ground).child(field);
         }
         let tab = tab(app, thread, index, &places, &widths, share);
-        draggable(app, tab, thread, index, &widths, page)
+        draggable(app, tab, thread, index, &widths)
     });
     let follow = |app: &mut App, scroll: ScrollPos, tx: &mut Tx| {
         app.get_mut::<ThreadTabs>().strip.scrolled = scroll.offset[0];
@@ -469,6 +484,19 @@ fn tab(
     t3_ui::hover_card(app, &card_key(thread), tab, Placement::BottomStart, details)
 }
 
+/// Marks the half of the page a thread dragged from the sidebar is over. False where it is over none.
+pub fn hold_thread(app: &mut App, at: Option<[f32; 2]>) -> bool {
+    let strip = &mut app.get_mut::<ThreadTabs>().strip;
+    strip.beside = at.and_then(|at| strip.half_from_list(at));
+    strip.beside.is_some()
+}
+
+pub fn drop_thread(app: &mut App, tx: &mut Tx, thread: &ThreadRef, at: [f32; 2]) {
+    if let Some(right) = app.get::<ThreadTabs>().strip.half_from_list(at) {
+        drop_on(app, tx, thread, right);
+    }
+}
+
 /// The tab under the pointer while it is away from the others.
 fn carried(app: &App) {
     let Some(held) = &app.get::<ThreadTabs>().strip.dragging else { return };
@@ -611,14 +639,7 @@ fn tab_menu(app: &App, thread: &ThreadRef, menu: Menu) -> Menu {
     t3_header::tab_actions(app, menu, thread)
 }
 
-fn draggable(
-    app: &App,
-    tab: El,
-    thread: &ThreadRef,
-    index: usize,
-    widths: &Rc<[f32]>,
-    page: Option<[f32; 4]>,
-) -> El {
+fn draggable(app: &App, tab: El, thread: &ThreadRef, index: usize, widths: &Rc<[f32]>) -> El {
     let pinned = tabs(app).pinned.len();
     let among = if index < pinned { 0..pinned } else { pinned..widths.len() };
     let strip = &app.get::<ThreadTabs>().strip;
@@ -660,7 +681,7 @@ fn draggable(
                 if strip.dragging.is_none() && travel < DRAG_START {
                     return tx.live_only();
                 }
-                let scroll = strip.scrolled;
+                let (scroll, over) = (strip.scrolled, strip.half_at(pointer.window));
                 let held = strip.dragging.get_or_insert(Dragging {
                     from: index,
                     to: index,
@@ -672,7 +693,7 @@ fn draggable(
                 held.pointer = pointer.window;
                 held.dx = pointer.dx + scroll - held.scroll;
                 held.to = destination(held.from, held.dx, &widths, among.clone());
-                held.over = page.and_then(|page| split::half_at(page, pointer.window));
+                held.over = over;
                 if held.over.is_some() {
                     held.to = held.from;
                 }
@@ -685,7 +706,7 @@ fn draggable(
                     return;
                 }
                 if let Some(right) = held.over {
-                    return crate::split(app, tx, &thread, right);
+                    return drop_on(app, tx, &thread, right);
                 }
                 if held.to != held.from {
                     update(app, tx, |tabs| {

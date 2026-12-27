@@ -24,6 +24,7 @@ use t3_sidebar_row::{Leaving, SelectThread, SelectionMenu};
 use t3_store::ShellChanged;
 use t3_thread_find::search::ThreadMenu;
 
+pub use drag::PageDrop;
 pub use navigate::{is_reopening, waiting_threads};
 use state::Sidebar;
 

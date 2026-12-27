@@ -21,6 +21,7 @@ use t3_core::intent::{Navigate, NewTab};
 use t3_core::{App, ChatPane, EnvironmentId, Route, Split, ThreadRef};
 use t3_prefs::client::{self, ClientSettingsChanged};
 use t3_prefs::{keys, ui_state};
+use t3_sidebar::PageDrop;
 use t3_sidebar_row::{Leaving, OpenBehind, OpenBeside};
 use t3_store::{Id, ShellChanged, Store, ThreadCommand, Timestamp, quiet, visit};
 
@@ -67,6 +68,7 @@ pub fn register(app: &mut App) {
     let share = ui_state::get(app, split::SHARE).unwrap_or(0.5);
     app.insert(ThreadTabs { tabs, listed, share, ..ThreadTabs::default() });
     app.insert_per_window::<Split>();
+    app.insert(PageDrop { hold: view::hold_thread, drop: view::drop_thread });
 
     app.on::<Navigate>(|app, tx, _| follow(app, tx));
     app.on::<NewThreadShown>(|app, tx, _| follow(app, tx));
@@ -364,9 +366,22 @@ fn split(app: &mut App, tx: &mut Tx, thread: &ThreadRef, right: bool) {
     let Some(other) = on_screen.or_else(own).or_else(next) else {
         return split_with_new(app, tx, thread);
     };
+    put_beside(app, tx, thread, &other, right);
+}
+
+/// Shows a thread in the half it was dropped on. In a split view the other half stays, whichever
+/// of them the keyboard is in.
+fn drop_on(app: &mut App, tx: &mut Tx, thread: &ThreadRef, right: bool) {
+    match on_side(app, !right).filter(|other| other != thread) {
+        Some(other) => put_beside(app, tx, thread, &other, right),
+        None => split(app, tx, thread, right),
+    }
+}
+
+fn put_beside(app: &mut App, tx: &mut Tx, thread: &ThreadRef, other: &ThreadRef, right: bool) {
     let pair = [other.clone(), thread.clone()];
     let pair = if right { pair } else { [thread.clone(), other.clone()] };
-    update(app, tx, |tabs| tabs.pair(pair, &other));
+    update(app, tx, |tabs| tabs.pair(pair, other));
     show(app, tx, thread);
 }
 

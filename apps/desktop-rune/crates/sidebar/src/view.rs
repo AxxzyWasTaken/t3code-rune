@@ -139,8 +139,18 @@ fn list_row(app: &App, list: &Rc<List>, index: usize) -> El {
         Kind::Group(_) | Kind::Folder(_) => wrapper,
         _ => return wrapper,
     };
-    let key = row.key.clone();
-    wrapper.claims_drag_axis(false).on_drag(move |app: &mut App, drag: &mut Drag, tx: &mut Tx| {
+    let wrapper = drags(wrapper, &row.key, false);
+    // An element takes a press from the row in it along one axis only. Threads also go sideways,
+    // to the page.
+    if matches!(row.kind, Kind::Thread { .. }) {
+        return drags(el().w_full().child(wrapper), &row.key, true);
+    }
+    wrapper
+}
+
+fn drags(row: El, key: &str, sideways: bool) -> El {
+    let key = key.to_owned();
+    row.claims_drag_axis(sideways).on_drag(move |app: &mut App, drag: &mut Drag, tx: &mut Tx| {
         drag::on_drag(app, tx, &key, drag);
     })
 }
@@ -188,7 +198,7 @@ fn group_heading(app: &App, group: &Group) -> GroupHeading {
     }
 }
 
-/// A copy of the dragged row that follows the pointer up and down.
+/// A copy of the dragged row that follows the pointer.
 fn ghost(app: &App) -> Option<El> {
     let drag = drag::active(app)?;
     let list = state::list(app);

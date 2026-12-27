@@ -33,16 +33,43 @@ pub fn has_room([_, _, width, _]: &[f32; 4]) -> bool {
 }
 
 /// The part of the page the halves have, without the panel beside them.
-pub fn halves(app: &App, cx: &Cx<App>) -> Option<[f32; 4]> {
-    let page = cx.layout(PAGE).filter(has_room)?;
-    let [x, y, width, height] = page;
-    let panel = t3_right_panel::drawer_width(app, cx, inner(width) - GAP);
-    Some([x, y, width - panel.map_or(0.0, |panel| panel + GAP), height])
+#[derive(Clone, Copy)]
+pub struct Halves {
+    left: f32,
+    top: f32,
+    right: f32,
+    /// Where one ends and the other begins. The middle until there are two.
+    divider: f32,
 }
 
-/// The half of the page under a point, true for the right one.
-pub fn half_at([x, y, width, _]: [f32; 4], [at, down]: [f32; 2]) -> Option<bool> {
-    (down > y + CLEAR).then_some(at > x + width / 2.0)
+impl Halves {
+    pub fn of(app: &App, cx: &Cx<App>) -> Option<Self> {
+        let [x, y, width, _] = cx.layout(PAGE).filter(has_room)?;
+        let panel = t3_right_panel::drawer_width(app, cx, inner(width) - GAP);
+        let width = width - panel.map_or(0.0, |panel| panel + GAP);
+        let divider = if Split::thread(app).is_some() {
+            let least = if panel.is_some() { t3_right_panel::HALF_WIDTH } else { LEAST };
+            1.5 * GAP + left_width(app, inner(width), least)
+        } else {
+            width / 2.0
+        };
+        Some(Self { left: x, top: y, right: x + width, divider: x + divider })
+    }
+
+    /// The half under a point below the tabs, true for the right one.
+    pub fn at(&self, [x, y]: [f32; 2]) -> Option<bool> {
+        (y > self.top + CLEAR).then_some(x > self.divider)
+    }
+
+    pub fn spans(&self, x: f32) -> bool {
+        (self.left..self.right).contains(&x)
+    }
+}
+
+/// The left half's part of the `room` they share.
+fn left_width(app: &App, room: f32, least: f32) -> f32 {
+    let share = app.get::<ThreadTabs>().share;
+    (room * share).clamp(least, room - least).round()
 }
 
 /// The left half's share.
@@ -102,7 +129,7 @@ pub fn page(app: &App, cx: &mut Cx<App>, main: El) -> El {
         }
         _ => (room, LEAST),
     };
-    let left = (room * halves.share).clamp(least, room - least).round();
+    let left = left_width(app, room, least);
     let edge = SplitHandle::new("split-edge", SplitAxis::Horizontal, left, least..=room - least)
         .reset(room / 2.0)
         .gap(GAP)
