@@ -279,9 +279,9 @@ fn tools(app: &App, blocked: bool) -> El {
         .w_full()
         .gap(8.0)
         .items_center()
-        .child(el().grow(1.0).shrink().min_w(0.0).child(search))
-        .child(add)
-        .child(open)
+        .flex_wrap()
+        .child(el().grow(1.0).shrink().flex_basis(176.0).min_w(0.0).child(search))
+        .child(across().gap(8.0).child(add).child(open))
 }
 
 fn view(app: &App, _: &mut Cx<App>) -> El {
