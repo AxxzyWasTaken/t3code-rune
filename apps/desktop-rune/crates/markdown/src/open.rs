@@ -55,9 +55,12 @@ pub fn web(app: &mut App, tx: &mut Tx, thread: Option<&ThreadRef>, url: &str) {
     if let Some(panel) = links::workflow_run(url) {
         return show(app, tx, thread, panel);
     }
+    let change = links::change(url);
+    if change.is_some() && (tx.mods().cmd || tx.mods().ctrl) {
+        return t3_ui::open_link(app, tx, url);
+    }
     let environment = thread.environment.clone();
-    let change = links::change(url).filter(|_| settings(app).pull_request_links_open_in_app);
-    match change {
+    match change.filter(|_| settings(app).pull_request_links_open_in_app) {
         Some(Change::PullRequest) => {
             show(app, tx, thread, Panel::PullRequest { environment, url: url.to_owned() });
         }
@@ -73,6 +76,9 @@ pub fn web(app: &mut App, tx: &mut Tx, thread: Option<&ThreadRef>, url: &str) {
 
 /// Opens what `#12` names. GitHub writes pull requests as issues too, so its server says which.
 pub fn reference(app: &mut App, tx: &mut Tx, thread: Option<&ThreadRef>, url: &str) {
+    if tx.mods().cmd || tx.mods().ctrl {
+        return web(app, tx, thread, url);
+    }
     let asked = thread.filter(|_| settings(app).pull_request_links_open_in_app).and_then(|it| {
         let project = app.try_get::<t3_store::Store>()?.thread(it)?.project_id.clone();
         let (host, repository, number) = links::bare_issue(url)?;
