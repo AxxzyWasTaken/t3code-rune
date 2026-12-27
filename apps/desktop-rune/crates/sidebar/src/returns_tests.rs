@@ -110,3 +110,29 @@ fn watched_or_reconnected_results_stay_quiet() {
         assert_eq!(returns.done_until(&id, now.plus(GRACE)), None);
     }
 }
+
+#[test]
+fn a_disconnected_wait_stays_in_working_without_announcing_a_stale_result() {
+    let (mut app, mut returns, now) = running();
+    let id = target("plan");
+    let waiting = json!({
+        "status": "completed", "latestRunCompletedAt": now,
+        "pendingBackgroundTasks": [{"kind": "subagent", "taskId": "child"}]
+    });
+    patch(&mut app, &mut Tx::default(), &id.thread, waiting);
+    returns.observe(&app, &id.environment, now);
+    app.emit(&mut Tx::default(), t3_core::intent::Disconnected(id.environment.clone()));
+    returns.observe(&app, &id.environment, now);
+    let shell = app.get::<Store>().shell(&id.environment).unwrap();
+    let thread = shell.thread(&id.thread).unwrap();
+    assert_eq!(shell.status(thread), ThreadStatus::Offline);
+    assert!(is_at_work(shell, thread));
+
+    fixtures::fill(&mut app);
+    let result = json!({"status": "completed", "latestRunCompletedAt": now});
+    patch(&mut app, &mut Tx::default(), &id.thread, result);
+    let reconnect = now.plus(STALE + 1);
+    returns.observe(&app, &id.environment, reconnect);
+    assert!(!returns.is_waiting(&id, reconnect));
+    assert_eq!(returns.done_until(&id, reconnect.plus(GRACE)), None);
+}

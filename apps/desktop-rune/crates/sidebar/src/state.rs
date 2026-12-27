@@ -245,9 +245,9 @@ pub fn is_shown(store: &Store, thread: &t3_store::Thread) -> bool {
 }
 
 fn is_at_work(shell: &t3_store::Shell, thread: &t3_store::Thread) -> bool {
-    // A parent can still be waiting for a subagent after its own run has ended.
+    // Offline preserves the last known active or waiting state during a disconnect.
     let status = shell.status(thread);
-    status.is_busy() || (status == ThreadStatus::Offline && thread.is_working())
+    status.is_busy() || status == ThreadStatus::Offline
 }
 
 fn folders(scope: &Scope, drag: Option<&Dragging>) -> Vec<FolderInput> {
