@@ -90,7 +90,9 @@ pub fn page(app: &App, cx: &mut Cx<App>) -> El {
 
 /// Offered on the first run only: Settings has it afterwards, and asks before it stops an agent.
 fn copy_threads(app: &App) -> Option<El> {
-    let is_first_run = app.get::<FirstRun>().decision == Decision::Welcome;
+    // With a way back, Settings or a chat opened this page.
+    let is_first_run =
+        app.get::<FirstRun>().decision == Decision::Welcome && app.get::<Welcome>().back.is_none();
     let status = t3_backend::thread_copy(app)
         .filter(|status| is_first_run && *status != ThreadCopy::Done)?;
     let c = &app.colors;

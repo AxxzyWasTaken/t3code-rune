@@ -110,7 +110,7 @@ fn on_server(app: &mut App, tx: &mut Tx, id: &str, serial: u64, status: ServerSt
     entry.settle();
     crate::view::on_server(app, tx, &before);
     if id == LOCAL && (is_ready || status.failure.is_some()) {
-        crate::copy_threads::on_settled(app, tx);
+        crate::copy_threads::on_settled(app, tx, status.phase == ServerPhase::Stopped);
     }
     app.emit(tx, Changed);
 }

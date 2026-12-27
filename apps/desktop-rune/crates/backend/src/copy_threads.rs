@@ -94,10 +94,16 @@ pub fn start(app: &mut App, tx: &mut Tx) {
     app.emit(tx, Changed);
 }
 
-/// The server is up again, or could not start.
-pub fn on_settled(app: &mut App, tx: &mut Tx) {
+/// The server is up again, or could not start. When it `gave_up` before the copy, nothing was
+/// copied, and a later start must not do it unasked.
+pub fn on_settled(app: &mut App, tx: &mut Tx, gave_up: bool) {
     let copier = &mut app.get_mut::<Backend>().copier;
-    let Some(result) = copier.result.take() else { return };
+    let Some(result) = copier.result.take() else {
+        if gave_up && copier.asked.swap(false, Ordering::Relaxed) {
+            copier.status = ThreadCopy::Offered;
+        }
+        return;
+    };
     copier.status = if result.is_ok() { ThreadCopy::Done } else { ThreadCopy::Offered };
     let told = match result {
         Ok(Copied { threads, working, settings }) => {
@@ -164,7 +170,10 @@ fn try_copy(from: &Home, to: &Home) -> Result<Copied, Failed> {
         [],
         |row| row.get(0),
     )?;
-    if copied.threads > 0 {
+    // A new subagent of a thread that is here counts for nothing in `threads`, but comes along.
+    let has_new =
+        tx.query_row("SELECT EXISTS (SELECT 1 FROM new_threads)", [], |row| row.get(0))?;
+    if has_new {
         copy_rows(&tx)?;
         let [theirs, own] = [from, to].map(|home| home.state.join("attachments"));
         // Messages name their files by an id that is never reused, so one that is here is the same.
@@ -367,7 +376,11 @@ pub fn copy_new_files(
     to: &Path,
     is_wanted: impl Fn(&str) -> bool,
 ) -> std::io::Result<()> {
-    let Ok(files) = std::fs::read_dir(from) else { return Ok(()) };
+    let files = match std::fs::read_dir(from) {
+        Ok(files) => files,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
     crate::paths::create_private_dir(to)?;
     for file in files {
         let file = file?;
@@ -585,6 +598,13 @@ mod tests {
         run(&homes.official, "UPDATE orchestration_v2_projection_runs SET status = 'completed'");
         assert_eq!(homes.copy(), copied(1, 0));
         assert_eq!(list(&homes.own, THREADS), ["child in p", "held in p", "parent in p"]);
+
+        thread(&homes.official, "child2", "p", &child);
+        assert_eq!(homes.copy(), copied(0, 0));
+        assert_eq!(
+            list(&homes.own, THREADS),
+            ["child in p", "child2 in p", "held in p", "parent in p"]
+        );
     }
 
     #[test]
@@ -629,6 +649,24 @@ mod tests {
     }
 
     #[test]
+    fn a_server_that_gives_up_takes_the_request_with_it() {
+        let homes = Homes::new();
+        let mut app = App::default();
+        app.insert(Backend::new(Ok(homes.own.clone())));
+        let copier = &mut app.get_mut::<Backend>().copier;
+        copier.status = ThreadCopy::Copying;
+        copier.asked.store(true, Ordering::Relaxed);
+
+        // It tries again by itself, so the copy still comes.
+        on_settled(&mut app, &mut Tx::default(), false);
+        assert_eq!(app.get::<Backend>().copier.status, ThreadCopy::Copying);
+        on_settled(&mut app, &mut Tx::default(), true);
+        let copier = &app.get::<Backend>().copier;
+        assert_eq!(copier.status, ThreadCopy::Offered);
+        assert!(!copier.asked.load(Ordering::Relaxed));
+    }
+
+    #[test]
     fn a_failed_copy_leaves_nothing_behind() {
         let homes = Homes::new();
         project(&homes.official, "p", "/work/app");
@@ -640,5 +678,12 @@ mod tests {
         assert!(copy(&homes.official, &homes.own).is_err());
         assert!(list(&homes.own, THREADS).is_empty());
         assert!(list(&homes.own, "SELECT project_id FROM projection_projects").is_empty());
+
+        // Their folder cannot be read.
+        std::fs::remove_file(homes.own.state.join("attachments")).unwrap();
+        std::fs::remove_dir(homes.official.state.join("attachments")).unwrap();
+        std::fs::write(homes.official.state.join("attachments"), "").unwrap();
+        assert!(copy(&homes.official, &homes.own).is_err());
+        assert!(list(&homes.own, THREADS).is_empty());
     }
 }
