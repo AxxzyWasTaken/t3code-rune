@@ -1,12 +1,13 @@
 //! Icons in front of links, and pictures inside table cells.
 
-use rune::{Color, El, InlineAlign, InlineBox, SurfaceFit, el, icon};
+use rune::{Color, Cursor, El, InlineAlign, InlineBox, PointerPress, SurfaceFit, Tx, el, icon};
 use rune_kit::{InlineBoxItem, InlineDecorations, InlineTextCtx};
+use t3_core::App;
 use t3_ui::Icon;
 
 use crate::links::{self, Target};
 use crate::media::icon_key;
-use crate::open::place;
+use crate::open::{self, place};
 use crate::view::Look;
 
 const SIZE: f32 = 14.0;
@@ -41,13 +42,26 @@ pub fn decorate(look: &Look, ctx: &InlineTextCtx<'_>, text: &str) -> InlineDecor
             Target::Fragment(_) => continue,
         };
         let slot = InlineBox::new(SIZE + SPACE, SIZE).align(InlineAlign::TextCenter);
-        out.push_box_at(
-            *start,
-            slot.keep_with_next(true),
-            el().size(SIZE + SPACE, SIZE).child(lead),
-        );
+        let mut icon = el().size(SIZE + SPACE, SIZE).child(lead);
+        if links::change(href).is_some() {
+            icon = change_icon(icon, look, href);
+        }
+        out.push_box_at(*start, slot.keep_with_next(true), icon);
     }
     out
+}
+
+// The inline box sits outside the clickable text. Keep one accessible link for both.
+fn change_icon(icon: El, look: &Look, href: &str) -> El {
+    let (thread, url) = (look.thread.clone(), href.to_owned());
+    let (menu_thread, menu_url) = (thread.clone(), url.clone());
+    icon.a11y_hidden()
+        .cursor(Cursor::Pointer)
+        .help(href)
+        .on_press(move |app: &mut App, tx: &mut Tx| open::web(app, tx, thread.as_ref(), &url))
+        .on_secondary_press(move |app: &mut App, at: PointerPress, tx: &mut Tx| {
+            open::link_menu(app, tx, menu_thread.as_ref(), &menu_url, [at.x, at.y]);
+        })
 }
 
 fn mark(which: Icon, color: Color) -> El {
