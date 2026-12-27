@@ -135,8 +135,10 @@ fn list(
     let pane = ChatPane::of(app, thread);
     tick(app, cx, laid, pane);
     let timeline = pane.get::<Timeline>(app);
-    // A row that opens a popup hands it to the window while the window is put together, which is
-    // before the list draws its rows. So the rows on screen are drawn here, and the list takes them.
+    // The rows on screen are drawn here, and the list takes them, for two reasons. A row that opens
+    // a popup hands it to the window while the window is put together, which is before the list
+    // draws its rows. And a row that reads its own size, such as a page or a diagram, is drawn again
+    // when that size changes only if it reads it from this `cx`. What `late` reads is forgotten.
     let on_screen = timeline.visible.start.min(laid.len())..timeline.visible.end.min(laid.len());
     let ready: HashMap<usize, El> =
         on_screen.map(|index| (index, list_row(app, cx, thread, laid, index))).collect();
