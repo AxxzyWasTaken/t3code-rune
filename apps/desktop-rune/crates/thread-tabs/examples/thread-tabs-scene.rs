@@ -1,6 +1,6 @@
 //! The tabs in a whole window, over the store's fixtures and a stand-in server:
 //! `SCENE=many cargo run -p t3-thread-tabs --example thread-tabs-scene -- --settle --snap out.png`.
-//! `SCENE` takes any of `many`, `light`, `closed` (the sidebar) and `off`.
+//! `SCENE` takes any of `few`, `many`, `pinned`, `split`, `light`, `closed` (the sidebar) and `off`.
 
 use rune::{Cx, El, Tx, col, el, row};
 use t3_core::{App, Environment, Route, Slot, ThreadRef, intent};
@@ -76,21 +76,30 @@ fn setup(app: &mut App) {
     handle.update(move |app: &mut App, tx: &mut Tx| {
         t3_prefs::client::update(app, tx, |it| it.thread_tabs_enabled = !scene("off"));
         app.emit(tx, intent::Connected(environment));
+        let threads = app.get::<Store>().threads();
+        let mut threads: Vec<_> = threads
+            .map(|(environment, it)| ThreadRef {
+                environment: environment.clone(),
+                thread: it.id.clone(),
+            })
+            .filter(|thread| *thread != fixtures.long)
+            .collect();
+        if scene("pinned") {
+            for thread in threads.drain(..2) {
+                app.emit(tx, intent::Navigate(Route::Thread(thread)));
+                app.run_command("tabs.pin", tx);
+            }
+        }
         app.emit(tx, intent::Navigate(Route::Thread(fixtures.long)));
         if scene("closed") {
             t3_sidebar_chrome::toggle(app, tx);
         }
-        if scene("many") {
-            let threads = app.get::<Store>().threads();
-            let threads: Vec<_> = threads
-                .map(|(environment, it)| ThreadRef {
-                    environment: environment.clone(),
-                    thread: it.id.clone(),
-                })
-                .collect();
-            for thread in threads {
-                app.emit(tx, t3_sidebar_row::OpenBehind(thread));
-            }
+        if scene("split") {
+            app.emit(tx, t3_sidebar_row::OpenBeside(threads.remove(0)));
+        }
+        let more = if scene("many") { threads.len() } else { 3 * usize::from(scene("few")) };
+        for thread in threads.into_iter().take(more) {
+            app.emit(tx, t3_sidebar_row::OpenBehind(thread));
         }
     });
 }
@@ -111,7 +120,7 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
         let page = t3_thread_tabs::page(app, cx, thread);
         let main = col().key("main").grow(1.0).min_w(0.0).h_full();
         let main = main.children(t3_thread_tabs::strip(app, cx)).child(page);
-        row().w_full().h_full().fill(app.colors.canvas).child(sidebar).child(main)
+        row().w_full().h_full().fill(t3_sidebar_chrome::ground(app)).child(sidebar).child(main)
     })
 }
 
@@ -155,16 +164,125 @@ mod tests {
         rt.settle_all();
     }
 
+    fn tab(thread: &ThreadRef) -> String {
+        format!("thread-tab-{}-{}-trigger", thread.environment, thread.thread)
+    }
+
+    fn place(rt: &Runtime<App>, key: &str) -> [f32; 4] {
+        let found = rt.elements().into_iter().find(|it| it.key.as_deref() == Some(key));
+        found.expect("it is on screen").rect
+    }
+
+    fn tap(rt: &mut Runtime<App>, key: Key) {
+        let event = KeyEvent { key, mods: Mods::NONE };
+        rt.key(event.clone());
+        rt.key_up(event);
+        // What it changed is on screen from the next frame.
+        rt.frame(0.016);
+    }
+
+    /// Opens the menu of the tab on screen and types into it.
+    fn search(rt: &mut Runtime<App>, words: &str) {
+        let tab = tab(&open(rt));
+        // Two clicks at once would be a double click.
+        (0..40).for_each(|_| _ = rt.frame(0.016));
+        rt.click(&tab);
+        // The field takes the keyboard once it is on screen.
+        (0..10).for_each(|_| _ = rt.frame(0.016));
+        rt.settle_all();
+        assert!(t3_ui::is_open(&rt.state, MENU));
+        rt.update(|_, tx| assert!(tx.focus_within("thread-tab-menu-popover")));
+        for letter in words.chars() {
+            tap(rt, Key::Text(letter.to_string()));
+        }
+        rt.settle_all();
+    }
+
+    fn choose(rt: &mut Runtime<App>, words: &str) {
+        search(rt, words);
+        tap(rt, Key::Enter);
+        (0..10).for_each(|_| _ = rt.frame(0.016));
+        rt.settle_all();
+        assert!(!t3_ui::is_open(&rt.state, MENU));
+    }
+
+    const MENU: &str = "thread-tab-menu";
+
+    #[test]
+    fn a_tab_keeps_its_width_while_its_first_message_is_typed() {
+        let mut rt = start();
+        rt.click("thread-tab-new");
+        rt.settle_all();
+        let new = open(&rt);
+        let width = |rt: &Runtime<App>| place(rt, &tab(&new))[2];
+        let before = width(&rt);
+        let long = "Let's figure out something, right now clicking a tab does more than it should";
+        rt.update(|app, tx| t3_composer::set_text(app, tx, &new, long));
+        rt.settle_all();
+        assert_eq!(width(&rt), before);
+    }
+
+    #[test]
+    fn a_tab_pinned_from_its_menu_is_small_and_has_no_close_button() {
+        let mut rt = start();
+        let tab = tab(&open(&rt));
+        let close = tab.replace("-trigger", "-close");
+        assert!(rt.find(&close).is_some());
+        let before = place(&rt, &tab)[2];
+        choose(&mut rt, "pin tab");
+        assert!(rt.find(&close).is_none());
+        assert!(place(&rt, &tab)[2] < before);
+    }
+
+    #[test]
+    fn a_menu_opens_what_is_in_it_and_goes_back() {
+        let mut rt = start();
+        search(&mut rt, "copy other");
+        tap(&mut rt, Key::Enter);
+        rt.settle_all();
+        assert!(t3_ui::is_open(&rt.state, MENU));
+        // It holds three things to copy, and the list around it many more.
+        let is_long = |rt: &Runtime<App>| rt.find("action-5").is_some();
+        assert!(rt.find("thread-tab-menu-back").is_some() && !is_long(&rt));
+        tap(&mut rt, Key::Backspace);
+        rt.settle_all();
+        assert!(is_long(&rt));
+        tap(&mut rt, Key::Escape);
+        rt.settle_all();
+        assert!(!t3_ui::is_open(&rt.state, MENU));
+    }
+
+    #[test]
+    fn a_half_is_gone_to_by_its_message_box_or_its_bar() {
+        let mut rt = start();
+        let thread = open(&rt);
+        command(&mut rt, "tabs.split");
+        let new = open(&rt);
+        assert_ne!(new, thread);
+        rt.update(|app, tx| t3_composer::focus(app, tx, &thread));
+        (0..10).for_each(|_| _ = rt.frame(0.016));
+        rt.settle_all();
+        assert_eq!(open(&rt), thread);
+        assert_eq!(Split::thread(&rt.state), Some(&new));
+        rt.update(|_, tx| assert!(tx.text_focused()));
+
+        let pane = format!("pane-{}-{}", new.environment, new.thread);
+        let [x, y, ..] = place(&rt, &pane);
+        rt.pointer_down(x + 120.0, y + 18.0);
+        rt.pointer_up(x + 120.0, y + 18.0);
+        (0..10).for_each(|_| _ = rt.frame(0.016));
+        rt.settle_all();
+        assert_eq!(open(&rt), new);
+        assert_eq!(Split::thread(&rt.state), Some(&thread));
+    }
+
     #[test]
     fn the_active_tab_owns_rename_until_tabs_are_turned_off() {
         let mut rt = start();
         rt.settle_all();
         let thread = open(&rt);
         assert!(rt.find("thread-header").is_none());
-        rt.click("thread-tab-actions-trigger");
-        rt.settle_all();
-        rt.click_by_role("menuitem", "Rename thread");
-        rt.settle_all();
+        choose(&mut rt, "rename");
         assert!(rt.find("thread-title-field").is_some());
         rt.update(|_, tx| assert!(tx.text_focused()));
         rt.key(KeyEvent { key: Key::Escape, mods: Mods::NONE });
@@ -172,14 +290,13 @@ mod tests {
         rt.settle_all();
         assert!(rt.find("thread-title-field").is_none());
         assert_eq!(open(&rt), thread);
-        rt.click("thread-tab-actions-trigger");
-        rt.settle_all();
+        search(&mut rt, "");
         rt.update(|app, tx| t3_prefs::client::update(app, tx, |it| it.thread_tabs_enabled = false));
         rt.frame(0.016);
         rt.settle_all();
-        assert!(rt.find("thread-tab-actions-trigger").is_none());
+        assert!(rt.find(&tab(&thread)).is_none());
         assert!(rt.find("thread-title").is_some());
-        assert!(!t3_ui::is_open(&rt.state, "thread-tab-actions"));
+        assert!(!t3_ui::is_open(&rt.state, MENU));
     }
 
     #[test]
@@ -227,11 +344,7 @@ mod tests {
     fn a_first_message_in_one_half_leaves_the_other_as_it_was() {
         let mut rt = start();
         let thread = open(&rt);
-        rt.click("thread-tab-actions-trigger");
-        rt.settle_all();
-        rt.click_by_role("menuitem", "Split with a new tab");
-        (0..10).for_each(|_| _ = rt.frame(0.016));
-        rt.settle_all();
+        choose(&mut rt, "split with");
         assert!(rt.find("split-title").is_none());
         let new = open(&rt);
         assert_eq!(Split::thread(&rt.state), Some(&thread));
@@ -245,11 +358,9 @@ mod tests {
         assert!(rt.find(&t3_timeline::viewport_key(&thread)).is_some());
 
         // They trade the page, and both stay on screen.
-        rt.click("thread-tab-actions-trigger");
-        rt.settle_all();
-        assert!(t3_ui::is_open(&rt.state, "thread-tab-actions"));
+        search(&mut rt, "");
         command(&mut rt, "tabs.previous");
-        assert!(!t3_ui::is_open(&rt.state, "thread-tab-actions"));
+        assert!(!t3_ui::is_open(&rt.state, MENU));
         assert_eq!(open(&rt), thread);
         assert_eq!(ChatPane::Side.thread(&rt.state), Some(&new));
         command(&mut rt, "tabs.split");

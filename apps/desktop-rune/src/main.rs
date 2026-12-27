@@ -6,7 +6,7 @@
 mod resume;
 
 use rune::{AppSpec, Cx, El, KeyEvent, Spring, SpringPair, Transition, Tx, col, el, row};
-use t3_core::{App, Route, Slot};
+use t3_core::{App, Route, Slot, Split};
 use t3_prefs::t;
 use t3_ui::motion;
 
@@ -146,7 +146,10 @@ fn window(app: &App, cx: &mut Cx<App>) -> El {
     // Retire the whole previous page together. Otherwise its text and composer linger over
     // the next one. Start the incoming page already readable, even on rapid switches.
     let mut change = Transition::opacity().springs(SpringPair::new(motion::CONTROL, Spring::NONE));
-    change.insertion.opacity = 0.7;
+    // The halves of a split view trade places in the app, not on screen.
+    if Split::thread(app).is_none() {
+        change.insertion.opacity = 0.7;
+    }
     let main = match &app.route {
         Route::Home => thread(app, cx).key("home"),
         Route::Thread(id) => {
@@ -157,7 +160,7 @@ fn window(app: &App, cx: &mut Cx<App>) -> El {
         Route::Settings(_) => el(),
     }
     .transition(change);
-    let mut window = row().w_full().h_full().fill(app.colors.canvas);
+    let mut window = row().w_full().h_full().fill(t3_sidebar_chrome::ground(app));
     if app.window().is_none() && !matches!(app.route, Route::Page("welcome" | "pair")) {
         window = window.child(slot(Slot::Sidebar, cx));
     }

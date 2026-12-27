@@ -28,13 +28,11 @@ pub fn register(app: &mut App) {
     app.command("thread.copyReference", |app, tx| on_current(app, tx, copy_link));
 }
 
+/// What the tab's own menu holds about its thread.
 pub fn tab_actions(app: &App, menu: Menu, reference: &ThreadRef) -> Menu {
     let Some((thread, project)) = thread_and_project(app, reference) else { return menu };
-    let settings = MenuItem::new(project.title.clone())
-        .lead(t3_images::project(app, &reference.environment, project, 16.0))
-        .detail(t(app, "Project settings", &[]));
-    let menu = menu.item(project_settings(reference, thread, settings)).separator();
-    fill(app, menu, reference, thread, Some(project)).separator()
+    let menu = menu.label(t(app, "Thread", &[]));
+    fill(app, menu, reference, thread, Some(project))
 }
 
 fn project_settings(reference: &ThreadRef, thread: &Thread, item: MenuItem) -> MenuItem {
@@ -56,10 +54,12 @@ pub fn fill(
         let reference = reference.clone();
         move |app: &mut App, tx: &mut Tx| run(app, tx, &reference)
     };
-    let pin = if thread.is_pinned() {
-        MenuItem::new(say("Unpin thread")).icon(Icon::PinOff)
-    } else {
-        MenuItem::new(say("Pin thread")).icon(Icon::Pin)
+    // A tab can be pinned too, so its menu says where this one goes.
+    let pin = match (thread.is_pinned(), tab_project.is_some()) {
+        (true, false) => MenuItem::new(say("Unpin thread")).icon(Icon::PinOff),
+        (false, false) => MenuItem::new(say("Pin thread")).icon(Icon::Pin),
+        (true, true) => MenuItem::new(say("Unpin from sidebar")).icon(Icon::PanelLeft),
+        (false, true) => MenuItem::new(say("Pin in sidebar")).icon(Icon::PanelLeft),
     };
     let settle = if thread.is_settled() {
         MenuItem::new(say("Un-settle thread")).icon(Icon::Undo2)
@@ -144,34 +144,24 @@ pub fn fill(
             )
             .item(MenuItem::new(say("Delete")).icon(Icon::Trash2).danger().on_select(act(delete)))
     };
+    let settings = MenuItem::new(say("Project settings")).icon(Icon::Settings);
+    let settings = project_settings(reference, thread, settings);
     if let Some(project) = tab_project {
-        let more = MenuItem::new(say("More thread actions")).icon(Icon::Ellipsis).submenu(|menu| {
-            let menu = organize(menu.maybe(pop_out).maybe(branch)).separator();
-            let menu = other(menu);
-            let scripts = crate::project_scripts(app, &reference.environment, project);
-            let mut menu = menu.item(
-                MenuItem::new(say("Script actions"))
-                    .icon(Icon::Play)
-                    .submenu(|menu| crate::scripts::fill(app, menu, reference, project, &scripts)),
-            );
-            if let Some(folder) = crate::target(app, reference) {
-                menu = menu.item(
-                    MenuItem::new(say("Open in editor"))
-                        .icon(Icon::ExternalLink)
-                        .submenu(|menu| t3_files::open_in::fill(app, menu, &folder, true)),
-                );
-            }
-            remove(menu)
+        let menu = menu.item(rename).item(settle).item(pin).item(copy);
+        let menu = other(organize(menu.maybe(pop_out).maybe(branch)));
+        let scripts = crate::project_scripts(app, &reference.environment, project);
+        let scripts = MenuItem::new(say("Script actions"))
+            .icon(Icon::Play)
+            .submenu(|menu| crate::scripts::fill(app, menu, reference, project, &scripts));
+        let editor = crate::target(app, reference).map(|folder| {
+            MenuItem::new(say("Open in editor"))
+                .icon(Icon::ExternalLink)
+                .submenu(|menu| t3_files::open_in::fill(app, menu, &folder, true))
         });
-        return menu.item(rename).item(pin).item(settle).item(copy).item(more);
+        return remove(menu.item(scripts).maybe(editor).item(settings));
     }
     let menu = organize(menu.maybe(pop_out).maybe(branch).item(pin).item(settle));
-    let settings = MenuItem::new(say("Project settings")).icon(Icon::Settings);
-    remove(
-        other(menu.separator().item(rename))
-            .item(copy)
-            .item(project_settings(reference, thread, settings)),
-    )
+    remove(other(menu.separator().item(rename)).item(copy).item(settings))
 }
 
 fn snooze_item(app: &App, reference: &ThreadRef, thread: &Thread) -> MenuItem {

@@ -13,20 +13,20 @@ use crate::{font, motion};
 /// One thing a menu can do.
 #[must_use]
 pub struct MenuItem {
-    label: String,
-    key: Option<String>,
-    icon: Option<Icon>,
-    brand: Option<Brand>,
-    lead: Option<El>,
-    detail: Option<String>,
-    shortcut: Option<String>,
-    danger: bool,
-    checked: Option<bool>,
-    radio: Option<bool>,
-    disabled: Option<Option<String>>,
-    keep_open: bool,
-    submenu: Option<Menu>,
-    select: Option<Handler>,
+    pub(crate) label: String,
+    pub(crate) key: Option<String>,
+    pub(crate) icon: Option<Icon>,
+    pub(crate) brand: Option<Brand>,
+    pub(crate) lead: Option<El>,
+    pub(crate) detail: Option<String>,
+    pub(crate) shortcut: Option<String>,
+    pub(crate) danger: bool,
+    pub(crate) checked: Option<bool>,
+    pub(crate) radio: Option<bool>,
+    pub(crate) disabled: Option<Option<String>>,
+    pub(crate) keep_open: bool,
+    pub(crate) submenu: Option<Menu>,
+    pub(crate) select: Option<Handler>,
 }
 
 impl MenuItem {
@@ -171,7 +171,7 @@ impl MenuItem {
     }
 }
 
-enum Entry {
+pub(crate) enum Entry {
     Item(MenuItem),
     Separator,
     Label(String),
@@ -181,10 +181,10 @@ enum Entry {
 /// What [`menu`] and [`context_menu`] hand their closure to fill.
 #[must_use]
 pub struct Menu {
-    entries: Vec<Entry>,
+    pub(crate) entries: Vec<Entry>,
     placement: Placement,
     min_width: f32,
-    max_width: f32,
+    pub(crate) max_width: f32,
 }
 
 impl Default for Menu {

@@ -8,7 +8,7 @@ use t3_store::{Store, Timestamp};
 use t3_ui::{Confirm, Toast, confirm, copy, open_link, open_menu_at, toast};
 
 use crate::state::{Renaming, Rows, SNOOZE_MENU, THREAD_MENU, close_card, is_renaming};
-use crate::{Leaving, SelectThread, ThreadChange, delete_thread};
+use crate::{Leaving, OpenBeside, SelectThread, ThreadChange, delete_thread};
 
 const HOSTED_APP: &str = "https://app.t3.codes";
 
@@ -38,6 +38,8 @@ pub fn press(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     close_card(app);
     if mods.shift || mods.cmd {
         app.emit(tx, SelectThread { thread: thread.clone(), range: mods.shift });
+    } else if mods.alt && t3_prefs::client::settings(app).thread_tabs_enabled {
+        app.emit(tx, OpenBeside(thread.clone()));
     } else {
         app.emit(tx, Navigate(Route::Thread(thread.clone())));
     }
