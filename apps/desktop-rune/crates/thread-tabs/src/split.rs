@@ -137,11 +137,8 @@ pub fn page(app: &App, cx: &mut Cx<App>, main: El) -> El {
         .build(app);
     let panel_focused = t3_right_panel::has_focus(app);
     let own = card(app, own, !panel_focused).child(body(main)).children(offers(app, here));
-    let to = other.clone();
     let side = col().key(key(Some(other))).min_w(0.0).h_full();
-    let side = card(app, side, false)
-        .child(body(half(app, cx, other)))
-        .on_background_press(move |app: &mut App, tx: &mut Tx| focus_pane(app, tx, &to));
+    let side = card(app, side, false).child(body(half(app, cx, other)));
     let (first, second) = if is_right { (own, side) } else { (side, own) };
     let target = over.map(|right| {
         let at = if right { left + 2.0 * GAP } else { GAP };
@@ -270,6 +267,13 @@ fn half(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> El {
             .on_unmount(move |app: &mut App, _: &mut Tx| t3_timeline::close_side(app, &closed));
     }
     let content = col().w_full().grow(1.0).min_h(0.0).child(content);
-    let side = col().key(ChatPane::SIDE_KEY).focusable(true).w_full().h_full();
+    // A click on selectable text stops at the first focusable ancestor, before the outer card.
+    let to = thread.clone();
+    let side = col()
+        .key(ChatPane::SIDE_KEY)
+        .on_background_press(move |app: &mut App, tx: &mut Tx| focus_pane(app, tx, &to))
+        .focusable(true)
+        .w_full()
+        .h_full();
     body.child(side.child(content))
 }
