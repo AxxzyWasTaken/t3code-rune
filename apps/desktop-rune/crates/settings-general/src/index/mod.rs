@@ -128,7 +128,7 @@ pub fn has_section(app: &App, id: &str) -> bool {
             .keys()
             .any(|environment| server::settings(app, environment).bots_enabled),
         "drift" => server::primary_environment(app)
-            .is_some_and(|primary| server::has_setting(app, &primary, "enableAgentComputerUse")),
+            .is_some_and(|primary| server::has_computer_use(app, &primary)),
         _ => true,
     }
 }
@@ -141,14 +141,13 @@ fn available(app: &App) -> u32 {
             have |= bit;
         }
     }
-    for (key, bit) in [
-        ("botsEnabled", needs::BOTS),
-        ("enableBrowserUse", needs::BROWSER_USE),
-        ("enableAgentComputerUse", needs::COMPUTER_USE),
-    ] {
+    for (key, bit) in [("botsEnabled", needs::BOTS), ("enableBrowserUse", needs::BROWSER_USE)] {
         if server::any_has_setting(app, key) {
             have |= bit;
         }
+    }
+    if app.environments.keys().any(|environment| server::has_computer_use(app, environment)) {
+        have |= needs::COMPUTER_USE;
     }
     if keys::can_change(app, "composer.attach") {
         have |= needs::OWN_KEYS;
