@@ -2,7 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 
-use rune::{Anim, Cx, El, Live, Spring, SpringPair, Transition, Tx, col, el, row};
+use rune::{Anim, Cx, El, Live, Transition, Tx, col, el, row};
 use rune_kit::headless::Dialog;
 use t3_core::intent::AttachedFile;
 use t3_core::{App, Split, ThreadRef, motion};
@@ -69,6 +69,17 @@ pub fn is_sheet(app: &App, cx: &Cx<App>, tabs: &Tabs) -> bool {
     Room::read(app, cx).is_sheet(tabs)
 }
 
+/// How a thread's panel is on screen.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Form {
+    #[default]
+    Closed,
+    Docked,
+    /// Beside a split view.
+    Card,
+    Sheet,
+}
+
 /// The widths on screen. `Live` rather than `El::animated_width`, which forgets where it was going
 /// when a second commit follows before the next frame, as an `on_mount` in the panel makes happen.
 pub struct Widths {
@@ -79,6 +90,9 @@ pub struct Widths {
     /// The next panel to show slides in. One that was open already when its thread came does not,
     /// however many times it is built before it is on screen.
     slides: Cell<bool>,
+    form: Cell<Form>,
+    /// The panel was last a card, and has its place beside one conversation now.
+    leaves_card: Cell<bool>,
 }
 
 impl Default for Widths {
@@ -88,6 +102,8 @@ impl Default for Widths {
             maximized: Cell::new(false),
             owner: RefCell::default(),
             slides: Cell::new(false),
+            form: Cell::default(),
+            leaves_card: Cell::new(false),
         }
     }
 }
@@ -96,6 +112,27 @@ impl Widths {
     /// Whether another thread's panel, or none, was here before.
     fn changes_owner(&self, owner: &str) -> bool {
         self.owner.replace(owner.to_owned()) != owner
+    }
+
+    /// Only a panel that was closed slides in. One that takes another form is there already.
+    fn takes(&self, form: Form, opened: bool) {
+        let before = self.form.replace(form);
+        // Kept until the next change, as this can be built again before it is on screen.
+        if opened || before != form {
+            self.leaves_card.set(!opened && (before, form) == (Form::Card, Form::Docked));
+        }
+        if form == Form::Closed {
+            self.slides.set(true);
+        } else if opened || (before != form && before != Form::Closed) {
+            self.slides.set(false);
+        }
+    }
+
+    /// In from the right edge and out to it, solid all the way as the conversation is under it.
+    fn sliding(&self, panel: El, width: f32) -> El {
+        let slide = Transition::offset(width, 0.0).fade_last(0.01).springs(motion::PANEL);
+        let panel = panel.transition(slide);
+        if self.slides.get() { panel } else { panel.mount_whole() }
     }
 
     /// Maximising moves; following the pointer or the window does not, nor does the panel of a
@@ -123,15 +160,19 @@ pub fn docked(app: &App, cx: &mut Cx<App>) -> El {
     };
     let owner = storage_key(&thread);
     let opened = widths.changes_owner(&owner);
-    if opened {
-        widths.slides.set(false);
-    }
     let room = Room::read(app, cx);
+    let open = tabs(app, &thread).filter(|tabs| tabs.open);
+    let form = match open {
+        None => Form::Closed,
+        Some(tabs) if room.is_sheet(tabs) => Form::Sheet,
+        Some(_) if room.split => Form::Card,
+        Some(_) => Form::Docked,
+    };
+    widths.takes(form, opened);
     let widest = room.widest();
     let width = app.get::<RightPanel>().width.clamp(MIN_WIDTH, widest);
     // Beside a split view it is a card of its own, see [`drawer`].
-    let shown = tabs(app, &thread).filter(|_| !room.split);
-    let shown = shown.filter(|tabs| tabs.open && !room.is_sheet(tabs));
+    let shown = open.filter(|_| form == Form::Docked);
     // One per thread, so going to another thread shows its panel as it was left. It takes its
     // whole width at once and only the panel slides: a width that moved would wrap the
     // conversation's text again on every frame.
@@ -140,13 +181,20 @@ pub fn docked(app: &App, cx: &mut Cx<App>) -> El {
         .h_full()
         .frame_motion(Anim::INSTANT)
         .transition(Transition::none());
+    // At the right edge whether the panel is open or not. One that closes stays where it was from
+    // here as it slides out, and `place` has moved by then.
+    let anchor = el()
+        .key("right-panel-anchor")
+        .pin(None, Some(0.0), Some(0.0), Some(0.0))
+        .w(0.0)
+        .frame_motion(Anim::INSTANT);
     let Some(shown) = shown else {
-        widths.slides.set(true);
-        return place.w(0.0);
+        let anchor =
+            if form == Form::Closed { anchor } else { anchor.child_exit(Transition::none()) };
+        return place.w(0.0).child(anchor);
     };
-    widths.aim(if shown.maximized { room.main } else { width }, shown.maximized, opened);
-    let enter = if widths.slides.get() { motion::PANEL.enter } else { Spring::NONE };
-    let slide = Transition::offset(width, 0.0).springs(SpringPair::new(enter, motion::PANEL.exit));
+    let across = if shown.maximized { room.main } else { width };
+    widths.aim(across, shown.maximized, opened);
     let edge = (!shown.maximized).then(|| {
         SplitHandle::new("right-panel-edge", SplitAxis::Horizontal, width, MIN_WIDTH..=widest)
             .resizes_next()
@@ -160,10 +208,9 @@ pub fn docked(app: &App, cx: &mut Cx<App>) -> El {
         .live_width(widths.panel.smooth(motion::LAYOUT))
         .fill(app.colors.canvas)
         .hit()
-        .transition(slide)
         .children(edge)
         .child(contents(app, cx, &thread, shown));
-    place.w(width).child(panel)
+    place.w(width).child(anchor.child(widths.sliding(panel, across)))
 }
 
 /// The panel beside a split view.
@@ -187,6 +234,12 @@ pub fn drawer_width(app: &App, cx: &Cx<App>, room: f32) -> Option<f32> {
         .then(|| app.get::<RightPanel>().split_width.clamp(MIN_WIDTH, widest).round())
 }
 
+/// Whether the panel went from a card to its place beside one conversation. The card has to go at
+/// once then.
+pub fn leaves_card(app: &App) -> bool {
+    app.get::<Shown>().widths.leaves_card.get()
+}
+
 /// The panel as a card beside both halves of a split view, which stay in use. `gap` is the space
 /// before it, where it is dragged wider.
 pub fn drawer(app: &App, cx: &mut Cx<App>, room: f32, gap: f32) -> Option<Drawer> {
@@ -206,13 +259,13 @@ pub fn drawer(app: &App, cx: &mut Cx<App>, room: f32, gap: f32) -> Option<Drawer
                 }
             })
             .build(app);
-    let slide = Transition::offset(width, 0.0).springs(motion::PANEL);
+    let across = if shown.maximized { room + gap } else { width };
     let view = row()
         .key("right-panel")
         .fill(app.colors.canvas)
         .hit()
-        .transition(slide)
         .child(contents(app, cx, &thread, shown));
+    let view = app.get::<Shown>().widths.sliding(view, across + gap);
     Some(Drawer { width, maximized: shown.maximized, edge, view })
 }
 

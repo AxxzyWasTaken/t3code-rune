@@ -2,7 +2,7 @@
 //! half its tab stands for, and the other half shows the second conversation the timeline and the
 //! composer can hold.
 
-use rune::{Cx, El, Tx, col, el, row, text};
+use rune::{Cx, El, Transition, Tx, col, el, row, text};
 use t3_core::{App, ChatPane, Split, ThreadRef};
 use t3_prefs::{t, ui_state};
 use t3_ui::{Button, ButtonSize, Icon, SplitAxis, SplitHandle, font};
@@ -65,6 +65,8 @@ pub fn page(app: &App, cx: &mut Cx<App>, main: El) -> El {
         row().key("page-frame").w_full().grow(1.0).min_h(0.0).pl(left).pr(GAP).pb(GAP).child(page)
     };
     let page = page.h_full().fill(c.canvas).clip_rounded(RADIUS).radius(RADIUS);
+    let page =
+        if t3_right_panel::leaves_card(app) { page.child_exit(Transition::none()) } else { page };
     let place = cx.layout(PAGE).filter(has_room);
     let here = t3_composer::current(app);
     let halves = app.get::<ThreadTabs>();
@@ -76,17 +78,17 @@ pub fn page(app: &App, cx: &mut Cx<App>, main: El) -> El {
     };
     let own = col().key(key(here.as_ref())).min_w(0.0).h_full();
     let Some([_, _, width, height]) = place else {
-        return around(page.child(own.grow(1.0).child(main)));
+        return around(page.child(own.grow(1.0).child(body(main))));
     };
     let room = inner(width);
     let split = here.as_ref().and_then(|here| Some((here, tabs(app).partner(here)?)));
     let split = split.filter(|(_, (other, _))| Split::thread(app) == Some(*other));
     let Some((here, (other, is_right))) = split else {
         let Some(right) = over else {
-            return around(page.child(own.grow(1.0).child(main)));
+            return around(page.child(own.grow(1.0).child(body(main))));
         };
         // The page makes room for the tab held over it.
-        let own = card(app, own.w(room / 2.0).shrink_by(0.0), false).child(main);
+        let own = card(app, own.w(room / 2.0).shrink_by(0.0), false).child(body(main));
         let slot = target(app).key("split-target").grow(1.0).h_full();
         let (first, second) = if right { (own, slot) } else { (slot, own) };
         return around(page.padding(GAP).gap(GAP).child(first).child(second));
@@ -108,13 +110,13 @@ pub fn page(app: &App, cx: &mut Cx<App>, main: El) -> El {
         .build(app);
     let own = card(app, own, true)
         .child(bar(app, here, true))
-        .child(col().w_full().grow(1.0).min_h(0.0).child(main))
+        .child(body(main))
         .children(offers(app, here));
     let to = other.clone();
     let side = col().key(key(Some(other))).min_w(0.0).h_full();
     let side = card(app, side, false)
         .child(bar(app, other, false))
-        .child(col().w_full().grow(1.0).min_h(0.0).child(half(app, cx, other)))
+        .child(body(half(app, cx, other)))
         .on_background_press(move |app: &mut App, tx: &mut Tx| focus_pane(app, tx, &to));
     let (first, second) = if is_right { (own, side) } else { (side, own) };
     let target = over.map(|right| {
@@ -125,13 +127,20 @@ pub fn page(app: &App, cx: &mut Cx<App>, main: El) -> El {
     let page = page.padding(GAP).child(first.w(left).shrink_by(0.0)).child(edge);
     let page = page.child(second.grow(1.0)).children(target);
     let Some(drawer) = drawer else { return around(page) };
-    let panel = card(app, drawer.view, false);
+    // Over a conversation that is fading out where the panel already was.
+    let panel = card(app, drawer.view, false).paint_order(1);
     if drawer.maximized {
         let panel = panel.absolute(GAP, GAP).size(width - 2.0 * GAP, height - 2.0 * GAP);
         return around(page.child(panel));
     }
     let panel = panel.w(drawer.width).h_full().shrink_by(0.0);
     around(page.child(drawer.edge).child(panel))
+}
+
+/// The conversation in a pane, under its bar if it has one. Keyed, so that it stays as it is when a
+/// split view opens or closes around it.
+fn body(conversation: El) -> El {
+    col().key("pane-body").w_full().grow(1.0).min_h(0.0).child(conversation)
 }
 
 fn card(app: &App, pane: El, focused: bool) -> El {

@@ -316,7 +316,39 @@ mod tests {
         rt.update(|app, tx| open_pull(app, tx, &left));
         frames(&mut rt);
         assert!(rt.find("right-panel-dialog-dialog").is_some());
+        // It covers the button in the bar.
+        assert!(rt.find("panel-rightPanel.toggle").is_some());
         assert_eq!([pane(&rt, &left), pane(&rt, &right)], before);
+    }
+
+    #[test]
+    fn the_panel_is_closed_by_the_button_that_opened_it_and_slides_out() {
+        const BUTTON: &str = "rightPanel.toggle";
+        let mut rt = start();
+        for split in [false, true] {
+            if split {
+                command(&mut rt, "tabs.split");
+            }
+            frames(&mut rt);
+            let button = place(&rt, BUTTON);
+            rt.click(BUTTON);
+            frames(&mut rt);
+            let panel = place(&rt, "right-panel");
+            assert_eq!(place(&rt, BUTTON), button);
+            // The panel has no second one.
+            assert!(rt.find("panel-rightPanel.toggle").is_none());
+            // Two clicks at once would be a double click.
+            (0..40).for_each(|_| _ = rt.frame(0.016));
+            rt.click(BUTTON);
+            (0..4).for_each(|_| _ = rt.frame(0.016));
+            assert_eq!(place(&rt, BUTTON), button);
+            let leaving =
+                rt.elements().into_iter().find(|it| it.key.as_deref() == Some("right-panel"));
+            let left = leaving.expect("it is on its way out").rect[0];
+            assert!(panel[0] < left && left < panel[0] + panel[2], "{panel:?} {left}");
+            frames(&mut rt);
+            assert!(rt.find("right-panel").is_none());
+        }
     }
 
     #[test]
