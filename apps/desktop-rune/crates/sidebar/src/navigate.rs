@@ -25,7 +25,8 @@ fn reopen(app: &mut App, tx: &mut Tx, environment: &str) {
     let Some(thread) = last.clone().filter(|it| &*it.environment == environment) else { return };
     let store = app.get::<Store>();
     let is_there = store.thread(&thread).is_some_and(|it| !it.is_archived());
-    if !is_there && !store.shell(environment).is_some_and(|it| it.is_loaded()) {
+    // A saved sidebar can predate the last thread. Only the live list can rule it out.
+    if !is_there && !store.shell(environment).is_some_and(|it| it.is_loaded() && !it.is_stale()) {
         return;
     }
     if is_there && app.route == Route::Home {

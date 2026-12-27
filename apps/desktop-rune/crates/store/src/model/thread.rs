@@ -152,17 +152,17 @@ records! {
         pub active_order_at: Option<Timestamp>,
         pub tags: Vec<String>,
         pub group: Option<ThreadGroup>,
-        pub tool_overrides: Value,
+        pub tool_overrides: Option<Box<Value>>,
         pub last_visited_at: Option<Timestamp>,
         /// How often it was opened, for ranking search results.
         pub opens: Option<Opens>,
         pub title_regeneration: Option<Box<TitleRegeneration>>,
-        pub last_title_regeneration: Value,
+        pub last_title_regeneration: Option<Box<Value>>,
         pub deleted_at: Option<Timestamp>,
         /// Only in thread detail.
-        pub guest_share: Option<GuestShare>,
+        pub guest_share: Option<Box<GuestShare>>,
         /// Only in thread detail: `requestId` and `message` of a rollback that failed.
-        pub rollback_failure: Option<Value>,
+        pub rollback_failure: Option<Box<Value>>,
         /// Only in thread detail.
         pub rollback_request_id: Option<Id>,
         /// Changes whenever anything above does. Unique across the store.

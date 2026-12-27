@@ -40,7 +40,7 @@ pub fn draw(app: &App) {
     let panel = FloatingPlacement::new(Placement::RightStart)
         .gap(6.0)
         .apply(panel, row_key(target).as_str());
-    app.popups(|layer| layer.push(motion::grow_from_anchor(panel)));
+    app.popups(|layer| layer.push(panel.transition(motion::overlay())));
 }
 
 fn content(app: &App, target: &ThreadRef) -> Option<El> {

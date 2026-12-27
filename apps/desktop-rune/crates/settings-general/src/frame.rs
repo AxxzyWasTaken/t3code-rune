@@ -1,11 +1,8 @@
 //! The page heading, the scroller and the navigation beside it.
 
-use rune::{
-    Cx, El, Key, KeyEvent, ScrollPos, ScrollSpec, SpringPair, TextEdit, Transition, Tx, col, row,
-    text,
-};
+use rune::{Cx, El, Key, KeyEvent, ScrollPos, ScrollSpec, TextEdit, Tx, col, row, text};
 use t3_core::intent::Navigate;
-use t3_core::{App, Route, motion};
+use t3_core::{App, Route};
 use t3_prefs::t;
 use t3_ui::{Button, ButtonKind, ButtonSize, Icon, font};
 
@@ -170,10 +167,7 @@ fn page(app: &App, section: &'static str, content: El) -> El {
             tx.live_only();
             app.get_mut::<Settings>().offsets.insert(section, at.offset[1]);
         })
-        .child(page)
-        // The old page goes at once: two pages of rows showing through each other read as noise.
-        .transition(
-            Transition::opacity().springs(SpringPair::new(motion::CONTROL, SpringPair::NONE.exit)),
-        );
+        // The enclosing modal already fades in. Keep its text in the same layer.
+        .child(page);
     col().w_full().grow(1.0).min_h(0.0).child(scroller)
 }

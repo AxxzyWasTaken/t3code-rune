@@ -192,7 +192,7 @@ impl Dialog {
             panel = panel.child(close_button(app, dismiss.clone()));
         }
         let dialog = Window { key: &self.key, title: &self.title, alert: self.alert, panel };
-        let layer_box = col().padding(16.0).center().transition(motion::popup(0.5, 0.5));
+        let layer_box = col().padding(16.0).center().transition(motion::overlay());
         dialog.mount(app, layer_box, (!self.locked).then_some(dismiss), inner);
     }
 }
@@ -257,9 +257,6 @@ pub fn page_modal(app: &App, cx: &Cx<App>, key: &str, label: &str, content: El) 
     // The window's own buttons are drawn over everything, so the panel starts below them.
     let chrome = cx.chrome_insets();
     let top = gap.max(chrome.top).max(chrome.height);
-    // Scaling an entire settings page moves every line of text while it opens.
-    let mut enter = Transition::opacity().springs(motion::OVERLAY);
-    enter.insertion.opacity = 0.8;
     let panel = surface(app, col(), 16.0)
         .w_full()
         .h_full()
@@ -274,7 +271,7 @@ pub fn page_modal(app: &App, cx: &Cx<App>, key: &str, label: &str, content: El) 
         .scrim(
             el().fill(app.kit.c.scrim).transition(Transition::opacity().springs(motion::OVERLAY)),
         )
-        .layer_box(col().padding(gap).pt(top).center().transition(enter))
+        .layer_box(col().padding(gap).pt(top).center().transition(motion::overlay()))
         .content(panel)
         .on_close_tx(App::close_modal)
         .build(&mut layer);
