@@ -115,13 +115,16 @@ fn split_suffix(path: &str) -> Option<(&str, FileLink)> {
     if last == path.len() || last == 0 {
         return None;
     }
-    let number = |text: &str| text.parse::<u32>().ok();
     let joint = path.as_bytes()[last - 1];
+    if !matches!(joint, b':' | b'-') {
+        return None;
+    }
+    let number = |text: &str| text.parse::<u32>().ok();
     let first = digits_before(path, last - 1);
     let has_first = first < last - 1 && first > 0 && path.as_bytes()[first - 1] == b':';
     let tail = number(&path[last..]);
     match joint {
-        b':' | b'-' if has_first => {
+        _ if has_first => {
             let line = number(&path[first..last - 1]);
             let (column, end_line) = if joint == b':' { (tail, None) } else { (None, tail) };
             Some((&path[..first - 1], place(line, column, end_line)))

@@ -76,6 +76,12 @@ fn math_marks_are_words_when_math_is_off() {
 }
 
 #[test]
+fn inline_code_with_digits_after_unicode_stays_code() {
+    let message = "Changed `1→2` to `3→4` in `café2`.";
+    reads(message, message);
+}
+
+#[test]
 fn files_with_the_same_name_show_their_folder() {
     let doc = read("`src/a/mod.rs:3` and `src/b/mod.rs`", false);
     let text = written(&doc.parts);
