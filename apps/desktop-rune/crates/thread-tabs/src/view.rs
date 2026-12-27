@@ -15,8 +15,8 @@ use t3_store::Store;
 use t3_ui::{Button, ButtonSize, Icon, Menu, MenuItem, Placement, font, icon};
 
 use crate::{
-    ThreadTabs, close, focus_pane, is_on, keep, new_tab, project_of, separate, show, split,
-    split_with_new, swap, tabs, toggle_pinned, toggle_split, update,
+    ThreadTabs, close, drop_on, focus_pane, is_on, keep, new_tab, project_of, separate, show,
+    split, split_with_new, swap, tabs, toggle_pinned, toggle_split, update,
 };
 
 pub const STRIP: &str = "thread-tab-strip";
@@ -58,7 +58,7 @@ pub struct Strip {
     /// The half of the page a thread from the sidebar is held over, true for the right one.
     beside: Option<bool>,
     /// Where the halves are, or would be. None while the page has no room for two.
-    halves: Cell<Option<[f32; 4]>>,
+    halves: Cell<Option<split::Halves>>,
     scrolled: f32,
     /// Whose menu is open, and the element it stands beside.
     menu: Option<(ThreadRef, String)>,
@@ -71,12 +71,12 @@ impl Strip {
     }
 
     fn half_at(&self, at: [f32; 2]) -> Option<bool> {
-        split::half_at(self.halves.get()?, at)
+        self.halves.get()?.at(at)
     }
 
     /// The same for a thread from the sidebar, which is only on its way until it reaches the page.
     fn half_from_list(&self, at: [f32; 2]) -> Option<bool> {
-        self.half_at(at).filter(|_| self.halves.get().is_some_and(|[x, ..]| at[0] >= x))
+        self.half_at(at).filter(|_| self.halves.get().is_some_and(|halves| halves.spans(at[0])))
     }
 
     pub fn menu_thread(&self) -> Option<&ThreadRef> {
@@ -195,7 +195,7 @@ pub fn strip(app: &App, cx: &mut Cx<App>) -> Option<El> {
             place.width(share).max(least)
         })
         .collect();
-    strip.halves.set(shown.as_ref().and_then(|_| split::halves(app, cx)));
+    strip.halves.set(shown.as_ref().and_then(|_| split::Halves::of(app, cx)));
     let all = open.iter().enumerate().map(|(index, thread)| {
         if let Some(field) = t3_header::tab_rename(app, thread) {
             let line = row().key(tab_key(thread)).size(widths[index], TAB).px(6.0).items_center();
@@ -475,7 +475,7 @@ pub fn hold_thread(app: &mut App, at: Option<[f32; 2]>) -> bool {
 
 pub fn drop_thread(app: &mut App, tx: &mut Tx, thread: &ThreadRef, at: [f32; 2]) {
     if let Some(right) = app.get::<ThreadTabs>().strip.half_from_list(at) {
-        crate::split(app, tx, thread, right);
+        drop_on(app, tx, thread, right);
     }
 }
 
@@ -688,7 +688,7 @@ fn draggable(app: &App, tab: El, thread: &ThreadRef, index: usize, widths: &Rc<[
                     return;
                 }
                 if let Some(right) = held.over {
-                    return crate::split(app, tx, &thread, right);
+                    return drop_on(app, tx, &thread, right);
                 }
                 if held.to != held.from {
                     update(app, tx, |tabs| {

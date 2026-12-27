@@ -382,8 +382,49 @@ mod tests {
         let_go(&mut rt, LEFT);
         assert_eq!(open(&rt), third);
         assert!(pane(&rt, &third)[0] < pane(&rt, &second)[0]);
+        // The same with the keyboard in the half it is dropped on.
+        carry(&mut rt, &first, &[LEFT]);
+        let_go(&mut rt, LEFT);
+        assert_eq!(open(&rt), first);
+        assert!(pane(&rt, &first)[0] < pane(&rt, &second)[0]);
+        // One that is there already changes sides.
+        carry(&mut rt, &first, &[RIGHT]);
+        let_go(&mut rt, RIGHT);
+        assert!(pane(&rt, &second)[0] < pane(&rt, &first)[0]);
         // Nothing was moved in the list on the way.
         assert_eq!(t3_sidebar::listed_threads(&rt.state), listed);
+    }
+
+    #[test]
+    fn the_half_a_thread_is_over_ends_at_the_divider_and_at_the_panel() {
+        let mut rt = start_at((1800.0, 860.0));
+        frames(&mut rt);
+        let left = open(&rt);
+        let [right, thread] = [0, 1].map(|at| others(&rt)[at].clone());
+        rt.update(|app, tx| {
+            app.emit(tx, t3_sidebar_row::OpenBeside(right.clone()));
+            open_pull(app, tx, &left);
+        });
+        frames(&mut rt);
+        let edge = place(&rt, "split-edge");
+        let (x, y) = (edge[0] + edge[2] / 2.0, edge[1] + 300.0);
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + 60.0, y);
+        rt.pointer_move(x + 120.0, y);
+        rt.pointer_up(x + 120.0, y);
+        frames(&mut rt);
+        let ([start, _, width, _], panel) = (pane(&rt, &left), place(&rt, "right-panel"));
+        assert!(width > pane(&rt, &right)[2] + 100.0);
+
+        // Past the middle of the two, and still over the left one.
+        carry(&mut rt, &thread, &[[start + width - 20.0, y]]);
+        assert_eq!(place(&rt, "split-target")[0], start);
+        rt.pointer_move(panel[0] + 100.0, y);
+        frames(&mut rt);
+        assert!(rt.find("split-target").is_none());
+        let_go(&mut rt, [panel[0] + 100.0, y]);
+        assert!(Split::thread(&rt.state).is_some());
+        assert!(rt.find(&tab(&thread)).is_none());
     }
 
     #[test]

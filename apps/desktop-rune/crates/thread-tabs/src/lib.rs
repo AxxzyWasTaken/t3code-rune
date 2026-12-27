@@ -365,9 +365,22 @@ fn split(app: &mut App, tx: &mut Tx, thread: &ThreadRef, right: bool) {
     let Some(other) = on_screen.or_else(own).or_else(next) else {
         return split_with_new(app, tx, thread);
     };
+    put_beside(app, tx, thread, &other, right);
+}
+
+/// Shows a thread in the half it was dropped on. In a split view the other half stays, whichever
+/// of them the keyboard is in.
+fn drop_on(app: &mut App, tx: &mut Tx, thread: &ThreadRef, right: bool) {
+    match on_side(app, !right).filter(|other| other != thread) {
+        Some(other) => put_beside(app, tx, thread, &other, right),
+        None => split(app, tx, thread, right),
+    }
+}
+
+fn put_beside(app: &mut App, tx: &mut Tx, thread: &ThreadRef, other: &ThreadRef, right: bool) {
     let pair = [other.clone(), thread.clone()];
     let pair = if right { pair } else { [thread.clone(), other.clone()] };
-    update(app, tx, |tabs| tabs.pair(pair, &other));
+    update(app, tx, |tabs| tabs.pair(pair, other));
     show(app, tx, thread);
 }
 
