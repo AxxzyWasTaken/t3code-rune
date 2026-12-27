@@ -21,6 +21,7 @@ use t3_core::intent::{Navigate, NewTab};
 use t3_core::{App, ChatPane, EnvironmentId, Route, Split, ThreadRef};
 use t3_prefs::client::{self, ClientSettingsChanged};
 use t3_prefs::{keys, ui_state};
+use t3_sidebar::PageDrop;
 use t3_sidebar_row::{Leaving, OpenBehind, OpenBeside};
 use t3_store::{Id, ShellChanged, Store, ThreadCommand, Timestamp, quiet, visit};
 
@@ -67,6 +68,7 @@ pub fn register(app: &mut App) {
     let share = ui_state::get(app, split::SHARE).unwrap_or(0.5);
     app.insert(ThreadTabs { tabs, listed, share, ..ThreadTabs::default() });
     app.insert_per_window::<Split>();
+    app.insert(PageDrop { hold: view::hold_thread, drop: view::drop_thread });
 
     app.on::<Navigate>(|app, tx, _| follow(app, tx));
     app.on::<NewThreadShown>(|app, tx, _| follow(app, tx));

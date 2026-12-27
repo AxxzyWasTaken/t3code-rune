@@ -337,6 +337,76 @@ mod tests {
         assert!(rt.find("right-panel").is_none());
     }
 
+    /// Takes hold of a thread in the sidebar and moves it to each point in turn.
+    fn carry(rt: &mut Runtime<App>, thread: &ThreadRef, to: &[[f32; 2]]) {
+        let [x, y, _, height] = place(rt, &t3_sidebar_row::row_key(thread));
+        let (x, y) = (x + 60.0, y + height / 2.0);
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + 10.0, y);
+        for [x, y] in to {
+            rt.pointer_move(*x, *y);
+            frames(rt);
+        }
+    }
+
+    fn let_go(rt: &mut Runtime<App>, [x, y]: [f32; 2]) {
+        rt.pointer_up(x, y);
+        frames(rt);
+    }
+
+    fn others(rt: &Runtime<App>) -> Vec<ThreadRef> {
+        let here = open(rt);
+        t3_sidebar::listed_threads(&rt.state).into_iter().filter(|it| *it != here).collect()
+    }
+
+    const LEFT: [f32; 2] = [400.0, 400.0];
+    const RIGHT: [f32; 2] = [1200.0, 400.0];
+
+    #[test]
+    fn a_thread_dragged_from_the_sidebar_opens_in_the_half_it_is_dropped_on() {
+        let mut rt = start();
+        frames(&mut rt);
+        let first = open(&rt);
+        let [second, third] = [0, 1].map(|at| others(&rt)[at].clone());
+        let listed = t3_sidebar::listed_threads(&rt.state);
+
+        carry(&mut rt, &second, &[LEFT, RIGHT]);
+        assert!(place(&rt, "split-target")[0] > 800.0);
+        let_go(&mut rt, RIGHT);
+        assert!(rt.find("split-target").is_none());
+        assert!(pane(&rt, &first)[0] < pane(&rt, &second)[0]);
+        assert_eq!(open(&rt), second);
+
+        // It takes the place of the half it is dropped on.
+        carry(&mut rt, &third, &[LEFT]);
+        let_go(&mut rt, LEFT);
+        assert_eq!(open(&rt), third);
+        assert!(pane(&rt, &third)[0] < pane(&rt, &second)[0]);
+        // Nothing was moved in the list on the way.
+        assert_eq!(t3_sidebar::listed_threads(&rt.state), listed);
+    }
+
+    #[test]
+    fn a_thread_taken_back_to_the_sidebar_or_given_up_splits_nothing() {
+        let mut rt = start();
+        frames(&mut rt);
+        let here = open(&rt);
+        let thread = others(&rt)[0].clone();
+        let [x, y, ..] = place(&rt, &t3_sidebar_row::row_key(&thread));
+        carry(&mut rt, &thread, &[RIGHT, [x + 60.0, y + 10.0]]);
+        assert!(rt.find("split-target").is_none());
+        let_go(&mut rt, [x + 60.0, y + 10.0]);
+        assert_eq!((open(&rt), Split::thread(&rt.state)), (here.clone(), None));
+
+        carry(&mut rt, &thread, &[RIGHT]);
+        assert!(rt.find("split-target").is_some());
+        tap(&mut rt, Key::Escape);
+        frames(&mut rt);
+        assert!(rt.find("split-target").is_none());
+        let_go(&mut rt, RIGHT);
+        assert_eq!((open(&rt), Split::thread(&rt.state)), (here, None));
+    }
+
     #[test]
     fn a_half_is_gone_to_by_its_message_box_or_its_bar() {
         let mut rt = start();
