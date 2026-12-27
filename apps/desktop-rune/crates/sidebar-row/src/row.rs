@@ -46,7 +46,7 @@ pub fn build(app: &App, target: &ThreadRef, look: RowLook) -> El {
         _ => Shape::Card,
     };
     // During the return grace period a follow-up run may still start.
-    if shape == Shape::Card && (look.selected || look.place == Place::Working) {
+    if look.place == Place::Working {
         facts.unread = false;
     }
     let (tick, wait) = match look.place {
