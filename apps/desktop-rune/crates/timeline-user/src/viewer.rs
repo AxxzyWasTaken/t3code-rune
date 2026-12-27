@@ -168,6 +168,12 @@ fn is_showing(app: &App, item: &Media) -> bool {
     open.is_some_and(|open| open.items[open.index].key == item.key)
 }
 
+/// The side to ask [`image`](crate::image) for, to share the download and decode of a
+/// [`thumbnail`] of this size.
+pub fn thumbnail_side([w, h]: [f32; 2]) -> f32 {
+    w.max(h) * 1.5
+}
+
 /// A picture cropped to `size` that the viewer opens from and returns to. Give it an `on_press`
 /// that calls [`open_media`].
 pub fn thumbnail(app: &App, item: &Media, size: [f32; 2], radius: f32) -> El {
@@ -176,19 +182,18 @@ pub fn thumbnail(app: &App, item: &Media, size: [f32; 2], radius: f32) -> El {
 
 pub(crate) fn framed(app: &App, item: &Media, [w, h]: [f32; 2], corners: [f32; 4]) -> El {
     let c = &app.colors;
-    let side = w.max(h) * 1.5;
     let whole = || el().key("pixels").size(w, h);
     let (shown, failed) = if item.video {
         let still = media::poster(app, &item.source);
         (still.map(|still| whole().video(&still, SurfaceFit::Fill).inert()), false)
     } else {
-        match media::image(app, &item.source, Some(side)) {
-            Picture::Ready(image) => {
-                (Some(whole().pixels_fit(image.pixels(), SurfaceFit::Fill)), false)
-            }
-            Picture::Loading(_) => (None, false),
+        let (image, failed) = match media::image(app, &item.source, Some(thumbnail_side([w, h]))) {
+            Picture::Ready(image) => (Some(image), false),
+            // One of another size stands in, as when the picture's own shape has just become known.
+            Picture::Loading(_) => (media::any_loaded(app, &item.source), false),
             Picture::Failed(_) => (None, true),
-        }
+        };
+        (image.map(|image| whole().pixels_fit(image.pixels(), SurfaceFit::Fill)), failed)
     };
     let frame = el()
         .key(item.element())

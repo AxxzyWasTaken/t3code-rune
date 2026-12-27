@@ -14,7 +14,9 @@ use crate::model::Item;
 use crate::saved::{self, Key};
 use crate::shell::{Applied, ShellEvent, read_archived};
 use crate::wire::{Id, take_list};
-use crate::{DetailChanged, ShellChanged, Store, detail, next_revision, shell};
+use crate::{
+    DetailChanged, EnvironmentForgotten, ShellChanged, Store, detail, next_revision, shell,
+};
 
 type Update<T> = Result<Vec<T>, Result<(), RpcError>>;
 
@@ -150,6 +152,7 @@ pub fn forget_environment(app: &mut App, tx: &mut Tx, environment: &EnvironmentI
     store.details.retain(|thread, _| thread.environment != *environment);
     store.sending.retain(|thread, _| thread.environment != *environment);
     saved::forget(app, environment);
+    app.emit(tx, EnvironmentForgotten(environment.clone()));
     app.emit(tx, ShellChanged(environment.clone()));
 }
 
