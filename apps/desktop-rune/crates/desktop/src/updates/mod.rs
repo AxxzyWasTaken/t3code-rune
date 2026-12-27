@@ -49,6 +49,14 @@ pub enum UpdateStatus {
     Failed,
 }
 
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cleanup {
+    Done,
+    Waiting,
+    Retry,
+}
+
 /// Read it with [`updates`]. [`UpdateChanged`] is emitted after each change.
 pub struct Updates {
     pub status: UpdateStatus,
@@ -62,7 +70,7 @@ pub struct Updates {
     pub percent: u8,
     receiving: bool,
     #[cfg(target_os = "macos")]
-    settling: bool,
+    cleanup: Cleanup,
     pub checked_at: Option<Timestamp>,
     /// Why it is off, or what went wrong last.
     pub message: Option<String>,
@@ -142,7 +150,7 @@ pub(crate) fn register(app: &mut App) {
         percent: 0,
         receiving: false,
         #[cfg(target_os = "macos")]
-        settling: false,
+        cleanup: Cleanup::Done,
         checked_at: None,
         message: None,
         refusal: None,
@@ -192,10 +200,7 @@ pub(crate) fn register(app: &mut App) {
 /// Catch up on return from sleep or another app, without checking on every focus change.
 fn look_if_old(app: &mut App, tx: &mut Tx) {
     let Some(last) = updates(app).checked_at else { return };
-    if Timestamp::now().0 - last.0 >= ON_FOCUS.as_millis() as i64
-        && updates(app).status != UpdateStatus::Ready
-        && can_check(app)
-    {
+    if Timestamp::now().0 - last.0 >= ON_FOCUS.as_millis() as i64 && can_check(app) {
         look(app, tx, false, |_, _| {});
     }
 }
@@ -222,7 +227,11 @@ fn settle(app: &mut App) {
         handle.update(move |app: &mut App, tx: &mut Tx| {
             let updates = app.get_mut::<Updates>();
             updates.is_unknown_to_system = is_unknown;
-            updates.settling = false;
+            if ended == bundle::Ended::Pending {
+                cleanup_failed(app, tx);
+                return;
+            }
+            updates.cleanup = Cleanup::Done;
             if cleanup && updates.status == UpdateStatus::Downloading {
                 start_download(app, tx);
             }
@@ -237,17 +246,26 @@ fn settle(app: &mut App) {
     // The window must still be responsive before we dismiss the rollback copy.
     let check = move || {
         started.update(move |app: &mut App, tx: &mut Tx| {
-            if rune::task::spawn("update-settle", work).is_err() {
-                let updates = app.get_mut::<Updates>();
-                updates.settling = false;
-                if cleanup && updates.status == UpdateStatus::Downloading {
-                    downloaded(app, tx, Err("Could not finish the previous update.".into()));
-                }
+            if rune::task::spawn("update-settle", work).is_err() && cleanup {
+                cleanup_failed(app, tx);
             }
         });
     };
-    if rune::task::spawn_after("update-started", WORKS, check).is_ok() {
-        app.get_mut::<Updates>().settling = cleanup;
+    let scheduled = rune::task::spawn_after("update-started", WORKS, check);
+    app.get_mut::<Updates>().cleanup = if !cleanup {
+        Cleanup::Done
+    } else if scheduled.is_ok() {
+        Cleanup::Waiting
+    } else {
+        Cleanup::Retry
+    };
+}
+
+#[cfg(target_os = "macos")]
+fn cleanup_failed(app: &mut App, tx: &mut Tx) {
+    app.get_mut::<Updates>().cleanup = Cleanup::Retry;
+    if updates(app).status == UpdateStatus::Downloading {
+        downloaded(app, tx, Err("Could not finish the previous update.".into()));
     }
 }
 
@@ -265,7 +283,18 @@ fn own_reason(updates: &Updates) -> Option<&'static str> {
 
 fn can_check(app: &App) -> bool {
     use UpdateStatus::*;
-    !matches!(updates(app).status, Off | Checking | Downloading | Installing)
+    // Keep a verified installer and any install error visible until the user retries.
+    !matches!(updates(app).status, Off | Checking | Downloading | Ready | Installing)
+}
+
+#[test]
+fn scheduled_checks_leave_an_install_failure_available_to_retry() {
+    let mut app = App::default();
+    register(&mut app);
+    let state = app.get_mut::<Updates>();
+    state.status = UpdateStatus::Ready;
+    state.message = Some("Install failed".into());
+    assert!(!can_check(&app));
 }
 
 /// Skip a scheduled check if focus or a manual refresh just checked.
@@ -408,8 +437,15 @@ fn fetch(app: &mut App, tx: &mut Tx, asks: bool) {
     change(app, tx, UpdateStatus::Downloading);
     // Keep the early manifest check. Only staging shares the previous Mac update's folder.
     #[cfg(target_os = "macos")]
-    if self::updates(app).settling {
-        return;
+    {
+        if self::updates(app).cleanup == Cleanup::Retry {
+            settle(app);
+        }
+        match self::updates(app).cleanup {
+            Cleanup::Waiting => return,
+            Cleanup::Retry => return cleanup_failed(app, tx),
+            Cleanup::Done => {}
+        }
     }
     start_download(app, tx);
 }

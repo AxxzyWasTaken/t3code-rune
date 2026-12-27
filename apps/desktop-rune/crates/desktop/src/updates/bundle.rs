@@ -29,6 +29,8 @@ pub(super) struct Bundle {
 #[derive(Debug, PartialEq)]
 pub(super) enum Ended {
     Nothing,
+    /// The rollback copy is still in use. Try settling again before the next download.
+    Pending,
     /// This is the new version.
     Updated,
     /// The new version did not start, so this is the old one again.
@@ -100,7 +102,7 @@ impl Bundle {
         } else if self.previous().exists() {
             // One step, so the helper never puts back an app that is half deleted.
             if fs::rename(self.previous(), self.folder.join("old.app")).is_err() {
-                return Ended::Nothing;
+                return Ended::Pending;
             }
             Ended::Updated
         } else {
@@ -368,6 +370,22 @@ mod tests {
             bundle.settle();
         }
         assert_eq!(fs::read_to_string(download).unwrap(), "new release");
+    }
+
+    #[test]
+    fn cleanup_can_retry_after_a_failed_rollback_rename() {
+        let place = place("retry", "true");
+        place.swap();
+        let bundle = &place.bundle;
+        bundle.mark_started();
+        let blocker = bundle.folder.join("old.app");
+        fs::write(&blocker, "in the way").unwrap();
+        assert_eq!(bundle.settle(), Ended::Pending);
+        assert!(bundle.staging().is_err());
+        assert_eq!(version(&bundle.previous()), "1");
+        fs::remove_file(blocker).unwrap();
+        assert_eq!(bundle.settle(), Ended::Updated);
+        assert!(bundle.staging().is_ok());
     }
 
     #[test]
