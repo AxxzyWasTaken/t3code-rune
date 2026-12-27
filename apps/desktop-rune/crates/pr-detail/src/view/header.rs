@@ -77,7 +77,8 @@ fn crumbs(scene: &Scene, folded: bool) -> El {
             .label("Private")
             .help(scene.t("Private repository"))
     });
-    let names = row().grow(1.0).shrink().min_w(0.0).gap(6.0).items_center().child(brand(
+    // Keep room for the host, lock and number before the actions wrap to their own line.
+    let names = row().w(128.0).grow(1.0).gap(6.0).items_center().child(brand(
         app,
         scene.forge.brand(),
         14.0,
@@ -87,18 +88,27 @@ fn crumbs(scene: &Scene, folded: bool) -> El {
     } else {
         names.child(place).children(private).child(number)
     };
-    row()
-        .w_full()
-        .h(52.0)
-        .pl(PAD)
-        .pr(12.0)
+    let actions = row()
+        .max_w_full()
+        .flex_wrap()
         .gap(8.0)
         .items_center()
-        .child(names)
+        .justify_end()
         .children(stack::button(scene))
         .children(merge::approve(scene))
         .children(merge::primary(scene))
-        .child(menu::button(scene))
+        .child(menu::button(scene));
+    row()
+        .w_full()
+        .flex_wrap()
+        .pl(PAD)
+        .pr(12.0)
+        .py(12.0)
+        .gap(8.0)
+        .items_center()
+        .justify_end()
+        .child(names)
+        .child(actions)
 }
 
 fn title(scene: &Scene) -> El {
