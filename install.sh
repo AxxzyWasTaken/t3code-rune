@@ -33,6 +33,14 @@ download() {
   [ "${actual%% *}" = "$expected" ] || fail "the download is damaged. Run this again."
 }
 
+# Stops when the Mac app in $app is open.
+check_closed() {
+  pattern=$(printf %s "$app" | sed 's/[][\.*^$+?(){}|]/\\&/g')
+  if pgrep -f "^$pattern/Contents/MacOS/t3code" > /dev/null; then
+    fail "T3 Code Rune is open. Quit it, then run this again."
+  fi
+}
+
 install_mac() {
   # A shell under Rosetta reports x86_64 on Apple silicon.
   [ "$(sysctl -n hw.optional.arm64 2> /dev/null)" = 1 ] || fail "this needs a Mac with Apple silicon."
@@ -42,23 +50,30 @@ install_mac() {
   # Only administrators can write to /Applications.
   [ -w "$folder" ] || folder=$HOME/Applications
   app="$folder/T3 Code Rune.app"
-  if pgrep -f "^$app/Contents/MacOS/t3code" > /dev/null; then
-    fail "T3 Code Rune is open. Quit it, then run this again."
-  fi
+  check_closed
 
   download rune-mac.yml .zip
-  ditto -x -k "$file" "$tmp/app"
-  new="$tmp/app/T3 Code Rune.app"
+  mkdir -p "$folder"
+  # Unpack beside the old app, so putting the new one in place is only a rename.
+  stage=$(mktemp -d "$folder/.t3-code-rune.XXXXXX")
+  ditto -x -k "$file" "$stage"
+  new="$stage/T3 Code Rune.app"
   codesign --verify --deep --strict "$new" || fail "the app is damaged."
   # Files from curl are not quarantined, so Gatekeeper does not block the app. Some terminals
   # quarantine everything their commands write, so clear it for this app.
   xattr -dr com.apple.quarantine "$new" 2> /dev/null || true
 
-  mkdir -p "$folder"
-  if [ -e "$app" ]; then mv "$app" "$tmp/old.app"; fi
+  # It may have been opened during the download.
+  check_closed
+  # Stopping between these two renames would delete the old app with the temporary files.
+  trap '' HUP INT TERM
+  if [ -e "$app" ]; then mv "$app" "$stage/old.app"; fi
   if ! mv "$new" "$app"; then
-    rm -rf "$app"
-    if [ -e "$tmp/old.app" ]; then mv "$tmp/old.app" "$app"; fi
+    if [ -e "$stage/old.app" ] && ! mv "$stage/old.app" "$app"; then
+      old=$stage/old.app
+      stage=
+      fail "could not write to $folder. Your old app is in $old"
+    fi
     fail "could not write to $folder."
   fi
   echo "Installed T3 Code Rune $version in $folder. Open it with: open -a \"T3 Code Rune\""
@@ -87,16 +102,19 @@ install_linux() {
     data=${XDG_DATA_HOME:-$HOME/.local/share}
     bin=$HOME/.local/bin
     chmod 755 "$file"
-    (cd "$tmp" && "$file" --appimage-extract 'usr/share/*' > /dev/null)
+    (cd "$tmp" && "$file" --appimage-extract 'usr/share/*' > /dev/null) ||
+      fail "could not unpack the app. Check that programs can run from $tmp."
     share=$tmp/squashfs-root/usr/share
     mkdir -p "$bin" "$data/applications" "$data/icons/hicolor"
     cp -R "$share/icons/hicolor/." "$data/icons/hicolor/"
     # The menu does not always have ~/.local/bin on PATH.
-    sed "s|^Exec=t3-code-rune|Exec=\"$bin/t3-code-rune\"|" "$share/applications/$ID.desktop" \
+    target=$(printf %s "$bin/t3-code-rune" | sed 's/[\&|]/\\&/g')
+    sed "s|^Exec=t3-code-rune|Exec=\"$target\"|" "$share/applications/$ID.desktop" \
       > "$data/applications/$ID.desktop"
     # Copy beside the old one first, so the program is never half written.
-    cp "$file" "$bin/.t3-code-rune.new"
-    mv "$bin/.t3-code-rune.new" "$bin/t3-code-rune"
+    stage=$(mktemp -d "$bin/.t3-code-rune.XXXXXX")
+    cp "$file" "$stage/t3-code-rune"
+    mv "$stage/t3-code-rune" "$bin/t3-code-rune"
     if command -v update-desktop-database > /dev/null; then
       update-desktop-database -q "$data/applications" || true
     fi
@@ -109,8 +127,9 @@ install_linux() {
 # In a function, so a download of this script that stops halfway runs nothing.
 main() {
   command -v curl > /dev/null || fail "this needs curl."
+  stage=
   tmp=$(mktemp -d)
-  trap 'rm -rf "$tmp"' EXIT
+  trap 'rm -rf "$tmp" ${stage:+"$stage"}' EXIT
   trap 'exit 1' HUP INT TERM
   case $(uname -s) in
     Darwin) install_mac ;;
