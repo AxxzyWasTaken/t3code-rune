@@ -106,7 +106,7 @@ const COUNTRY_ENDINGS: [&str; 32] = [
 ];
 
 fn digits_before(text: &str, end: usize) -> usize {
-    end - text[..end].bytes().rev().take_while(u8::is_ascii_digit).count()
+    end - text.as_bytes()[..end].iter().rev().take_while(|b| b.is_ascii_digit()).count()
 }
 
 /// Splits `:12`, `:12:5` or `:12-20` off the end.
@@ -338,7 +338,11 @@ fn is_spaced_path(text: &str) -> bool {
         return false;
     }
     let (before, after) = body.split_once(' ').unwrap_or((body, ""));
-    let folders = before.rsplit_once(['/', '\\']).map_or("", |(folders, _)| folders);
+    let mut folders = before.rsplit_once(['/', '\\']).map_or("", |(folders, _)| folders);
+    if text.starts_with("\\\\") {
+        // The first part of a network path is the server, which may be called anything.
+        folders = folders.split_once(['/', '\\']).map_or("", |(_, folders)| folders);
+    }
     if folders.split(['/', '\\']).any(|folder| matches!(folder, "bin" | "sbin")) {
         return false;
     }
@@ -490,6 +494,7 @@ mod tests {
             ("/Users/me/Mobile Documents/a - b.md", "/Users/me/Mobile Documents/a - b.md"),
             (r"\\東京\Shared Docs\file.md", r"\\東京\Shared Docs\file.md"),
             ("allocator.cc:217", "allocator.cc L217"),
+            ("\\\\bin\\share\\report final.md", "\\\\bin\\share\\report final.md"),
         ] {
             assert_eq!(code(text).as_deref(), Some(expected), "{text}");
         }
@@ -508,6 +513,11 @@ mod tests {
             "!dist/a.js",
             "https://a.dev/x.js",
             "I/W217:220",
+            "abc→1",
+            "0→1",
+            "8.83→3.16",
+            "\\\\→ a",
+            "\\\\nas\\bin\\tool final.md",
         ] {
             assert_eq!(code(text), None, "{text}");
         }
