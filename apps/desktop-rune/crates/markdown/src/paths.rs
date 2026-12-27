@@ -124,7 +124,7 @@ fn split_suffix(path: &str) -> Option<(&str, FileLink)> {
     let has_first = first < last - 1 && first > 0 && path.as_bytes()[first - 1] == b':';
     let tail = number(&path[last..]);
     match joint {
-        b':' | b'-' if has_first => {
+        _ if has_first => {
             let line = number(&path[first..last - 1]);
             let (column, end_line) = if joint == b':' { (tail, None) } else { (None, tail) };
             Some((&path[..first - 1], place(line, column, end_line)))
@@ -176,13 +176,17 @@ fn split_place(path: &str, hash: &str) -> FileLink {
     FileLink { path: path.to_owned(), ..read_hash(hash).unwrap_or_default() }
 }
 
+/// What follows a drive root or the two backslashes of a network path.
+fn windows_body(path: &str) -> Option<&str> {
+    match path.as_bytes() {
+        [b'\\', b'\\', ..] => Some(&path[2..]),
+        [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic() => Some(&path[3..]),
+        _ => None,
+    }
+}
+
 pub fn is_windows_absolute(path: &str) -> bool {
-    let b = path.as_bytes();
-    path.starts_with("\\\\")
-        || (b.len() > 2
-            && b[0].is_ascii_alphabetic()
-            && b[1] == b':'
-            && matches!(b[2], b'/' | b'\\'))
+    windows_body(path).is_some()
 }
 
 pub fn is_absolute(path: &str) -> bool {
@@ -320,13 +324,10 @@ pub fn from_code(code: &str) -> Option<FileLink> {
 /// Inline code with spaces is a file only when it is absolute and every word is a plain name, so
 /// `/Users/me/Mobile Documents/a - b.md` is one and `/usr/bin/python3 -m venv .venv` is not.
 fn is_spaced_path(text: &str) -> bool {
-    let body = match text {
-        _ if text.starts_with("\\\\") => &text[2..],
-        _ if is_windows_absolute(text) => &text[3..],
-        _ => match text.strip_prefix("~/").or_else(|| text.strip_prefix('/')) {
-            Some(body) => body,
-            None => return false,
-        },
+    let Some(body) =
+        windows_body(text).or_else(|| text.strip_prefix("~/")).or_else(|| text.strip_prefix('/'))
+    else {
+        return false;
     };
     let body = split_suffix(body).map_or(body, |(body, _)| body);
     let plain = |c: char| c.is_alphanumeric() || "._$+@()[]- /\\".contains(c);
@@ -491,6 +492,7 @@ mod tests {
             ("/home/me/a.rs", "/home/me/a.rs"),
             ("docker/Dockerfile", "docker/Dockerfile"),
             ("/Users/me/Mobile Documents/a - b.md", "/Users/me/Mobile Documents/a - b.md"),
+            (r"\\東京\Shared Docs\file.md", r"\\東京\Shared Docs\file.md"),
             ("allocator.cc:217", "allocator.cc L217"),
             ("\\\\bin\\share\\report final.md", "\\\\bin\\share\\report final.md"),
         ] {
