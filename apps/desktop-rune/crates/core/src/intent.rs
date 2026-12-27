@@ -118,6 +118,13 @@ pub struct AttachFiles {
     pub paths: Vec<std::path::PathBuf>,
 }
 
+/// The person sent a picture, which its server keeps under `id`. These are its bytes.
+pub struct PictureSent {
+    pub environment: EnvironmentId,
+    pub id: Arc<str>,
+    pub bytes: Arc<[u8]>,
+}
+
 /// Opens the dialog that makes a guest link for a thread.
 pub struct ShareWithGuest(pub ThreadRef);
 

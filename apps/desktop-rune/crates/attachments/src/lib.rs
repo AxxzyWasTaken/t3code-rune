@@ -33,7 +33,8 @@ mod viewer;
 use std::path::PathBuf;
 
 use rune::{Cx, El, Tx};
-use t3_core::{App, Slot, ThreadRef, intent};
+use t3_core::intent::{self, PictureSent};
+use t3_core::{App, Slot, ThreadRef};
 use t3_prefs::{t, ui_state};
 use t3_store::Attachment;
 
@@ -116,6 +117,9 @@ pub fn ready(app: &mut App, tx: &mut Tx, thread: &ThreadRef) -> Result<Vec<Attac
 /// Empties the strip into the message being sent, or says like [`ready`] why it cannot.
 pub fn take(app: &mut App, tx: &mut Tx, thread: &ThreadRef) -> Result<Vec<Attachment>, String> {
     ready(app, tx, thread)?;
+    for (id, bytes) in app.get::<Attachments>().pictures(thread) {
+        app.emit(tx, PictureSent { environment: thread.environment.clone(), id, bytes });
+    }
     let taken = app.get_mut::<Attachments>().take(thread);
     saved::save(app, thread);
     tx.animated();
