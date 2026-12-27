@@ -263,3 +263,36 @@ fn only_the_user_can_read_the_files_and_ids_cannot_leave_the_folder() {
     let path = disk.thread_path(&odd);
     assert_eq!(path, folder.0.join("%2e%2e/threads/%2e%2e%2f%41%2fb.json"));
 }
+
+#[test]
+#[ignore = "performance measurement"]
+fn bench_saved_sidebar() {
+    let folder = Folder::new();
+    let disk = folder.disk();
+    let path = disk.list_path("local");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut writer = std::io::BufWriter::new(fs::File::create(&path).unwrap());
+    use std::io::Write;
+    writer.write_all(br#"{"version":1,"environment":"local","name":"Local","event":{"kind":"snapshot","snapshot":{"snapshotSequence":1,"projects":[],"threads":["#).unwrap();
+    for i in 0..10_000 {
+        if i > 0 {
+            writer.write_all(b",").unwrap();
+        }
+        let thread = Thread {
+            id: format!("thread-{i}").into(),
+            title: format!("Reading the notes {i}"),
+            project_id: "demo".into(),
+            ..Thread::default()
+        };
+        let mut row = serde_json::to_value(thread).unwrap();
+        row.as_object_mut().unwrap().retain(|_, value| !value.is_null());
+        serde_json::to_writer(&mut writer, &row).unwrap();
+    }
+    writer.write_all(b"]}}}").unwrap();
+    drop(writer);
+    let start = std::time::Instant::now();
+    let mut shell = Shell::default();
+    shell.apply([disk.lists().next().unwrap().event]);
+    eprintln!("{} bytes/thread, restored in {:?}", size_of::<Thread>(), start.elapsed());
+    assert_eq!(shell.threads().len(), 10_000);
+}
