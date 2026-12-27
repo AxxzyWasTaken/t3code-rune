@@ -39,6 +39,7 @@ struct RightPanel {
 /// The panel as one window has it on screen.
 #[derive(Default)]
 struct Shown {
+    focused: bool,
     deleting: std::collections::HashSet<ThreadRef>,
     /// Tabs picked with a shift click, to close or move together.
     selected: Vec<String>,
@@ -160,11 +161,9 @@ pub fn register(app: &mut App) {
         current(app).is_some_and(|thread| is_open(app, &thread))
     });
     // The contents rather than the panel itself, as a sheet has only those.
-    keys::when(app, "rightPanelFocus", |_, tx| tx.focus_within(frame::CONTENTS));
-    keys::only_when(app, "rightPanel.close", |app, _| {
-        current(app)
-            .and_then(|thread| tabs(app, &thread))
-            .is_some_and(|tabs| tabs.open && tabs.active().is_some())
+    keys::when(app, "rightPanelFocus", |_, tx| tx.focus_within(keys::RIGHT_PANEL));
+    keys::only_when(app, "rightPanel.close", |app, tx| {
+        !tx.focus_within("sidebar") && current(app).is_some_and(|thread| is_open(app, &thread))
     });
     keys::only_when(app, "diff.toggle", |app, _| {
         current(app).is_some_and(|thread| tabs::has_project(app, &thread))
@@ -218,6 +217,11 @@ fn has_button_above(app: &App) -> bool {
     app.try_get::<ButtonAbove>().is_some_and(|above| (above.0)(app))
 }
 
+/// Whether the panel has the keyboard, for the tab strip above the chat.
+pub fn has_focus(app: &App) -> bool {
+    app.try_get::<Shown>().is_some_and(|shown| shown.focused)
+}
+
 /// Whether the panel is open for a thread or, in a split view, for the other half.
 pub fn is_open_beside(app: &App, thread: &ThreadRef) -> bool {
     beside(app, thread).is_some()
@@ -251,6 +255,20 @@ pub fn open_file_in_editor(app: &mut App, tx: &mut Tx) -> bool {
 /// Opens or closes the thread's panel. Its tabs stay.
 pub fn toggle(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     update(app, tx, thread, Tabs::toggle);
+    focus_active(app, tx, thread);
+}
+
+/// The panel may belong to the other half of a split. Return to the chat that was active.
+fn focus_active(app: &App, tx: &mut Tx, owner: &ThreadRef) {
+    if let Some(tabs) = tabs(app, owner).filter(|tabs| tabs.open) {
+        if let Some(id) = &tabs.active {
+            tx.focus_when_shown(tabs::tab_key(id), false);
+        } else {
+            tx.focus_when_shown(add::LAUNCHER, false);
+        }
+    } else if let Some(thread) = t3_composer::current(app) {
+        t3_composer::focus(app, tx, &thread);
+    }
 }
 
 fn storage_key(thread: &ThreadRef) -> String {
@@ -301,7 +319,11 @@ fn show(app: &mut App, tx: &mut Tx, thread: &ThreadRef, surface: Surface) {
     }
     // A thread beside itself would only repeat what is already on screen.
     if child.as_ref() != Some(thread) {
+        let review = matches!(surface, Surface::PullRequest { .. } | Surface::Issue { .. });
         update(app, tx, thread, |tabs| tabs.show(surface));
+        if review && current(app).as_ref() == Some(thread) {
+            focus_active(app, tx, thread);
+        }
     }
 }
 

@@ -34,6 +34,9 @@ use crate::{SaveFailed, server};
 /// The server keeps at most this many, dropping the oldest.
 pub const MAX_BINDINGS: usize = 256;
 
+/// The panel's focus scope, shared by the dock and the narrow-window overlay.
+pub const RIGHT_PANEL: &str = "panel-contents";
+
 /// A diff handles Mod+F locally. Other shortcuts for chat.find still follow the user's rules.
 pub const OWN_FIND: &str = "own-find";
 pub const FIND: Chord = Chord::new(ChordKey::Char('f')).with(ChordMod::Primary);
@@ -206,13 +209,19 @@ fn server_bindings(app: &App) -> Arc<[Binding]> {
     let Some((known, id)) = primary.and_then(|id| Some((server::bindings(app, &id)?, id))) else {
         return defaults();
     };
-    if knows_own(app, &id) {
+    let needs_own = !knows_own(app, &id);
+    let needs_close = !known.iter().any(|rule| &*rule.command == "rightPanel.close");
+    if !needs_own && !needs_close {
         return known;
     }
-    // Before the server's rules, so those win where both want the same keys.
-    let own = defaults();
-    let own = own.iter().filter(|rule| OWN.contains(&&*rule.command));
-    own.chain(&*known).cloned().collect()
+    // Some servers omit the panel shortcut. Keep explicit remaps and other server rules first
+    // in priority by putting any missing defaults before them.
+    let fallback = defaults();
+    let fallback = fallback.iter().filter(|rule| {
+        (needs_own && OWN.contains(&&*rule.command))
+            || (needs_close && &*rule.command == "rightPanel.close")
+    });
+    fallback.chain(&*known).cloned().collect()
 }
 
 /// Commands T3 Code's own server does not know. It never lists them and refuses to save them.
@@ -282,6 +291,8 @@ fn chord_in(bindings: &[Binding], command: &str, platform: KeyPlatform) -> Optio
             "isWeb" => false,
             // Its rules are only there while it holds.
             "threadTabs" => true,
+            // The thread strip yields the close shortcut while the panel has focus.
+            "rightPanelFocus" if command == "rightPanel.close" => true,
             name => wanted.contains(&name),
         };
         // Skips keys a later rule takes first, and rules for another platform.

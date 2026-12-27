@@ -415,7 +415,11 @@ fn tab(
     };
     let end = (!small).then(|| {
         let mark = t3_sidebar_row::mark(app, thread);
-        let rest = if focused && !place.half && mark.is_none() { 1.0 } else { 0.0 };
+        let rest = if focused && !place.half && mark.is_none() && !t3_right_panel::has_focus(app) {
+            1.0
+        } else {
+            0.0
+        };
         let button = row()
             .key(format!("{}-close", card_key(thread)))
             .absolute(-1.0, -1.0)
