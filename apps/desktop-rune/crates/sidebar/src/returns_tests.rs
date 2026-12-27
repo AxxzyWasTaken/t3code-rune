@@ -58,9 +58,13 @@ fn a_chained_run_or_waiting_parent_cannot_announce_an_earlier_result() {
         "pendingBackgroundTasks": [{"kind": "subagent", "taskId": "child"}]
     });
     assert_eq!(change(1000, waiting), None);
-    assert!(change(2000, json!({"pendingBackgroundTasks": []})).is_some());
+    let cleared = STALE + 2_000;
+    assert_eq!(
+        change(cleared, json!({"pendingBackgroundTasks": []})),
+        Some(now.plus(cleared + GRACE + DONE))
+    );
     let restart = json!({"status": "running", "latestRunId": "more"});
-    assert_eq!(change(4500, restart), None);
+    assert_eq!(change(cleared + 2500, restart), None);
 }
 
 #[test]

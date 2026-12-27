@@ -292,6 +292,7 @@ const DONE: i64 = 5_000;
 struct Work {
     /// Only a run seen live can announce its result, and only until it is read.
     run: Option<Id>,
+    waiting_for_task: bool,
     return_at: Option<Timestamp>,
 }
 
@@ -345,7 +346,13 @@ impl Returns {
             }
             let status = shell.status(thread);
             if work.return_at.is_none() {
-                let ended = thread.latest_run_completed_at.unwrap_or(now);
+                // The parent can finish long before its last awaited task releases it.
+                let finished_wait = work.waiting_for_task
+                    && !shell.is_stale()
+                    && work.run.is_some()
+                    && work.run == thread.latest_run_id;
+                let ended =
+                    if finished_wait { now } else { thread.latest_run_completed_at.unwrap_or(now) };
                 self.finished.insert(id.clone(), (ended, thread.active_order_at));
                 if now.0 - ended.0 > STALE {
                     return false;
@@ -380,7 +387,9 @@ impl Returns {
             let id = ThreadRef { environment: environment.clone(), thread: thread.id.clone() };
             self.finished.remove(&id);
             let run = thread.latest_run_id.clone().filter(|_| live);
-            self.working.insert(id, Work { run, return_at: None });
+            let waiting_for_task =
+                thread.pending_background_tasks.iter().any(|task| task.is_waited_for());
+            self.working.insert(id, Work { run, waiting_for_task, return_at: None });
         }
     }
 }
