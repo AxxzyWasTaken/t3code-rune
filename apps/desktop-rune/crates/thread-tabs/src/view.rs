@@ -41,8 +41,10 @@ const ACTIVE_HALF: f32 = 118.0;
 const PINNED: f32 = 98.0;
 /// Half of a split view, as a share of a whole tab.
 const HALF: f32 = 0.72;
-/// Narrower tabs have room for their icon and a letter or two.
+/// Narrower tabs have no room for a way to close them.
 const CLOSES: f32 = 84.0;
+/// Narrower tabs would show a letter of their title at most, so they show only the icon.
+const TITLED: f32 = 72.0;
 /// Shorter travel is a click with an unsteady hand.
 const DRAG_START: f32 = 6.0;
 
@@ -398,13 +400,16 @@ fn tab(
         el().key("end").size(16.0, 16.0).shrink_by(0.0).children(mark).child(button)
     });
     let style = if focused { font::SMALL_MEDIUM } else { font::SMALL };
-    let words = text(title.clone())
-        .key("title")
-        .font(if preview { style.italic() } else { style })
-        .color(if focused { c.text } else { c.text_muted })
-        .truncate_fade()
-        .grow(1.0)
-        .w(0.0);
+    let titled = width >= TITLED;
+    let words = titled.then(|| text(title.clone())).map(|words| {
+        words
+            .key("title")
+            .font(if preview { style.italic() } else { style })
+            .color(if focused { c.text } else { c.text_muted })
+            .truncate_fade()
+            .grow(1.0)
+            .w(0.0)
+    });
     let tab = row()
         .size(width, TAB)
         .shrink_by(0.0)
@@ -429,8 +434,9 @@ fn tab(
         .children(hover)
         .children(line)
         .child(el().key("lead").shrink_by(0.0).child(lead))
-        .child(words)
+        .children(words)
         .children(end);
+    let tab = if titled { tab } else { tab.justify_center() };
     // The first press went to it, and the second must not open its menu.
     let keeps = on(|app, tx, thread| {
         t3_ui::close(app, tx, MENU);

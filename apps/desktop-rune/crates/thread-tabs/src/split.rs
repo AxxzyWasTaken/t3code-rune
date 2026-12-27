@@ -120,6 +120,8 @@ fn card(app: &App, pane: El, focused: bool) -> El {
 fn target(app: &App) -> El {
     let c = &app.colors;
     let words = text(t(app, "Open here", &[])).font(font::BODY_MEDIUM).color(c.focus).nowrap();
+    // On a ground of its own, as the chat shows through the rest.
+    let words = row().px(12.0).py(6.0).radius(8.0).fill(c.overlay).child(words);
     row()
         .center()
         .radius(PANE_RADIUS)
