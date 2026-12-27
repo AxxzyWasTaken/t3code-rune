@@ -245,9 +245,9 @@ pub fn is_shown(store: &Store, thread: &t3_store::Thread) -> bool {
 }
 
 fn is_at_work(shell: &t3_store::Shell, thread: &t3_store::Thread) -> bool {
-    thread.is_working()
-        && thread.pending_guest_message_count == 0
-        && !shell.status(thread).needs_user()
+    // A parent can still be waiting for a subagent after its own run has ended.
+    let status = shell.status(thread);
+    status.is_busy() || (status == ThreadStatus::Offline && thread.is_working())
 }
 
 fn folders(scope: &Scope, drag: Option<&Dragging>) -> Vec<FolderInput> {
@@ -373,4 +373,28 @@ fn arm(app: &mut App) {
         glide(tx);
         arm(app);
     });
+}
+
+#[test]
+fn waiting_for_a_subagent_keeps_the_parent_at_work() {
+    use t3_store::{BackgroundTask, Shell, Status, TaskKind, Thread};
+
+    let shell = Shell::default();
+    let mut parent = Thread {
+        status: Status::Completed,
+        latest_run_id: Some("run".into()),
+        pending_background_tasks: vec![BackgroundTask {
+            kind: TaskKind::Subagent,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    assert_eq!(shell.status(&parent), ThreadStatus::Waiting);
+    assert!(is_at_work(&shell, &parent));
+
+    parent.pending_background_tasks[0].needs_user_action = Some(true);
+    assert!(!is_at_work(&shell, &parent));
+
+    parent.pending_background_tasks.clear();
+    assert!(!is_at_work(&shell, &parent));
 }
