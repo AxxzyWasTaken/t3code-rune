@@ -78,8 +78,12 @@ pub fn follow(app: &mut App, environment: &EnvironmentId) {
     let followed = app.get_mut::<Live>().by_id.entry(environment.clone()).or_default();
     followed.retrying = followed.failure.is_some();
     followed.changes = None;
+    let generation = server::connection(app, environment);
     let env = environment.clone();
     http::get(app, environment, "/api/auth/session", move |app, tx, result| {
+        if server::connection(app, &env) != generation {
+            return;
+        }
         let Some(followed) = app.get_mut::<Live>().by_id.get_mut(&env) else { return };
         followed.retrying = false;
         tx.animated();
@@ -93,7 +97,10 @@ pub fn follow(app: &mut App, environment: &EnvironmentId) {
                     listen(app, env.clone());
                 }
             }
-            Err(reason) => followed.failure = Some(reason),
+            Err(reason) => {
+                followed.scopes = None;
+                followed.failure = Some(reason);
+            }
         }
         app.emit(tx, crate::PermissionsChanged(env));
     });

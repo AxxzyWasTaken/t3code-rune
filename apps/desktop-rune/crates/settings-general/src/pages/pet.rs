@@ -7,10 +7,11 @@ use rune::privacy::{self, Permission, PermissionStatus};
 use rune::{Cx, El, Tx, row, text};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use t3_core::intent::{Connected, Disconnected, ModalChanged};
+use t3_core::intent::ModalChanged;
 use t3_core::{App, EnvironmentId, Route};
-use t3_prefs::{client, server, t, t_in};
+use t3_prefs::{client, t, t_in};
 use t3_rpc::{StreamEvent, Subscription};
+use t3_settings_connections::bots;
 use t3_sidebar_chrome as chrome;
 use t3_ui::{Button, ButtonKind, ButtonSize, Icon, SettingsRow, after, font, icon, motion};
 
@@ -52,18 +53,23 @@ pub fn register(app: &mut App) {
             }
         }
     });
-    app.on::<Connected>(|app, _, Connected(environment)| {
+    bots::on_change(app, |app, tx, environment| {
         if app.shows(&PAGE) {
-            follow(app, environment.clone());
+            if crate::index::has_section(app, "pet") {
+                follow(app, environment.clone());
+            } else {
+                app.close_modal(tx);
+            }
         }
-    });
-    app.on::<Disconnected>(|app, _, Disconnected(environment)| {
-        app.get_mut::<Bots>().0.remove(environment);
     });
 }
 
 fn follow(app: &mut App, environment: EnvironmentId) {
-    if !server::settings(app, &environment).bots_enabled {
+    if !bots::enabled(app, &environment) {
+        app.get_mut::<Bots>().0.remove(&environment);
+        return;
+    }
+    if app.get::<Bots>().0.contains_key(&environment) {
         return;
     }
     #[derive(Deserialize)]

@@ -123,10 +123,7 @@ fn has_secrets(app: &App) -> bool {
 pub fn has_section(app: &App, id: &str) -> bool {
     match id {
         "secrets" => has_secrets(app),
-        "pet" => app
-            .environments
-            .keys()
-            .any(|environment| server::settings(app, environment).bots_enabled),
+        "pet" => crate::scope::all_targets(app, t3_settings_connections::bots::enabled),
         "drift" => server::primary_environment(app)
             .is_some_and(|primary| server::has_computer_use(app, &primary)),
         _ => true,
@@ -141,10 +138,11 @@ fn available(app: &App) -> u32 {
             have |= bit;
         }
     }
-    for (key, bit) in [("botsEnabled", needs::BOTS), ("enableBrowserUse", needs::BROWSER_USE)] {
-        if server::any_has_setting(app, key) {
-            have |= bit;
-        }
+    if crate::scope::can_configure_bots(app) {
+        have |= needs::BOTS;
+    }
+    if server::any_has_setting(app, "enableBrowserUse") {
+        have |= needs::BROWSER_USE;
     }
     if app.environments.keys().any(|environment| server::has_computer_use(app, environment)) {
         have |= needs::COMPUTER_USE;

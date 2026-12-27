@@ -16,5 +16,6 @@ t3-cloud = { path = "../cloud" }
 t3-store = { path = "../store" }
 t3-ui = { path = "../ui" }
 t3-prefs = { path = "../prefs" }
+t3-settings-connections = { path = "../settings-connections" }
 t3-settings-system = { path = "../settings-system" }
 ureq = "3"

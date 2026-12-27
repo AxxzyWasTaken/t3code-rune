@@ -153,9 +153,7 @@ fn starting(app: &App, items: &mut Vec<Item>) {
 }
 
 fn bot_machine(app: &App) -> Option<EnvironmentId> {
-    let on = |id: &EnvironmentId| {
-        app.environments.contains_key(id) && server::settings(app, id).bots_enabled
-    };
+    let on = |id: &EnvironmentId| t3_bots::enabled(app, id);
     let first = server::primary_environment(app).filter(on);
     first.or_else(|| app.environments.keys().filter(|id| on(id)).min().cloned())
 }

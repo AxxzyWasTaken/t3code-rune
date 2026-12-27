@@ -75,6 +75,8 @@ struct Server {
     bindings: Option<Arc<[Binding]>>,
     unsent: VecDeque<Patch>,
     subscription: Option<Subscription>,
+    connection: u64,
+    fresh: bool,
     loaded: bool,
 }
 
@@ -93,6 +95,7 @@ pub(crate) fn register(app: &mut App) {
             return;
         };
         server.subscription = None;
+        server.fresh = false;
         let lost = !server.unsent.is_empty();
         server.unsent.clear();
         server.settings = lenient(&server.confirmed);
@@ -115,6 +118,18 @@ fn server<'a>(app: &'a App, environment: &str) -> Option<&'a Server> {
 /// Whether the server has sent its settings. Until then everything here reads as the defaults.
 pub fn is_loaded(app: &App, environment: &str) -> bool {
     server(app, environment).is_some_and(|server| server.loaded)
+}
+
+/// Identifies the connection that requested the config and session. Replies may outlive it.
+pub fn connection(app: &App, environment: &str) -> Option<u64> {
+    let server = server(app, environment)?;
+    server.subscription.as_ref().map(|_| server.connection)
+}
+
+/// The server's answer on this connection, without cached settings or pending edits.
+pub fn confirmed_bool(app: &App, environment: &str, key: &str) -> Option<bool> {
+    let server = server(app, environment).filter(|server| server.fresh)?;
+    server.confirmed.get(key)?.as_bool()
 }
 
 /// Whether the server lets this person make guest links. It refuses them while the beta is off, and
@@ -596,6 +611,7 @@ fn follow(app: &mut App, environment: &EnvironmentId) {
         return;
     };
     let id = environment.clone();
+    let generation = server(app, &id).map_or(1, |server| server.connection + 1);
     let payload =
         json!({"environmentThemes": true, "usageLimitSources": true, "hostPressure": true});
     let on = move |event| {
@@ -606,6 +622,9 @@ fn follow(app: &mut App, environment: &EnvironmentId) {
         let updates: Vec<Update> = events.into_iter().filter_map(decode).collect();
         let id = id.clone();
         handle.update(move |app: &mut App, tx: &mut Tx| {
+            if connection(app, &id) != Some(generation) {
+                return;
+            }
             for update in updates {
                 receive(app, tx, &id, update);
             }
@@ -614,6 +633,8 @@ fn follow(app: &mut App, environment: &EnvironmentId) {
     let subscription = connected.client.subscribe("subscribeServerConfig", payload, on);
     let server = app.get_mut::<Servers>().by_id.entry(environment.clone()).or_default();
     server.subscription = Some(subscription);
+    server.connection = generation;
+    server.fresh = false;
 }
 
 fn receive(app: &mut App, tx: &mut Tx, environment: &EnvironmentId, update: Update) {
@@ -634,6 +655,7 @@ fn receive(app: &mut App, tx: &mut Tx, environment: &EnvironmentId, update: Upda
             server.providers = all.into();
             server.bindings = Some(rules.into());
             server.loaded = true;
+            server.fresh = true;
             (settings, providers, config, bindings) = (true, true, true, true);
         }
         Update::Settings(confirmed) => {
