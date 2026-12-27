@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs or updates T3 Code Rune on Linux x64 and Macs with Apple silicon:
+# Installs or updates T3 Code Rune on Linux x64 and Macs:
 #   curl -fsSL https://raw.githubusercontent.com/vkpdeveloper/t3code-rune/main/install.sh | sh
 set -eu
 
@@ -42,8 +42,8 @@ check_closed() {
 }
 
 install_mac() {
-  # A shell under Rosetta reports x86_64 on Apple silicon.
-  [ "$(sysctl -n hw.optional.arm64 2> /dev/null)" = 1 ] || fail "this needs a Mac with Apple silicon."
+  # A shell under Rosetta reports x86_64 on Apple silicon, so uname cannot tell.
+  if [ "$(sysctl -n hw.optional.arm64 2> /dev/null)" = 1 ]; then feed=rune-mac.yml; else feed=rune-mac-x64.yml; fi
   [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 13 ] || fail "this needs macOS 13 or newer."
 
   folder=/Applications
@@ -52,7 +52,7 @@ install_mac() {
   app="$folder/T3 Code Rune.app"
   check_closed
 
-  download rune-mac.yml .zip
+  download "$feed" .zip
   mkdir -p "$folder"
   # Unpack beside the old app, so putting the new one in place is only a rename.
   stage=$(mktemp -d "$folder/.t3-code-rune.XXXXXX")

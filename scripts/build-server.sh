@@ -23,7 +23,15 @@ if [[ ${TARGET_PLATFORM:-} == win32 && $(node -p process.platform) != win32 ]]; 
   curl -fsSL --retry 3 -o "$work/$node.zip" "$url/$node.zip"
   curl -fsSL --retry 3 "$url/SHASUMS256.txt" | grep " $node.zip\$" | (cd "$work" && sha256sum -c -)
   unzip -q "$work/$node.zip" "$node/node.exe" "$node/LICENSE" -d "$work"
-  export WINDOWS_NODE=$work/$node/node.exe
+  export TARGET_NODE=$work/$node/node.exe
+elif [[ ${TARGET_PLATFORM:-$(node -p process.platform)} == darwin && ${TARGET_CPU:-$(node -p process.arch)} != "$(node -p process.arch)" ]]; then
+  # The Intel server ships the Intel build of the same Node.
+  node=node-$(node -p process.version)-darwin-$TARGET_CPU
+  url=https://nodejs.org/dist/$(node -p process.version)
+  curl -fsSL --retry 3 -o "$work/$node.tar.gz" "$url/$node.tar.gz"
+  curl -fsSL --retry 3 "$url/SHASUMS256.txt" | grep " $node.tar.gz\$" | (cd "$work" && shasum -a 256 -c -)
+  tar -xzf "$work/$node.tar.gz" -C "$work" "$node/bin/node" "$node/LICENSE"
+  export TARGET_NODE=$work/$node/bin/node
 fi
 vp install --frozen-lockfile --filter t3... --filter @t3tools/monorepo --filter @t3tools/scripts...
 (cd apps/server && vp pack)

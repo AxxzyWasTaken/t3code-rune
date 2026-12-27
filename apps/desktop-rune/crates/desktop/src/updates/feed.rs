@@ -65,6 +65,7 @@ impl Source {
     fn manifest_name(&self) -> String {
         let name = self.manifest.as_deref().unwrap_or("latest");
         let system = match (std::env::consts::OS, std::env::consts::ARCH) {
+            ("macos", "x86_64") => "-mac-x64",
             ("macos", _) => "-mac",
             ("windows", _) => "",
             (_, "aarch64") => "-linux-arm64",
