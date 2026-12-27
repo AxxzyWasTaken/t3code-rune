@@ -3,7 +3,7 @@
 use std::f32::consts::FRAC_PI_2;
 
 use rune::{Color, El, Key, KeyEvent, PointerPress, Side, Tx, col, el, row, text};
-use t3_core::{App, ThreadRef};
+use t3_core::{App, Split, ThreadRef};
 use t3_prefs::{t, tr};
 use t3_ui::{
     Button, ButtonSize, FieldSize, Icon, context_menu, font, icon, input, is_open, motion,
@@ -66,7 +66,7 @@ pub fn build(app: &App, target: &ThreadRef, look: RowLook) -> El {
     let version = (
         (facts.thread.revision, facts.project.map(|project| project.revision), facts.status),
         (facts.unread, facts.woke, facts.snoozed, facts.can_snooze, tick),
-        (shape, look, menu_open, &*layout),
+        (shape, look, menu_open, &*layout, Split::is_right(app, target, look.selected)),
         (driver, provider_name, &view.machine, tr(app).code(), t3_images::revision(app)),
     );
     rune::memo(id, version, || view.draw(shape, &layout, menu_open))
@@ -145,8 +145,27 @@ impl RowView<'_> {
     /// `lines` beside the first column, over the ground of the chosen row, which slides over from
     /// the row that had it.
     fn body(&self, lead: Option<El>, lines: Vec<El>) -> El {
-        let ground = self.look.selected.then(|| motion::selection(self.app, "sidebar", 8.0));
-        let lead = row().key("lead").size(LEAD, 20.0).shrink_by(0.0).center().children(lead);
+        let side = Split::is_right(self.app, self.target, self.look.selected);
+        let ground = self.look.selected.then(|| {
+            let selected = motion::selection(self.app, "sidebar", 8.0);
+            if side.is_some() { selected.fill(self.app.colors.row_highlight) } else { selected }
+        });
+        // Two-line rows have room below the status. Keep their titles aligned with the rest.
+        let empty = lead.is_none();
+        let slot = row().size(LEAD, 20.0).center().children(lead);
+        let lead = match side {
+            None => slot,
+            Some(right) if empty => slot.child(crate::split_mark(self.app, right)),
+            Some(right) => {
+                let mark = crate::split_mark(self.app, right);
+                if lines.len() > 1 {
+                    col().w(LEAD).items_center().gap(4.0).child(slot).child(mark)
+                } else {
+                    row().h(20.0).items_center().gap(5.0).child(slot).child(mark)
+                }
+            }
+        };
+        let lead = lead.key("lead").shrink_by(0.0);
         // Keyed, or the ground coming and going before them would pass each for the next one, and
         // both would show while one fades into the other.
         let lines = col().key("lines").grow(1.0).w(0.0).gap(2.0).children(lines);

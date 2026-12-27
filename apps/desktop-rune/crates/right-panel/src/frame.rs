@@ -108,6 +108,10 @@ impl Default for Widths {
 }
 
 impl Widths {
+    pub fn is_sheet(&self) -> bool {
+        self.form.get() == Form::Sheet
+    }
+
     /// Whether another thread's panel, or none, was here before.
     fn changes_owner(&self, owner: &str) -> bool {
         self.owner.replace(owner.to_owned()) != owner

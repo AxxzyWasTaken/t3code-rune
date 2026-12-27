@@ -104,6 +104,22 @@ pub fn lazy_row(app: &App, thread: &ThreadRef, look: RowLook) -> El {
     row::build(app, thread, look)
 }
 
+/// The same two halves on a tab and its sidebar row, with this thread's side filled.
+pub fn split_mark(app: &App, right: bool) -> El {
+    let ink = app.colors.text_prose;
+    let half = |lit| el().size(5.0, 8.0).radius(1.0).fill(if lit { ink } else { ink.alpha(0.2) });
+    rune::row()
+        .key(if right { "split-right" } else { "split-left" })
+        .size(15.0, 12.0)
+        .center()
+        .gap(1.0)
+        .radius(3.0)
+        .border(1.0, ink.alpha(0.65))
+        .child(half(!right))
+        .child(half(right))
+        .a11y_hidden()
+}
+
 /// The sign a thread's row carries at its start, 16 wide. None when there is nothing new.
 pub fn mark(app: &App, thread: &ThreadRef) -> Option<El> {
     status::facts(app, thread)?.mark(app).map(|mark| mark.draw())

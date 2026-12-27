@@ -365,7 +365,7 @@ fn keys_go_to_either_side_and_move_the_one_they_are_in() {
     window.expect(&[a, b], b);
     super::split::set_share(&mut window.app, 0.6, false);
     // Whichever is gone to becomes the page's own, which is what every other shortcut acts on.
-    for (right, thread) in [(false, a), (false, a), (true, b)] {
+    for (right, thread) in [(false, a), (false, b), (true, a), (true, b)] {
         window.arrow(right, false);
         window.expect(&[a, b], thread);
         assert!(other_half(&window).is_some_and(|other| other != thread));
