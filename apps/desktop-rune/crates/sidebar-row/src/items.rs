@@ -215,10 +215,21 @@ impl RowView<'_> {
                 .child(text(left).font(numbers(font::SMALL)).color(c.text_muted));
         }
         let mark = facts.mark(self.app);
-        if let Some(mark) = &mark
-            && mark.in_words
-        {
-            return text(mark.label.clone()).font(font::SMALL_MEDIUM).color(mark.color);
+        if let Some(mark) = &mark {
+            let label = || text(mark.label.clone()).font(font::SMALL_MEDIUM).color(mark.color);
+            if mark.in_words {
+                return label();
+            }
+            if matches!(self.look.place, Place::Returned { .. })
+                && facts.status == t3_store::ThreadStatus::Ready
+                && !facts.woke
+            {
+                return row()
+                    .gap(4.0)
+                    .items_center()
+                    .child(icon(Icon::Check, 12.0).color(mark.color))
+                    .child(label());
+            }
         }
         let (words, color) = match facts.since() {
             Some(since) => (facts.duration(self.app, since), c.text_muted),

@@ -53,6 +53,8 @@ pub enum Place {
     List,
     /// The shelf already shows the working sign.
     Working,
+    /// Back in the active list after a successful run.
+    Returned { until: t3_store::Timestamp },
     /// Under a group's heading, hanging off its line. `active` when the group holds the open thread.
     Group { last: bool, active: bool },
     /// Under a project's heading, on one line. `foreign` rows stand elsewhere, so they show which

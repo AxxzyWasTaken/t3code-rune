@@ -36,7 +36,7 @@ pub(crate) enum Shape {
 }
 
 pub fn build(app: &App, target: &ThreadRef, look: RowLook) -> El {
-    let Some(facts) = facts(app, target) else { return el() };
+    let Some(mut facts) = facts(app, target) else { return el() };
     let settings = t3_prefs::client::settings(app);
     let shape = match look.place {
         Place::Folder { .. } if !facts.snoozed && !facts.thread.is_settled() => {
@@ -45,7 +45,14 @@ pub fn build(app: &App, target: &ThreadRef, look: RowLook) -> El {
         _ if facts.snoozed || facts.thread.is_settled() => Shape::Slim,
         _ => Shape::Card,
     };
-    let (tick, wait) = facts.tick();
+    // During the return grace period a follow-up run may still start.
+    if shape == Shape::Card && (look.selected || look.place == Place::Working) {
+        facts.unread = false;
+    }
+    let (tick, wait) = match look.place {
+        Place::Returned { until } => (0, Some(until.0 - facts.now.0)),
+        _ => facts.tick(),
+    };
     if let Some(wait) = wait {
         state::wake_at(app, facts.now.0 + wait.max(1));
     }

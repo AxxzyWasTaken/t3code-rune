@@ -70,6 +70,9 @@ pub fn on_navigate(app: &mut App, tx: &mut Tx, route: &Route) {
     crate::select::clear(app);
     let sidebar = app.get_mut::<Sidebar>();
     sidebar.cursor = None;
+    if let Route::Thread(thread) = route {
+        sidebar.returns.opened(thread);
+    }
     sidebar.touch();
     tx.animated();
     if let Some(there) = moved_to(app) {
