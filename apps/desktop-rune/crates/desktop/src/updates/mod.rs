@@ -11,12 +11,12 @@ mod prompt;
 
 use std::io;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rune::{QuitReason, Tx};
 use serde_json::{Map, Value};
 use t3_core::App;
-use t3_prefs::t;
+use t3_prefs::{Arg, t};
 use t3_sidebar_chrome::{AppUpdate, UpdateStage};
 use t3_store::Timestamp;
 
@@ -26,8 +26,9 @@ use feed::{Policy, Release, Source};
 use install::{Download, Kind, Next};
 pub(crate) use prompt::check_from_menu;
 
-const FIRST_CHECK: Duration = Duration::from_secs(15);
-const EVERY: Duration = Duration::from_secs(60 * 60);
+const FIRST_CHECK: Duration = Duration::from_secs(1);
+const EVERY: Duration = Duration::from_secs(5 * 60);
+const ON_FOCUS: Duration = Duration::from_secs(60);
 const RETRY: Duration = Duration::from_secs(2 * 60);
 /// In `desktop-settings.json`.
 const AUTOMATIC: &str = "automaticUpdates";
@@ -48,6 +49,14 @@ pub enum UpdateStatus {
     Failed,
 }
 
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cleanup {
+    Done,
+    Waiting,
+    Retry,
+}
+
 /// Read it with [`updates`]. [`UpdateChanged`] is emitted after each change.
 pub struct Updates {
     pub status: UpdateStatus,
@@ -59,6 +68,9 @@ pub struct Updates {
     /// As the release's author wrote them, in Markdown or HTML.
     pub notes: Option<String>,
     pub percent: u8,
+    receiving: bool,
+    #[cfg(target_os = "macos")]
+    cleanup: Cleanup,
     pub checked_at: Option<Timestamp>,
     /// Why it is off, or what went wrong last.
     pub message: Option<String>,
@@ -86,6 +98,15 @@ const HOW_TO_UPDATE: &str = if cfg!(target_os = "macos") {
 };
 
 impl Updates {
+    /// Shared by the app update line and the multi-machine update progress.
+    pub fn percent_label(&self) -> Arg<'static> {
+        if self.receiving && self.percent == 0 {
+            "<1".into()
+        } else {
+            u32::from(self.percent).into()
+        }
+    }
+
     /// What the person does about a [`UpdateStatus::Manual`] update.
     pub fn how_to_update(&self) -> &'static str {
         self.refusal.unwrap_or(HOW_TO_UPDATE)
@@ -127,6 +148,9 @@ pub(crate) fn register(app: &mut App) {
         version: None,
         notes: None,
         percent: 0,
+        receiving: false,
+        #[cfg(target_os = "macos")]
+        cleanup: Cleanup::Done,
         checked_at: None,
         message: None,
         refusal: None,
@@ -173,10 +197,10 @@ pub(crate) fn register(app: &mut App) {
     }
 }
 
-/// The hourly check stands still while the computer sleeps, so coming back also looks.
+/// Catch up on return from sleep or another app, without checking on every focus change.
 fn look_if_old(app: &mut App, tx: &mut Tx) {
     let Some(last) = updates(app).checked_at else { return };
-    if Timestamp::now().0 - last.0 >= EVERY.as_millis() as i64 && can_check(app) {
+    if Timestamp::now().0 - last.0 >= ON_FOCUS.as_millis() as i64 && can_check(app) {
         look(app, tx, false, |_, _| {});
     }
 }
@@ -191,29 +215,58 @@ pub(crate) fn mark_started() {
 
 /// Lets go of the old app once this one has worked for a moment.
 #[cfg(target_os = "macos")]
-fn settle(app: &App) {
+fn settle(app: &mut App) {
     const WORKS: Duration = Duration::from_secs(3);
-    t3_ui::after(app, WORKS, |app, tx| {
-        let handle = app.handle.clone();
-        let work = move || {
-            let Some(bundle) = bundle::Bundle::own() else { return };
-            let ended = bundle.settle();
-            let is_unknown = bundle.is_unknown_to_system();
-            let Some(handle) = handle else { return };
-            handle.update(move |app: &mut App, tx: &mut Tx| {
-                app.get_mut::<Updates>().is_unknown_to_system = is_unknown;
-                if ended == bundle::Ended::PutBack {
-                    let words = "The new version did not start, so this one was put back.";
-                    let notice = t3_ui::Toast::error(t(app, "Update failed", &[]));
-                    let words = t(app, words, &[]);
-                    t3_ui::toast(app, tx, notice.description(words).persistent());
-                }
-            });
-        };
-        if rune::task::spawn("update-settle", work).is_err() {
-            tx.animated();
-        }
-    });
+    let Some(handle) = app.handle.clone() else { return };
+    let Some(bundle) = bundle::Bundle::own() else { return };
+    let cleanup = bundle.needs_cleanup();
+    let started = handle.clone();
+    let work = move || {
+        let ended = if cleanup { bundle.settle() } else { bundle::Ended::Nothing };
+        let is_unknown = bundle.is_unknown_to_system();
+        handle.update(move |app: &mut App, tx: &mut Tx| {
+            let updates = app.get_mut::<Updates>();
+            updates.is_unknown_to_system = is_unknown;
+            if ended == bundle::Ended::Pending {
+                cleanup_failed(app, tx);
+                return;
+            }
+            updates.cleanup = Cleanup::Done;
+            if cleanup && updates.status == UpdateStatus::Downloading {
+                start_download(app, tx);
+            }
+            if ended == bundle::Ended::PutBack {
+                let words = "The new version did not start, so this one was put back.";
+                let notice = t3_ui::Toast::error(t(app, "Update failed", &[]));
+                let words = t(app, words, &[]);
+                t3_ui::toast(app, tx, notice.description(words).persistent());
+            }
+        });
+    };
+    // The window must still be responsive before we dismiss the rollback copy.
+    let check = move || {
+        started.update(move |app: &mut App, tx: &mut Tx| {
+            if rune::task::spawn("update-settle", work).is_err() && cleanup {
+                cleanup_failed(app, tx);
+            }
+        });
+    };
+    let scheduled = rune::task::spawn_after("update-started", WORKS, check);
+    app.get_mut::<Updates>().cleanup = if !cleanup {
+        Cleanup::Done
+    } else if scheduled.is_ok() {
+        Cleanup::Waiting
+    } else {
+        Cleanup::Retry
+    };
+}
+
+#[cfg(target_os = "macos")]
+fn cleanup_failed(app: &mut App, tx: &mut Tx) {
+    app.get_mut::<Updates>().cleanup = Cleanup::Retry;
+    if updates(app).status == UpdateStatus::Downloading {
+        downloaded(app, tx, Err("Could not finish the previous update.".into()));
+    }
 }
 
 fn own_reason(updates: &Updates) -> Option<&'static str> {
@@ -230,17 +283,31 @@ fn own_reason(updates: &Updates) -> Option<&'static str> {
 
 fn can_check(app: &App) -> bool {
     use UpdateStatus::*;
-    !matches!(updates(app).status, Off | Checking | Downloading | Installing)
+    // Keep a verified installer and any install error visible until the user retries.
+    !matches!(updates(app).status, Off | Checking | Downloading | Ready | Installing)
 }
 
-/// Looks on its own after `wait`, then every hour.
+#[test]
+fn scheduled_checks_leave_an_install_failure_available_to_retry() {
+    let mut app = App::default();
+    register(&mut app);
+    let state = app.get_mut::<Updates>();
+    state.status = UpdateStatus::Ready;
+    state.message = Some("Install failed".into());
+    assert!(!can_check(&app));
+}
+
+/// Skip a scheduled check if focus or a manual refresh just checked.
 fn later(app: &App, wait: Duration) {
     let Some(handle) = app.handle.clone() else { return };
     // Without a thread to wait on, the menu still checks when asked.
     let _ = rune::task::spawn_after("update-check", wait, move || {
         handle.update_if(|app: &mut App, tx: &mut Tx| {
             later(app, EVERY);
-            let can = can_check(app);
+            let recent = updates(app).checked_at.is_some_and(|last| {
+                (0..ON_FOCUS.as_millis() as i64).contains(&(Timestamp::now().0 - last.0))
+            });
+            let can = !recent && can_check(app);
             if can {
                 look(app, tx, true, |_, _| {});
             }
@@ -356,24 +423,45 @@ pub fn prepare(app: &mut App, tx: &mut Tx) {
 }
 
 fn fetch(app: &mut App, tx: &mut Tx, asks: bool) {
-    let Some(handle) = app.handle.clone() else { return };
-    let updates = app.get_mut::<Updates>();
-    if updates.status != UpdateStatus::Available {
+    if app.handle.is_none() {
         return;
     }
-    let (Some(release), kind) = (updates.release.clone(), updates.kind) else { return };
+    let updates = app.get_mut::<Updates>();
+    if updates.status != UpdateStatus::Available || updates.release.is_none() {
+        return;
+    }
     updates.percent = 0;
+    updates.receiving = false;
     updates.message = None;
     updates.asks = asks;
     change(app, tx, UpdateStatus::Downloading);
+    // Keep the early manifest check. Only staging shares the previous Mac update's folder.
+    #[cfg(target_os = "macos")]
+    {
+        if self::updates(app).cleanup == Cleanup::Retry {
+            settle(app);
+        }
+        match self::updates(app).cleanup {
+            Cleanup::Waiting => return,
+            Cleanup::Retry => return cleanup_failed(app, tx),
+            Cleanup::Done => {}
+        }
+    }
+    start_download(app, tx);
+}
+
+fn start_download(app: &mut App, tx: &mut Tx) {
+    let Some(handle) = app.handle.clone() else { return };
+    let updates = updates(app);
+    let (Some(release), kind) = (updates.release.clone(), updates.kind) else { return };
     let work = move || {
-        let mut shown = 0;
+        let mut shown = None;
         let progress = |done: u64, total: u64| {
-            let percent = (done.saturating_mul(10) / total.max(1) * 10) as u8;
-            if percent > shown {
-                shown = percent;
+            if let Some(percent) = download_progress(&mut shown, done, total, Instant::now()) {
                 handle.update(move |app: &mut App, tx: &mut Tx| {
-                    app.get_mut::<Updates>().percent = percent;
+                    let updates = app.get_mut::<Updates>();
+                    updates.receiving = true;
+                    updates.percent = percent;
                     change(app, tx, UpdateStatus::Downloading);
                 });
             }
@@ -384,6 +472,39 @@ fn fetch(app: &mut App, tx: &mut Tx, asks: bool) {
     if rune::task::spawn("update-download", work).is_err() {
         downloaded(app, tx, Err("Could not start the download.".into()));
     }
+}
+
+// Report the first bytes even below 1%. Reserve completion for the verified file.
+fn download_progress(
+    shown: &mut Option<(u8, Instant)>,
+    done: u64,
+    total: u64,
+    now: Instant,
+) -> Option<u8> {
+    let percent = (done.saturating_mul(100) / total.max(1)).min(99) as u8;
+    if let Some((previous, at)) = *shown
+        && (percent <= previous
+            || (previous > 0 && now.duration_since(at) < Duration::from_millis(200)))
+    {
+        return None;
+    }
+    *shown = Some((percent, now));
+    Some(percent)
+}
+
+#[test]
+fn progress_starts_with_the_first_chunk_and_waits_for_verification() {
+    let mut shown = None;
+    let now = Instant::now();
+    let mut report = |done, ms| {
+        download_progress(&mut shown, done, 100_000_000, now + Duration::from_millis(ms))
+    };
+    assert_eq!(report(8192, 0), Some(0));
+    assert_eq!(report(16384, 1), None);
+    assert_eq!(report(1_000_000, 10), Some(1));
+    assert_eq!(report(2_000_000, 20), None);
+    assert_eq!(report(3_000_000, 210), Some(3));
+    assert_eq!(report(100_000_000, 800), Some(99));
 }
 
 fn downloaded(app: &mut App, tx: &mut Tx, result: Result<Download, String>) {
@@ -453,6 +574,7 @@ pub fn set_automatic(app: &mut App, tx: &mut Tx, on: bool) {
 #[doc(hidden)]
 pub fn pretend(app: &mut App, tx: &mut Tx, status: UpdateStatus, version: &str, percent: u8) {
     let updates = app.get_mut::<Updates>();
+    updates.receiving = status == UpdateStatus::Downloading;
     (updates.version, updates.percent) = (Some(version.to_owned()), percent);
     updates.message = None;
     updates.kind = Kind::AppImage;
@@ -499,11 +621,7 @@ fn show(app: &mut App) {
         Available => (UpdateStage::Available, versioned("Update {version} ready to download")),
         Downloading => (
             UpdateStage::Downloading(f32::from(updates.percent) / 100.0),
-            t(
-                app,
-                "Downloading update ({percent}%)",
-                &[("percent", u32::from(updates.percent).into())],
-            ),
+            t(app, "Downloading update ({percent}%)", &[("percent", updates.percent_label())]),
         ),
         Ready | Installing if failed => {
             (UpdateStage::Ready, versioned("Install failed for {version}. Click to retry."))
