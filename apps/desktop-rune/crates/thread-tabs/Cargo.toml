@@ -21,6 +21,7 @@ t3-images = { path = "../images" }
 t3-palette = { path = "../palette" }
 t3-popout = { path = "../popout" }
 t3-prefs = { path = "../prefs" }
+t3-right-panel = { path = "../right-panel" }
 t3-sidebar = { path = "../sidebar" }
 t3-sidebar-chrome = { path = "../sidebar-chrome" }
 t3-sidebar-row = { path = "../sidebar-row" }
@@ -53,7 +54,6 @@ t3-issues = { path = "../issues" }
 t3-pr-code = { path = "../pr-code" }
 t3-pr-detail = { path = "../pr-detail" }
 t3-preview = { path = "../preview" }
-t3-right-panel = { path = "../right-panel" }
 t3-terminal = { path = "../terminal" }
 t3-thread-details = { path = "../thread-details" }
 t3-git-actions = { path = "../git-actions" }

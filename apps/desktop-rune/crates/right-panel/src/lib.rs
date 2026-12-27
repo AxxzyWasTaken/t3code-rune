@@ -16,21 +16,24 @@ mod titles;
 use std::collections::HashMap;
 
 use rune::{Cx, Spring, Tx};
-use t3_composer::current;
 use t3_core::intent::{Navigate, OpenPanel};
 use t3_core::{App, ChatPane, Route, Slot, Split, ThreadRef};
 use t3_prefs::{keys, ui_state};
 
+pub use frame::{Drawer, HALF_WIDTH, drawer, drawer_width};
 use state::{Surface, Tabs};
 
 const THREADS: &str = "rightPanel.thread.";
 const WIDTH: &str = "rightPanel.width";
+const SPLIT_WIDTH: &str = "rightPanel.splitWidth";
 
 struct RightPanel {
     /// By `environment:thread`. Threads without tabs or an open panel are left out.
     threads: HashMap<String, Tabs>,
     /// As the person left it; a narrow window shows less without changing it.
     width: f32,
+    /// The same beside a split view, where there is less to share.
+    split_width: f32,
 }
 
 /// The panel as one window has it on screen.
@@ -55,7 +58,8 @@ pub fn register(app: &mut App) {
     });
     let threads = threads.collect();
     let width = ui_state::get(app, WIDTH).unwrap_or(frame::DEFAULT_WIDTH);
-    app.insert(RightPanel { threads, width });
+    let split_width = ui_state::get(app, SPLIT_WIDTH).unwrap_or(frame::SPLIT_DEFAULT_WIDTH);
+    app.insert(RightPanel { threads, width, split_width });
     app.insert_per_window::<Shown>();
     reopen::register(app);
     page_notes::register(app);
@@ -79,7 +83,7 @@ pub fn register(app: &mut App) {
         }
     });
     app.on::<t3_preview::FloatRequested>(|app, tx, asked| {
-        let owner = panel_owner(app, &asked.0).clone();
+        let owner = panel_owner(app, &asked.0);
         update(app, tx, &owner, Tabs::hide);
         t3_preview::float_current(app, tx, &owner, &asked.0);
     });
@@ -97,7 +101,7 @@ pub fn register(app: &mut App) {
         });
     });
     app.on::<t3_file_preview::Editing>(|app, tx, editing| {
-        let owner = panel_owner(app, &editing.0).clone();
+        let owner = panel_owner(app, &editing.0);
         if preview_has_draft(app, &owner) {
             update(app, tx, &owner, |tabs| tabs.preview = None);
         }
@@ -170,6 +174,32 @@ pub fn register(app: &mut App) {
     }
 }
 
+/// The thread whose panel is on screen, or would be. A split view has one panel beside both
+/// halves, and it stays while they trade places.
+fn current(app: &App) -> Option<ThreadRef> {
+    let here = t3_composer::current(app)?;
+    if is_open(app, &here) {
+        return Some(here);
+    }
+    let other = Split::thread(app).filter(|other| is_open(app, other));
+    Some(other.cloned().unwrap_or(here))
+}
+
+/// The other half of the split view a thread is in, on screen.
+fn other_half(app: &App, thread: &ThreadRef) -> Option<ThreadRef> {
+    let (here, other) = (t3_composer::current(app)?, Split::thread(app)?);
+    if here == *thread {
+        return Some(other.clone());
+    }
+    (other == thread).then_some(here)
+}
+
+/// The panel that stands beside or over a thread, which either half of a split view can own.
+fn beside<'a>(app: &'a App, thread: &ThreadRef) -> Option<&'a Tabs> {
+    let owner = other_half(app, thread).and_then(|_| current(app));
+    tabs(app, owner.as_ref().unwrap_or(thread)).filter(|tabs| tabs.open)
+}
+
 fn preview_has_draft(app: &App, owner: &ThreadRef) -> bool {
     let Some(tabs) = tabs(app, owner) else { return false };
     let Some(preview) = tabs.preview.as_deref().and_then(|id| tabs.surface(id)) else {
@@ -188,12 +218,12 @@ pub fn is_open(app: &App, thread: &ThreadRef) -> bool {
 
 /// Whether the thread's panel is open beside or over the conversation, not as a sheet.
 pub fn is_docked(app: &App, cx: &Cx<App>, thread: &ThreadRef) -> bool {
-    tabs(app, thread).is_some_and(|tabs| tabs.open && !frame::is_sheet(app, cx, tabs))
+    beside(app, thread).is_some_and(|tabs| !frame::is_sheet(app, cx, tabs))
 }
 
 /// Whether the panel covers the conversation.
 pub fn is_maximized(app: &App, thread: &ThreadRef) -> bool {
-    tabs(app, thread).is_some_and(|tabs| tabs.open && tabs.maximized)
+    beside(app, thread).is_some_and(|tabs| tabs.maximized)
 }
 
 /// Opens the file the panel shows in the preferred editor. False when it shows none, or one that
@@ -219,8 +249,12 @@ fn tabs<'a>(app: &'a App, thread: &ThreadRef) -> Option<&'a Tabs> {
     app.get::<RightPanel>().threads.get(&storage_key(thread))
 }
 
-fn panel_owner<'a>(app: &'a App, source: &'a ThreadRef) -> &'a ThreadRef {
-    let Some(main) = ChatPane::Main.thread(app) else { return source };
+fn panel_owner(app: &App, source: &ThreadRef) -> ThreadRef {
+    if other_half(app, source).is_some() {
+        // Beside the tabs that are open already, for whichever half that was.
+        return current(app).filter(|owner| is_open(app, owner)).unwrap_or(source.clone());
+    }
+    let Some(main) = ChatPane::Main.thread(app) else { return source.clone() };
     // Follow links from the side chat and from a tab that has since replaced it.
     if ChatPane::Side.thread(app) == Some(source)
         || tabs(app, main)
@@ -230,9 +264,9 @@ fn panel_owner<'a>(app: &'a App, source: &'a ThreadRef) -> &'a ThreadRef {
             .as_ref()
             == Some(source)
     {
-        main
+        main.clone()
     } else {
-        source
+        source.clone()
     }
 }
 
@@ -243,8 +277,8 @@ fn destination(app: &App, source: &ThreadRef, surface: Surface) -> (ThreadRef, S
         return (owner, surface);
     }
     let owner = panel_owner(app, source);
-    let surface = if owner == source { surface } else { surface.in_chat(source) };
-    (owner.clone(), surface)
+    let surface = if owner == *source { surface } else { surface.in_chat(source) };
+    (owner, surface)
 }
 
 fn show(app: &mut App, tx: &mut Tx, thread: &ThreadRef, surface: Surface) {
@@ -260,7 +294,7 @@ fn show(app: &mut App, tx: &mut Tx, thread: &ThreadRef, surface: Surface) {
 }
 
 fn toggle_surface(app: &mut App, tx: &mut Tx, surface: Surface) {
-    if let Some(thread) = current(app)
+    if let Some(thread) = t3_composer::current(app)
         && (surface != Surface::Diff || tabs::has_project(app, &thread))
     {
         update(app, tx, &thread, |tabs| tabs.toggle_surface(surface));
@@ -269,12 +303,21 @@ fn toggle_surface(app: &mut App, tx: &mut Tx, surface: Surface) {
 
 /// Every change to a thread's tabs goes through here, so it is saved and seen.
 fn update(app: &mut App, tx: &mut Tx, thread: &ThreadRef, change: impl FnOnce(&mut Tabs)) {
+    let toggled = apply(app, tx, thread, change);
+    // The halves of a split view share one panel. Closed, it must not uncover another.
+    if let Some(other) = other_half(app, thread).filter(|_| toggled) {
+        apply(app, tx, &other, Tabs::hide);
+    }
+}
+
+/// Whether the panel opened or closed.
+fn apply(app: &mut App, tx: &mut Tx, thread: &ThreadRef, change: impl FnOnce(&mut Tabs)) -> bool {
     let key = storage_key(thread);
     let before = app.get::<RightPanel>().threads.get(&key).cloned().unwrap_or_default();
     let mut after = before.clone();
     change(&mut after);
     if after == before {
-        return;
+        return false;
     }
     if current(app).as_ref() == Some(thread) {
         let shown = app.get_mut::<Shown>();
@@ -321,4 +364,5 @@ fn update(app: &mut App, tx: &mut Tx, thread: &ThreadRef, change: impl FnOnce(&m
     if empty {
         tx.focus_when_shown(add::LAUNCHER, false);
     }
+    toggled
 }

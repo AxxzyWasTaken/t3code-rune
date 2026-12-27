@@ -180,7 +180,7 @@ pub fn strip(app: &App, cx: &mut Cx<App>) -> Option<El> {
             place.width(share).max(least)
         })
         .collect();
-    let page = shown.as_ref().and_then(|_| cx.layout(split::PAGE)).filter(split::has_room);
+    let page = shown.as_ref().and_then(|_| split::halves(app, cx));
     let all = open.iter().enumerate().map(|(index, thread)| {
         if let Some(field) = t3_header::tab_rename(app, thread) {
             let line = row().key(tab_key(thread)).size(widths[index], TAB).px(6.0).items_center();

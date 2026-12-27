@@ -5,7 +5,7 @@ use rune::{
     Transition, Tx, el, row, text,
 };
 use t3_core::intent::Navigate;
-use t3_core::{App, Route, ThreadRef, motion};
+use t3_core::{App, Route, Split, ThreadRef, motion};
 use t3_prefs::{keys, t};
 use t3_store::Store;
 use t3_ui::{Button, ButtonSize, FieldSize, Icon, Menu, MenuItem, font, icon, input};
@@ -17,6 +17,8 @@ use crate::{Shown, add, drag, storage_key, titles, update};
 pub const STRIP: &str = "panel-tab-strip";
 const GAP: f32 = 2.0;
 const HEIGHT: f32 = 52.0;
+/// Beside the bars of a split view, which are lower too.
+const SPLIT_HEIGHT: f32 = 40.0;
 /// Shorter travel is a click with an unsteady hand.
 const DRAG_START: f32 = 6.0;
 
@@ -106,7 +108,8 @@ pub fn bar(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, shown: &Tabs) -> El 
         row().w_full().grow(1.0).gap(8.0).items_center().on_key(clear).child(tabs).child(tools);
     // The right end meets the thread header's, whose button for this panel is in the same place.
     let controls = t3_sidebar_chrome::fit_bar(app, cx, "panel-bar", [12.0, 20.0], controls);
-    row().w_full().h(HEIGHT).items_center().child(controls)
+    let height = if Split::thread(app).is_some() { SPLIT_HEIGHT } else { HEIGHT };
+    row().w_full().h(height).items_center().child(controls)
 }
 
 fn strip(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, shown: &Tabs) -> El {

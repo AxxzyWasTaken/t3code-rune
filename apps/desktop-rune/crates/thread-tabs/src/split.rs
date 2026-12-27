@@ -32,6 +32,14 @@ pub fn has_room([_, _, width, _]: &[f32; 4]) -> bool {
     inner(*width) >= 2.0 * LEAST
 }
 
+/// The part of the page the halves have, without the panel beside them.
+pub fn halves(app: &App, cx: &Cx<App>) -> Option<[f32; 4]> {
+    let page = cx.layout(PAGE).filter(has_room)?;
+    let [x, y, width, height] = page;
+    let panel = t3_right_panel::drawer_width(app, cx, inner(width) - GAP);
+    Some([x, y, width - panel.map_or(0.0, |panel| panel + GAP), height])
+}
+
 /// The half of the page under a point, true for the right one.
 pub fn half_at([x, y, width, _]: [f32; 4], [at, down]: [f32; 2]) -> Option<bool> {
     (down > y + CLEAR).then_some(at > x + width / 2.0)
@@ -84,8 +92,16 @@ pub fn page(app: &App, cx: &mut Cx<App>, main: El) -> El {
         return around(page.padding(GAP).gap(GAP).child(first).child(second));
     };
 
-    let left = (room * halves.share).clamp(LEAST, room - LEAST).round();
-    let edge = SplitHandle::new("split-edge", SplitAxis::Horizontal, left, LEAST..=room - LEAST)
+    // The panel is a third card, and both conversations stay in use beside it.
+    let drawer = t3_right_panel::drawer(app, cx, room - GAP, GAP);
+    let (room, least) = match &drawer {
+        Some(drawer) if !drawer.maximized => {
+            (room - GAP - drawer.width, t3_right_panel::HALF_WIDTH)
+        }
+        _ => (room, LEAST),
+    };
+    let left = (room * halves.share).clamp(least, room - least).round();
+    let edge = SplitHandle::new("split-edge", SplitAxis::Horizontal, left, least..=room - least)
         .reset(room / 2.0)
         .gap(GAP)
         .on_resize(move |app, size, done, _| set_share(app, size / room, done))
@@ -107,7 +123,15 @@ pub fn page(app: &App, cx: &mut Cx<App>, main: El) -> El {
         target(app).key("split-target").absolute(at, GAP).size(wide, height - 2.0 * GAP)
     });
     let page = page.padding(GAP).child(first.w(left).shrink_by(0.0)).child(edge);
-    around(page.child(second.grow(1.0)).children(target))
+    let page = page.child(second.grow(1.0)).children(target);
+    let Some(drawer) = drawer else { return around(page) };
+    let panel = card(app, drawer.view, false);
+    if drawer.maximized {
+        let panel = panel.absolute(GAP, GAP).size(width - 2.0 * GAP, height - 2.0 * GAP);
+        return around(page.child(panel));
+    }
+    let panel = panel.w(drawer.width).h_full().shrink_by(0.0);
+    around(page.child(drawer.edge).child(panel))
 }
 
 fn card(app: &App, pane: El, focused: bool) -> El {

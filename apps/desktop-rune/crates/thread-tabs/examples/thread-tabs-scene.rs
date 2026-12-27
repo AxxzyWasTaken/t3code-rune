@@ -1,12 +1,14 @@
 //! The tabs in a whole window, over the store's fixtures and a stand-in server:
 //! `SCENE=many cargo run -p t3-thread-tabs --example thread-tabs-scene -- --settle --snap out.png`.
-//! `SCENE` takes any of `few`, `many`, `pinned`, `split`, `light`, `closed` (the sidebar) and `off`.
+//! `SCENE` takes any of `few`, `many`, `pinned`, `split`, `pull`, `light`, `closed` (the sidebar) and `off`.
 
 use rune::{Cx, El, Tx, col, el, row};
 use t3_core::{App, Environment, Route, Slot, ThreadRef, intent};
 use t3_settings_appearance::library;
 use t3_store::{Store, fixtures};
 
+#[path = "support/pull.rs"]
+mod pull;
 #[path = "../../model-picker/examples/standin/mod.rs"]
 mod standin;
 
@@ -64,6 +66,7 @@ fn setup(app: &mut App) {
     }
     let fixtures = fixtures::fill(app);
     let environment = fixtures.long.environment.clone();
+    pull::seed(app, &environment);
     let client = t3_rpc::Client::connect(&standin::serve(), |_| {}).expect("the server is up");
     let connected = Environment {
         label: "This computer".into(),
@@ -90,6 +93,7 @@ fn setup(app: &mut App) {
                 app.run_command("tabs.pin", tx);
             }
         }
+        let long = fixtures.long.clone();
         app.emit(tx, intent::Navigate(Route::Thread(fixtures.long)));
         if scene("closed") {
             t3_sidebar_chrome::toggle(app, tx);
@@ -97,11 +101,20 @@ fn setup(app: &mut App) {
         if scene("split") {
             app.emit(tx, t3_sidebar_row::OpenBeside(threads.remove(0)));
         }
+        if scene("pull") {
+            open_pull(app, tx, &long);
+        }
         let more = if scene("many") { threads.len() } else { 3 * usize::from(scene("few")) };
         for thread in threads.into_iter().take(more) {
             app.emit(tx, t3_sidebar_row::OpenBehind(thread));
         }
     });
+}
+
+fn open_pull(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
+    let environment = thread.environment.clone();
+    let panel = intent::Panel::PullRequest { environment, url: pull::URL.into() };
+    app.emit(tx, intent::OpenPanel { thread: thread.clone(), panel });
 }
 
 fn view(app: &App, cx: &mut Cx<App>) -> El {
@@ -132,7 +145,10 @@ mod tests {
 
     /// The scene once the stand-in, which answers on a socket of its own, has listed providers.
     fn start() -> Runtime<App> {
-        let size = (1440.0, 860.0);
+        start_at((1440.0, 860.0))
+    }
+
+    fn start_at(size: (f32, f32)) -> Runtime<App> {
         let window = |app: &App, cx: &mut Cx<App>| {
             let page = view(app, cx);
             app.compose(page, cx)
@@ -250,6 +266,75 @@ mod tests {
         tap(&mut rt, Key::Escape);
         rt.settle_all();
         assert!(!t3_ui::is_open(&rt.state, MENU));
+    }
+
+    fn frames(rt: &mut Runtime<App>) {
+        (0..10).for_each(|_| _ = rt.frame(0.016));
+        rt.settle_all();
+    }
+
+    fn pane(rt: &Runtime<App>, thread: &ThreadRef) -> [f32; 4] {
+        place(rt, &format!("pane-{}-{}", thread.environment, thread.thread))
+    }
+
+    #[test]
+    fn a_pull_request_docks_beside_both_halves_and_stays_while_either_is_used() {
+        let mut rt = start();
+        let left = open(&rt);
+        command(&mut rt, "tabs.split");
+        let right = open(&rt);
+        frames(&mut rt);
+        let before = pane(&rt, &right);
+        // From the half that is not the page's own, as a link pressed in it is.
+        rt.update(|app, tx| open_pull(app, tx, &left));
+        frames(&mut rt);
+        let [a, b, panel] = [pane(&rt, &left), pane(&rt, &right), place(&rt, "right-panel")];
+        assert!(a[0] + a[2] < b[0] && b[0] + b[2] < panel[0], "{a:?} {b:?} {panel:?}");
+        assert!(a[2] >= 320.0 && b[2] >= 320.0 && panel[2] >= 360.0);
+        assert!(rt.find("right-panel-dialog-dialog").is_none());
+
+        for (side, thread) in [("tabs.focusLeft", &left), ("tabs.focusRight", &right)] {
+            command(&mut rt, side);
+            assert_eq!(open(&rt), *thread);
+            rt.update(|_, tx| assert!(tx.text_focused()));
+            assert_eq!(place(&rt, "right-panel"), panel);
+        }
+        // The keys for the panel work from the half that did not open it.
+        command(&mut rt, "rightPanel.toggle");
+        assert!(rt.find("right-panel").is_none());
+        assert_eq!(pane(&rt, &right), before);
+    }
+
+    #[test]
+    fn a_pull_request_opens_over_the_page_when_three_would_not_fit() {
+        let mut rt = start_at((1180.0, 760.0));
+        let left = open(&rt);
+        command(&mut rt, "tabs.split");
+        let right = open(&rt);
+        frames(&mut rt);
+        let before = [pane(&rt, &left), pane(&rt, &right)];
+        rt.update(|app, tx| open_pull(app, tx, &left));
+        frames(&mut rt);
+        assert!(rt.find("right-panel-dialog-dialog").is_some());
+        assert_eq!([pane(&rt, &left), pane(&rt, &right)], before);
+    }
+
+    #[test]
+    fn the_halves_share_one_panel() {
+        let mut rt = start();
+        let left = open(&rt);
+        command(&mut rt, "tabs.split");
+        let right = open(&rt);
+        rt.update(|app, tx| t3_right_panel::toggle(app, tx, &left));
+        frames(&mut rt);
+        assert!(t3_right_panel::is_open(&rt.state, &left));
+        rt.update(|app, tx| t3_right_panel::toggle(app, tx, &right));
+        frames(&mut rt);
+        assert!(t3_right_panel::is_open(&rt.state, &right));
+        assert!(!t3_right_panel::is_open(&rt.state, &left));
+        // Closing it uncovers nothing.
+        command(&mut rt, "rightPanel.toggle");
+        assert!(rt.find("right-panel").is_none());
     }
 
     #[test]
