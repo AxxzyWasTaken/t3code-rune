@@ -213,7 +213,13 @@ fn content(app: &App, subject: &Subject, extra: Option<El>) -> El {
         .on_edit(|app: &mut App| &mut app.get_mut::<State>().picker.query)
         .on_change(|app: &mut App, tx: &mut Tx| {
             app.get_mut::<State>().picker.at = None;
-            tx.scroll_to("model-list-search", 0.0, 0.0);
+            tx.scroll_to(rows::SEARCH_LIST, 0.0, 0.0);
+        })
+        .on_action(|app: &mut App, tx| {
+            let picker = &mut app.get_mut::<State>().picker;
+            picker.query.clear();
+            picker.at = None;
+            tx.focus(SEARCH, false);
         })
         .on_key_preview(search_key)
         .build(&app.kit)

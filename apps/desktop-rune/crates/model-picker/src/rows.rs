@@ -15,6 +15,8 @@ use crate::picker::{self, Subject, Tab};
 use crate::provider::{Entry, kind_label};
 use crate::search::{Fields, score};
 
+pub const SEARCH_LIST: &str = "model-list-search";
+
 /// 32 for the row and 2 between two of them.
 const PITCH: f32 = 34.0;
 const HEADING_PITCH: f32 = 48.0;
@@ -263,13 +265,13 @@ pub fn list(
         },
     );
     // A tab of its own scroller, so going back finds it where it was left.
-    let tab = match tab {
-        _ if !query.is_empty() => "search",
-        Tab::Favorites => "favorites",
-        Tab::Provider(id) => id.as_str(),
+    let key = match tab {
+        _ if !query.is_empty() => SEARCH_LIST.to_owned(),
+        Tab::Favorites => "model-list-favorites".to_owned(),
+        Tab::Provider(id) => format!("model-list-{id}"),
     };
     let scroller = col()
-        .key(format!("model-list-{tab}"))
+        .key(key)
         .role("listbox")
         .label(t(app, "Models", &[]))
         .w_full()
