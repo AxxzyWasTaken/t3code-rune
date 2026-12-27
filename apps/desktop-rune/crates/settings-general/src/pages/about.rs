@@ -6,8 +6,7 @@ use t3_core::{App, Route};
 use t3_desktop::{self as desktop, UpdateStatus, Updates};
 use t3_prefs::{server, t, t_in};
 use t3_ui::{
-    Button, ButtonKind, ButtonSize, Icon, SettingsRow, Toast, Toggle, copy_button, font, link,
-    open_link, toast,
+    Button, ButtonKind, ButtonSize, Icon, SettingsRow, Toast, copy_button, font, open_link, toast,
 };
 
 use super::{page, telemetry_view};
@@ -44,7 +43,7 @@ fn button(key: &str, label: String) -> Button {
 fn this_app(app: &App) -> Vec<El> {
     let mut rows: Vec<El> = organization(app).into_iter().collect();
     if let Some(updates) = app.try_get::<Updates>() {
-        rows.extend([version(app, updates), automatic(app, updates)]);
+        rows.push(version(app, updates));
     }
     let phones = row()
         .gap(8.0)
@@ -105,13 +104,13 @@ fn version(app: &App, updates: &Updates) -> El {
     use UpdateStatus::*;
     let say = |source: &str| t(app, source, &[]);
     let (label, press): (String, Option<t3_core::Command>) = match updates.status {
-        Available => (say("Download"), Some(desktop::download_update)),
-        Ready => (say("Install"), Some(desktop::install_update)),
+        Available | Manual => (say("View update"), Some(desktop::review_update)),
+        Ready => (say("Restart to update"), Some(desktop::review_update)),
         Checking => (say("Checking…"), None),
         Downloading => (say("Downloading…"), None),
         Installing => (say("Installing…"), None),
         UpToDate => (say("Up to Date"), Some(desktop::check_for_updates)),
-        Idle | Failed | Manual => (say("Check for Updates"), Some(desktop::check_for_updates)),
+        Idle | Failed => (say("Check for Updates"), Some(desktop::check_for_updates)),
         Off => (say("Check for Updates"), None),
     };
     let control =
@@ -145,27 +144,10 @@ fn version(app: &App, updates: &Updates) -> El {
             ButtonSize::Micro,
             move |_| current.to_owned(),
         ));
-    let row = named(app, "app-version")
+    named(app, "app-version")
         .after_title(number)
         .description(description)
-        .control(control.build(app));
-    match (updates.status, updates.page()) {
-        (Manual, Some(page)) => row.status(link(app, &say("Open downloads"), &page)).build(app),
-        _ => row.build(app),
-    }
-}
-
-fn automatic(app: &App, updates: &Updates) -> El {
-    let label = crate::index::title(app, "automatic-updates");
-    let can = updates.can_install();
-    let control = Toggle::new("automatic-updates-switch", label, can && updates.automatic)
-        .disabled(!can)
-        .hide_label()
-        .on_change(|app, on, tx| desktop::set_automatic_updates(app, tx, on))
-        .switch(app);
-    named(app, "automatic-updates")
-        .description(t(app, "Download new versions in the background.", &[]))
-        .control(control)
+        .control(control.build(app))
         .build(app)
 }
 

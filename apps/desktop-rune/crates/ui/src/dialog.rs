@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use rune::{Cx, El, ScrollSpec, Side, Transition, Tx, col, el, row, text};
-use rune_kit::headless;
+use rune_kit::{ScrollBar, ScrollBarStyle, headless};
 use t3_core::App;
 
 use crate::button::{Button, ButtonKind, ButtonSize, Handler};
@@ -33,6 +33,7 @@ pub struct Dialog {
     footer_lead: Option<El>,
     width: f32,
     height: Option<f32>,
+    body_limit: Option<f32>,
     flush: bool,
     alert: bool,
     locked: bool,
@@ -50,6 +51,7 @@ impl Dialog {
             footer_lead: None,
             width: 512.0,
             height: None,
+            body_limit: None,
             flush: false,
             alert: false,
             locked: false,
@@ -77,6 +79,12 @@ impl Dialog {
     /// Keeps one height whatever it holds, for lists that filter.
     pub fn height(mut self, height: f32) -> Self {
         self.height = Some(height);
+        self
+    }
+
+    /// Caps long content and shows a draggable scrollbar without scrolling the actions away.
+    pub fn scroll_body(mut self, max_height: f32) -> Self {
+        self.body_limit = Some(max_height);
         self
     }
 
@@ -171,6 +179,10 @@ impl Dialog {
                 .child(body);
             if self.height.is_some() {
                 body = body.grow(1.0);
+            }
+            if let Some(limit) = self.body_limit {
+                let style = ScrollBarStyle::from_kit(&app.kit).inside().always_visible();
+                body = body.max_h(limit).scroll_bar_styled(style);
             }
             panel = panel.child(body);
         }
