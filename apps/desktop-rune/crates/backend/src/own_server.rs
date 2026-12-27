@@ -63,8 +63,15 @@ pub fn start_server(app: &mut App, id: &str) {
         }
     } else {
         let settings = read();
-        let mut server =
-            Local { home: home.clone(), bundle, settings, secret, port: None, node: None };
+        let mut server = Local {
+            home: home.clone(),
+            bundle,
+            settings,
+            secret,
+            port: None,
+            node: None,
+            before_start: backend.copier.before_start(handle.clone()),
+        };
         Spec {
             instance: "primary".into(),
             home,
@@ -102,6 +109,9 @@ fn on_server(app: &mut App, tx: &mut Tx, id: &str, serial: u64, status: ServerSt
     }
     entry.settle();
     crate::view::on_server(app, tx, &before);
+    if id == LOCAL && (is_ready || status.failure.is_some()) {
+        crate::copy_threads::on_settled(app, tx);
+    }
     app.emit(tx, Changed);
 }
 

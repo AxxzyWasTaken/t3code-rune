@@ -11,17 +11,19 @@
 //!   [`add_connector`] for other routes such as T3 Connect.
 //! - Changing: [`retry`], [`set_enabled`], [`update_address`], [`remove`], [`restart_server`],
 //!   [`update_settings`].
+//! - Threads of the official T3 Code app: [`thread_copy`], [`copy_threads`].
 //! - Routes: a saved environment can have several, tried in order. [`pair_route`],
 //!   [`add_ssh_route`], [`remove_route`], [`reorder_routes`].
 //! - Quitting: `rune_app.on_quit_cleanup(t3_backend::QUIT_LIMIT, t3_backend::quit)`.
 //!
 //! Work happens on background threads and results come back through `app.handle`. Debug builds use
-//! their own T3 home (`$T3CODE_RUNE_HOME`, or a temp folder per program) and never `~/.t3`. With
+//! their own T3 home (`$T3CODE_RUNE_HOME`, or a temp folder per program) and only read `~/.t3`. With
 //! `T3_URL` and `T3_TOKEN` set, a debug build attaches to that server instead of starting one.
 
 mod catalog;
 mod connection;
 mod connectors;
+mod copy_threads;
 mod disk;
 mod http;
 mod manifest;
@@ -47,6 +49,7 @@ pub use connection::{
     Blocked, ConnectionEvents, ConnectionStatus, Connector, Failure, FailureKind, Link, OnClose,
     Phase,
 };
+pub use copy_threads::ThreadCopy;
 pub use disk::{path_on_server, shares_disk};
 pub use message::Message;
 pub use pairing::PairingTarget;
@@ -160,6 +163,18 @@ pub fn set_enabled(app: &mut App, tx: &mut Tx, id: &str, enabled: bool) {
 /// Stops the server this app runs and starts it again, or starts one that had given up.
 pub fn restart_server(app: &mut App, tx: &mut Tx, id: &str) {
     own_server::restart_server(app, tx, id);
+}
+
+/// Whether the threads of the official T3 Code app on this computer can be copied, and if they
+/// have been. `None` without that app, or when this app runs no local server.
+pub fn thread_copy(app: &App) -> Option<ThreadCopy> {
+    copy_threads::status(app)
+}
+
+/// Copies those threads into [`LOCAL`], which restarts for it, and says how it went. Threads that
+/// were copied before are left alone.
+pub fn copy_threads(app: &mut App, tx: &mut Tx) {
+    copy_threads::start(app, tx);
 }
 
 /// Forgets a saved environment and its token. The local server can only be turned off.
