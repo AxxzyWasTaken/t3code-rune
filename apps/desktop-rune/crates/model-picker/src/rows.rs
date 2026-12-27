@@ -225,6 +225,7 @@ pub fn list(
     query: &str,
     rows: Rc<[Row]>,
     at: Option<String>,
+    compact: bool,
 ) -> El {
     let setups = if query.is_empty() { setups(subject, tab, rows.is_empty()) } else { Vec::new() };
     let notices = setups.iter().map(|entry| setup(app, entry, setups.len() > 1));
@@ -243,9 +244,11 @@ pub fn list(
             .padding(20.0)
             .children(notices);
     }
+    let show_provider = !query.is_empty() || *tab == Tab::Favorites;
     let keys = rows.clone();
     let tall = rows.iter().filter(|it| matches!(it, Row::Heading(h) if h.detail.is_some())).count();
-    let estimate = if tall * 2 > rows.len() { HEADING_PITCH } else { PITCH };
+    let estimate =
+        if (compact && show_provider) || tall * 2 > rows.len() { HEADING_PITCH } else { PITCH };
     let count = rows.len();
     let body = col().key("model-rows").w_full().growth(GrowthSpec::default()).virtual_rows(
         count,
@@ -254,7 +257,7 @@ pub fn list(
         move |app: &App, index| {
             let is_at = at.as_deref() == Some(rows[index].key());
             match &rows[index] {
-                Row::Model(it) => model_row(app, it, is_at),
+                Row::Model(it) => model_row(app, it, is_at, show_provider, compact),
                 Row::Heading(it) => heading(app, it, is_at),
             }
         },
@@ -290,29 +293,38 @@ fn fill(app: &App, base: El, is_at: bool) -> El {
     if is_at { base.fill(c.accent_soft()) } else { base.hover_fill(c.hover()) }
 }
 
-fn model_row(app: &App, it: &ModelRow, is_at: bool) -> El {
+fn model_row(app: &App, it: &ModelRow, is_at: bool, show_provider: bool, compact: bool) -> El {
     let c = &app.colors;
     let name = text(it.name.clone())
         .font(font::BODY)
         .color(c.text)
-        .truncate()
         .shrink()
         .help_when_truncated(it.name.clone());
+    let name = if compact {
+        name.wrap_anywhere().max_lines(2).elide_middle()
+    } else {
+        name.truncate_middle()
+    };
     let new = it.is_new.then(|| {
         text(t_in(app, "badge on a newly added model", "New", &[]))
             .font(font::SMALL_MEDIUM)
             .color(c.link)
     });
-    let label = row()
+    let provider = it.service.as_ref().or(show_provider.then_some(&it.provider));
+    let source = provider.map(|name| {
+        text(name.clone())
+            .font(font::SMALL)
+            .color(c.text_muted)
+            .truncate_middle()
+            .help_when_truncated(name.clone())
+    });
+    let name = row()
         .grow(1.0)
         .w(0.0)
         .gap(8.0)
         .items_center()
         .child(name)
         .children(it.is_selected.then(|| icon(Icon::Check, 14.0).color(c.link)))
-        .children(it.service.as_ref().map(|service| {
-            text(service.clone()).font(font::SMALL).color(c.text_faint).truncate().shrink()
-        }))
         .children(new)
         .children(it.is_unavailable.then(|| {
             outline_badge(
@@ -320,13 +332,22 @@ fn model_row(app: &App, it: &ModelRow, is_at: bool) -> El {
                 t_in(app, "badge on a model that cannot be selected", "Unavailable", &[]),
             )
         }));
-    let label = if let Some(notice) = &it.notice {
-        let note = text(notice.clone()).font(font::SMALL).color(c.text_muted).wrap_anywhere();
-        col().grow(1.0).w(0.0).py(6.0).gap(3.0).child(label.w_full()).child(note)
+    let label = if compact && source.is_some() {
+        col().w_full().gap(2.0).child(name.w_full()).children(source)
     } else {
-        label
+        row().w_full().gap(8.0).items_center().child(name).children(source.map(|s| s.w(96.0)))
     };
+    let note = it
+        .notice
+        .as_ref()
+        .map(|notice| text(notice.clone()).font(font::SMALL).color(c.text_muted).wrap_anywhere());
+    let label = col().grow(1.0).w(0.0).py(5.0).gap(3.0).child(label).children(note);
     let key = it.key.clone();
+    let mut description = format!("{}, {}", it.name, it.provider);
+    if let Some(service) = &it.service {
+        description.push_str(", ");
+        description.push_str(service);
+    }
     let line = row()
         .w_full()
         .min_h(32.0)
@@ -336,7 +357,7 @@ fn model_row(app: &App, it: &ModelRow, is_at: bool) -> El {
         .radius(8.0)
         .hover_group()
         .role("option")
-        .label(format!("{}, {}", it.name, it.provider))
+        .label(description)
         .a11y_selected(it.is_selected)
         .child(it.mark.view(app, 16.0))
         .child(label)

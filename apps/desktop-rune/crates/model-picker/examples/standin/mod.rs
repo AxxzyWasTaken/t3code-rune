@@ -159,10 +159,15 @@ fn providers() -> Value {
         "setup": { "canAuthenticate": true } });
     let claude_state = if state() == "signed-out" { signed_out.clone() } else { json!({}) };
     let many = (1..=60).map(|at| {
-        let service = if at % 2 == 0 { "OpenRouter" } else { "Zen" };
+        let service = if at % 2 == 0 { "OpenRouter" } else { "OpenCode Zen" };
+        let name = match at {
+            1 => "DeepSeek V4.1 Flash 1214".to_owned(),
+            2 => "DeepSeek V4.1 Flash 1214 Thinking".to_owned(),
+            _ => format!("Model {at}"),
+        };
         model(
             &format!("{service}/model-{at}"),
-            &format!("Model {at}"),
+            &name,
             &json!([]),
             json!({ "subProvider": service }),
         )
@@ -211,7 +216,7 @@ fn providers() -> Value {
             "opencode",
             Value::Array(many.collect()),
             json!({
-            "subProviders": [{ "name": "Zen" }, { "name": "OpenRouter" }, { "name": "Local", "unavailableReason": "Ollama is not running." }] })
+            "subProviders": [{ "name": "OpenCode Zen" }, { "name": "OpenRouter" }, { "name": "Local", "unavailableReason": "Ollama is not running." }] })
         ),
         ready("cursor", "cursor", json!([]), signed_out),
     ])
