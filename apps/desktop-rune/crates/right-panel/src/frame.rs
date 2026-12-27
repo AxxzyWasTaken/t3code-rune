@@ -11,12 +11,18 @@ use t3_ui::{SplitAxis, SplitHandle};
 
 use crate::state::{Surface, Tabs};
 use crate::{
-    RightPanel, Shown, WIDTH, add, current, linked, storage_key, subagents, tabs, thread_pane,
+    RightPanel, SPLIT_WIDTH, Shown, WIDTH, add, current, linked, storage_key, subagents, tabs,
+    thread_pane,
 };
 
 pub const DEFAULT_WIDTH: f32 = 540.0;
 pub const CONTENTS: &str = "panel-contents";
+pub const SPLIT_DEFAULT_WIDTH: f32 = 420.0;
 const MIN_WIDTH: f32 = 360.0;
+/// What each half of a split view keeps beside the panel.
+pub const HALF_WIDTH: f32 = 320.0;
+/// The most that the gaps around the halves and the panel take.
+const GAPS: f32 = 36.0;
 /// What the conversation keeps, whatever the panel asks for.
 const THREAD_WIDTH: f32 = 360.0;
 /// Windows up to this wide have no room for both.
@@ -26,7 +32,7 @@ struct Room {
     /// The conversation and the panel together.
     main: f32,
     window: f32,
-    /// Another thread has the other half, so the panel can only go over them.
+    /// Another thread has the other half. The panel stands beside both, or over them.
     split: bool,
 }
 
@@ -42,7 +48,10 @@ impl Room {
     }
 
     fn is_sheet(&self, tabs: &Tabs) -> bool {
-        self.split || self.window <= SHEET_BELOW && !tabs.maximized
+        if self.split {
+            return self.main < 2.0 * HALF_WIDTH + MIN_WIDTH + GAPS;
+        }
+        self.window <= SHEET_BELOW && !tabs.maximized
     }
 
     fn sheet_width(&self) -> f32 {
@@ -120,7 +129,9 @@ pub fn docked(app: &App, cx: &mut Cx<App>) -> El {
     let room = Room::read(app, cx);
     let widest = room.widest();
     let width = app.get::<RightPanel>().width.clamp(MIN_WIDTH, widest);
-    let shown = tabs(app, &thread).filter(|tabs| tabs.open && !room.is_sheet(tabs));
+    // Beside a split view it is a card of its own, see [`drawer`].
+    let shown = tabs(app, &thread).filter(|_| !room.split);
+    let shown = shown.filter(|tabs| tabs.open && !room.is_sheet(tabs));
     // One per thread, so going to another thread shows its panel as it was left. It takes its
     // whole width at once and only the panel slides: a width that moved would wrap the
     // conversation's text again on every frame.
@@ -153,6 +164,56 @@ pub fn docked(app: &App, cx: &mut Cx<App>) -> El {
         .children(edge)
         .child(contents(app, cx, &thread, shown));
     place.w(width).child(panel)
+}
+
+/// The panel beside a split view.
+pub struct Drawer {
+    pub width: f32,
+    /// Over both halves.
+    pub maximized: bool,
+    /// Between the halves and the panel.
+    pub edge: El,
+    pub view: El,
+}
+
+/// How wide the panel is beside a split view that shares `room` with it, or none when it is closed
+/// or a sheet.
+pub fn drawer_width(app: &App, cx: &Cx<App>, room: f32) -> Option<f32> {
+    let thread = current(app)?;
+    let place = Room::read(app, cx);
+    let shown = tabs(app, &thread).filter(|tabs| tabs.open)?;
+    let widest = (room - 2.0 * HALF_WIDTH).max(MIN_WIDTH);
+    (place.split && !place.is_sheet(shown))
+        .then(|| app.get::<RightPanel>().split_width.clamp(MIN_WIDTH, widest).round())
+}
+
+/// The panel as a card beside both halves of a split view, which stay in use. `gap` is the space
+/// before it, where it is dragged wider.
+pub fn drawer(app: &App, cx: &mut Cx<App>, room: f32, gap: f32) -> Option<Drawer> {
+    let width = drawer_width(app, cx, room)?;
+    let thread = current(app)?;
+    let shown = tabs(app, &thread)?;
+    let widest = (room - 2.0 * HALF_WIDTH).max(MIN_WIDTH);
+    let edge =
+        SplitHandle::new("right-panel-edge", SplitAxis::Horizontal, width, MIN_WIDTH..=widest)
+            .resizes_next()
+            .reset(SPLIT_DEFAULT_WIDTH.min(widest))
+            .gap(gap)
+            .on_resize(|app, width, done, _| {
+                app.get_mut::<RightPanel>().split_width = width;
+                if done {
+                    ui_state::set(app, SPLIT_WIDTH, &width);
+                }
+            })
+            .build(app);
+    let slide = Transition::offset(width, 0.0).springs(motion::PANEL);
+    let view = row()
+        .key("right-panel")
+        .fill(app.colors.canvas)
+        .hit()
+        .transition(slide)
+        .child(contents(app, cx, &thread, shown));
+    Some(Drawer { width, maximized: shown.maximized, edge, view })
 }
 
 fn resize(app: &mut App, width: f32, done: bool, _: &mut Tx) {

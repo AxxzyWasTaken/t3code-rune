@@ -361,6 +361,8 @@ impl Painter<'_> {
             .selectable(true)
             .copy_html(true)
             .scroll_wide(true)
+            // A long address would run out of a narrow chat.
+            .wrap_anywhere(true)
             .tasks_read_only()
             .code_frame_key(version)
             .code_wrap(move |index, _| *choices.wrap.get(&(number, index)).unwrap_or(&wrap))
