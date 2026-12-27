@@ -202,10 +202,13 @@ fn copy_threads(app: &App, environment: Option<&EnvironmentId>) -> Option<El> {
     let status = t3_backend::thread_copy(app)?;
     let copying = status == ThreadCopy::Copying;
     // Its server is down while it copies, so no environment is chosen then.
-    let about = match environment.filter(|chosen| local.environment.as_ref() == Some(*chosen)) {
-        _ if copying => t(app, "This can take a few minutes.", &[]),
-        Some(environment) => scope::environment_label(app, environment),
-        None => return None,
+    if !copying && (environment.is_none() || environment != local.environment.as_ref()) {
+        return None;
+    }
+    let about = if copying {
+        "This can take a few minutes."
+    } else {
+        "The first time, your settings are copied too."
     };
     let words = if copying { "Copying…" } else { "Copy" };
     let copy = Button::new(t(app, words, &[]))
@@ -214,7 +217,7 @@ fn copy_threads(app: &App, environment: Option<&EnvironmentId>) -> Option<El> {
         .busy(copying)
         .on_press(ask_to_copy);
     let row = SettingsRow::new("copy-threads", t(app, "Copy threads from T3 Code", &[]))
-        .description(about)
+        .description(t(app, about, &[]))
         .control(copy.build(app));
     Some(row.build(app))
 }

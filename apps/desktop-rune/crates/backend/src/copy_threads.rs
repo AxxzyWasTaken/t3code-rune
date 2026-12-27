@@ -1,8 +1,9 @@
 //! Copies the threads of the official T3 Code app into this app's own database.
 //!
 //! The official database is only ever read. Threads this app has already are left as they are, so
-//! copying again only adds what is new.
+//! copying again only adds what is new. The first copy brings the settings along.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,6 +15,7 @@ use t3_prefs::t;
 use t3_ui::{Toast, toast};
 
 use crate::LOCAL;
+use crate::copy_settings::{self, CopiedSettings};
 use crate::own_server::restart_server;
 use crate::paths::Home;
 use crate::state::{Backend, Changed};
@@ -38,13 +40,16 @@ pub struct Copier {
     status: ThreadCopy,
     /// Waits for the server, so the threads are there when the user hears of them.
     result: Option<Result<Copied, String>>,
+    /// The server's settings from before the copy, until it has read the copied ones.
+    pub settings_before: Option<Vec<u8>>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 struct Copied {
     threads: i64,
     /// Threads left out because an agent is still working on them over there.
     working: i64,
+    settings: Option<CopiedSettings>,
 }
 
 type Failed = Box<dyn std::error::Error>;
@@ -95,12 +100,24 @@ pub fn on_settled(app: &mut App, tx: &mut Tx) {
     let Some(result) = copier.result.take() else { return };
     copier.status = if result.is_ok() { ThreadCopy::Done } else { ThreadCopy::Offered };
     let told = match result {
-        Ok(Copied { threads, working }) => {
-            let told = if threads > 0 {
-                let words = "{count, plural, one {Copied {count} thread from T3 Code} other {Copied {count} threads from T3 Code}}";
-                Toast::success(t(app, words, &[("count", threads.into())]))
-            } else {
-                Toast::info(t(app, "No new threads to copy", &[]))
+        Ok(Copied { threads, working, settings }) => {
+            let has_settings = settings.is_some();
+            if let Some(settings) = settings {
+                let before = copy_settings::finish(app, tx, settings);
+                app.get_mut::<Backend>().copier.settings_before = Some(before);
+            }
+            let count = [("count", threads.into())];
+            let told = match (threads > 0, has_settings) {
+                (true, true) => {
+                    let words = "{count, plural, one {Copied {count} thread and your settings from T3 Code} other {Copied {count} threads and your settings from T3 Code}}";
+                    Toast::success(t(app, words, &count))
+                }
+                (true, false) => {
+                    let words = "{count, plural, one {Copied {count} thread from T3 Code} other {Copied {count} threads from T3 Code}}";
+                    Toast::success(t(app, words, &count))
+                }
+                (false, true) => Toast::success(t(app, "Copied your settings from T3 Code", &[])),
+                (false, false) => Toast::info(t(app, "No new threads to copy", &[])),
             };
             if working > 0 {
                 let words = "{count, plural, one {{count} thread is still working. Copy again when it is done.} other {{count} threads are still working. Copy again when they are done.}}";
@@ -109,8 +126,8 @@ pub fn on_settled(app: &mut App, tx: &mut Tx) {
                 told
             }
         }
-        Err(error) => Toast::error(t(app, "Could not copy threads from T3 Code", &[]))
-            .description(t(app, "Nothing was changed.", &[]))
+        Err(error) => Toast::error(t(app, "Could not copy from T3 Code", &[]))
+            .description(t(app, "No threads were copied.", &[]))
             .details(error),
     };
     toast(app, tx, told);
@@ -141,11 +158,25 @@ fn try_copy(from: &Home, to: &Home) -> Result<Copied, Failed> {
     db.execute("ATTACH ?1 AS source", [format!("{source}?mode=ro")])?;
     // One transaction also reads the source as of one moment, even while its app is writing.
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let copied = choose(&tx, from, to)?;
+    let mut copied = choose(&tx, from, to)?;
+    let is_new = tx.query_row(
+        "SELECT NOT EXISTS (SELECT 1 FROM main.orchestration_v2_projection_threads)",
+        [],
+        |row| row.get(0),
+    )?;
     if copied.threads > 0 {
         copy_rows(&tx)?;
-        copy_attachments(&from.state.join("attachments"), &to.state.join("attachments"))?;
+        let [theirs, own] = [from, to].map(|home| home.state.join("attachments"));
+        // Messages name their files by an id that is never reused, so one that is here is the same.
+        copy_new_files(&theirs, &own, |_| true)?;
     }
+    let projects = tx
+        .prepare("SELECT source_id, target_id FROM project_map")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<HashMap<_, _>, _>>()?;
+    // Before the threads are kept: with threads here, the next try would take the settings here
+    // for the user's own choices.
+    copied.settings = copy_settings::copy(from, to, is_new, &projects)?;
     tx.commit()?;
     Ok(copied)
 }
@@ -206,7 +237,7 @@ fn choose(tx: &Transaction, from: &Home, to: &Home) -> Result<Copied, Failed> {
         let count = "SELECT count(*) FROM new_threads WHERE is_listed AND is_working = ?1";
         tx.query_row(count, [is_working], |row| row.get(0))
     };
-    let copied = Copied { threads: listed(false)?, working: listed(true)? };
+    let copied = Copied { threads: listed(false)?, working: listed(true)?, settings: None };
     tx.execute("DELETE FROM new_threads WHERE is_working", [])?;
     tx.execute("CREATE UNIQUE INDEX temp.new_thread_ids ON new_threads (thread_id)", [])?;
     Ok(copied)
@@ -330,14 +361,19 @@ fn insert(
     Ok(())
 }
 
-/// Messages name their files by an id that is never reused, so a file that is here is the same.
-fn copy_attachments(from: &Path, to: &Path) -> std::io::Result<()> {
+/// Copies the files with a wanted name that `to` does not have.
+pub fn copy_new_files(
+    from: &Path,
+    to: &Path,
+    is_wanted: impl Fn(&str) -> bool,
+) -> std::io::Result<()> {
     let Ok(files) = std::fs::read_dir(from) else { return Ok(()) };
     crate::paths::create_private_dir(to)?;
     for file in files {
         let file = file?;
         let target = to.join(file.file_name());
-        if !file.file_type()?.is_file() || target.exists() {
+        let is_wanted = file.file_name().to_str().is_some_and(&is_wanted);
+        if !is_wanted || !file.file_type()?.is_file() || target.exists() {
             continue;
         }
         // The server clears away `.part` files, such as one that a crash leaves behind here.
@@ -415,6 +451,8 @@ mod tests {
                 home.create().unwrap();
                 Connection::open(home.state.join(DATABASE)).unwrap().execute_batch(TABLES).unwrap();
             }
+            // These tests are about threads.
+            std::fs::write(own.state.join(copy_settings::DONE), "").unwrap();
             // The official app is on a newer version.
             run(
                 &official,
@@ -427,6 +465,10 @@ mod tests {
         fn copy(&self) -> Copied {
             copy(&self.official, &self.own).unwrap()
         }
+    }
+
+    fn copied(threads: i64, working: i64) -> Copied {
+        Copied { threads, working, settings: None }
     }
 
     fn run(home: &Home, sql: &str) {
@@ -479,7 +521,7 @@ mod tests {
         std::fs::create_dir(homes.official.state.join("attachments")).unwrap();
         std::fs::write(homes.official.state.join("attachments/image.png"), "png").unwrap();
 
-        assert_eq!(homes.copy(), Copied { threads: 1, working: 0 });
+        assert_eq!(homes.copy(), copied(1, 0));
         assert_eq!(list(&homes.own, THREADS), ["a in p"]);
         assert_eq!(list(&homes.own, MESSAGES), ["a"]);
         assert_eq!(std::fs::read(homes.own.state.join("attachments/image.png")).unwrap(), b"png");
@@ -491,8 +533,8 @@ mod tests {
             "INSERT INTO orchestration_v2_projection_messages VALUES ('a2', 'a', 'more', NULL)",
         );
         thread(&homes.official, "b", "p", &json!({}));
-        assert_eq!(homes.copy(), Copied { threads: 1, working: 0 });
-        assert_eq!(homes.copy(), Copied::default());
+        assert_eq!(homes.copy(), copied(1, 0));
+        assert_eq!(homes.copy(), copied(0, 0));
         assert_eq!(list(&homes.own, MESSAGES), ["a", "b"]);
         let texts = "SELECT text FROM orchestration_v2_projection_messages ORDER BY message_id";
         assert_eq!(list(&homes.own, texts), ["mine", "hello"]);
@@ -512,7 +554,7 @@ mod tests {
             thread(&homes.official, id, project, &json!({ "projectId": project }));
         }
 
-        assert_eq!(homes.copy(), Copied { threads: 2, working: 0 });
+        assert_eq!(homes.copy(), copied(2, 0));
         assert_eq!(list(&homes.own, THREADS), ["a in mine", "c in scratch"]);
         let named = "SELECT json_extract(payload_json, '$.projectId')
              FROM orchestration_v2_projection_threads ORDER BY thread_id";
@@ -538,10 +580,10 @@ mod tests {
                SET status = 'queued', payload_json = '{"queueHeld":true}' WHERE run_id = 'held'"#,
         );
 
-        assert_eq!(homes.copy(), Copied { threads: 1, working: 1 });
+        assert_eq!(homes.copy(), copied(1, 1));
         assert_eq!(list(&homes.own, THREADS), ["held in p"]);
         run(&homes.official, "UPDATE orchestration_v2_projection_runs SET status = 'completed'");
-        assert_eq!(homes.copy(), Copied { threads: 1, working: 0 });
+        assert_eq!(homes.copy(), copied(1, 0));
         assert_eq!(list(&homes.own, THREADS), ["child in p", "held in p", "parent in p"]);
     }
 

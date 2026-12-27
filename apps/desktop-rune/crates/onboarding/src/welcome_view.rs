@@ -94,7 +94,8 @@ fn copy_threads(app: &App) -> Option<El> {
     let status = t3_backend::thread_copy(app)
         .filter(|status| is_first_run && *status != ThreadCopy::Done)?;
     let c = &app.colors;
-    let title = text(t(app, "Bring in your T3 Code threads", &[])).font(font::BODY_MEDIUM);
+    let title =
+        text(t(app, "Bring in your T3 Code threads and settings", &[])).font(font::BODY_MEDIUM);
     let offer = row()
         .w_full()
         .min_h(40.0)
@@ -103,8 +104,8 @@ fn copy_threads(app: &App) -> Option<El> {
         .items_center()
         .child(row_icon(icon(Icon::History, 16.0).color(c.text_muted)))
         .child(col().grow(1.0).min_w(0.0).child(title.color(c.text).wrap()))
-        .child(home::copy_button(app, status, "Copy threads", ButtonSize::Sm).build(app));
-    Some(band(app, t(app, "Threads", &[]), None, offer))
+        .child(home::copy_button(app, status, "Copy", ButtonSize::Sm).build(app));
+    Some(band(app, "T3 Code".into(), None, offer))
 }
 
 fn footer(app: &App, ready: bool, projects: bool, picks: &Picks) -> El {

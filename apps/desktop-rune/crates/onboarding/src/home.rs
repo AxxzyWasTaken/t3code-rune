@@ -75,9 +75,7 @@ pub fn page(app: &App, _: &mut Cx<App>) -> El {
             .transition(motion::swap())
     });
     let copy = t3_backend::thread_copy(app).map(|status| {
-        copy_button(app, status, "Copy threads from T3 Code", ButtonSize::Md)
-            .lead(Icon::History)
-            .build(app)
+        copy_button(app, status, "Copy from T3 Code", ButtonSize::Md).lead(Icon::History).build(app)
     });
     let title = text(t(app, "What should we work on?", &[]));
     let column = col()
@@ -104,9 +102,9 @@ pub fn page(app: &App, _: &mut Cx<App>) -> El {
 /// Brings in what the official T3 Code app has on this computer.
 pub fn copy_button(app: &App, status: ThreadCopy, words: &str, size: ButtonSize) -> Button {
     let copying = status == ThreadCopy::Copying;
-    let words = if copying { "Copying threads…" } else { words };
+    let words = if copying { "Copying…" } else { words };
     Button::new(t(app, words, &[]))
-        .key("copy-threads")
+        .key("home-copy-threads")
         .kind(ButtonKind::Secondary)
         .size(size)
         .busy(copying)
@@ -127,7 +125,7 @@ fn unreachable(app: &App) -> Option<El> {
     };
     // The server is down on purpose, for as long as the copy takes.
     if &*info.id == t3_backend::LOCAL && t3_backend::thread_copy(app) == Some(ThreadCopy::Copying) {
-        let title = t(app, "Copying your threads from T3 Code", &[]);
+        let title = t(app, "Copying from T3 Code", &[]);
         let words = t(app, "This can take a few minutes.", &[]);
         return Some(connection::message(app, "copying", title, Some(words), Vec::new()));
     }

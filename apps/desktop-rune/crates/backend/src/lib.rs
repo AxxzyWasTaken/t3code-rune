@@ -23,6 +23,7 @@
 mod catalog;
 mod connection;
 mod connectors;
+mod copy_settings;
 mod copy_threads;
 mod disk;
 mod http;
@@ -62,6 +63,7 @@ pub use ssh::SshTarget;
 pub use ssh::config::{SshHost, SshHostSource};
 use state::Backend;
 pub use state::{Changed, ConnectionInfo, ConnectionKind, Shutdown};
+use t3_core::intent::Connected;
 use t3_core::{App, EnvironmentId, Slot};
 pub use wsl::WslDistro;
 
@@ -76,6 +78,7 @@ pub fn register(app: &mut App) {
     let home = paths::Home::find();
     app.insert(Backend::new(home));
     app.fill(Slot::Overlay("backend"), view::overlay);
+    app.on::<Connected>(|app, _, Connected(environment)| copy_settings::check(app, environment));
     state::start(app);
 }
 
@@ -172,7 +175,7 @@ pub fn thread_copy(app: &App) -> Option<ThreadCopy> {
 }
 
 /// Copies those threads into [`LOCAL`], which restarts for it, and says how it went. Threads that
-/// were copied before are left alone.
+/// were copied before are left alone. The first time that app's settings come along.
 pub fn copy_threads(app: &mut App, tx: &mut Tx) {
     copy_threads::start(app, tx);
 }

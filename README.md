@@ -21,7 +21,7 @@ Or download a package from [Releases](https://github.com/vkpdeveloper/t3code-run
 
 The app downloads new versions from Releases by itself and asks you to restart. To turn that off, open **Settings > About > Automatic updates**. Versions before 0.1.3 do not update, so install a newer one by hand once.
 
-Data goes in `~/.t3-code-rune` unless you set `T3CODE_HOME`. To bring in your threads from the official app, go to Settings > Projects > Copy threads from T3 Code. It only reads the official data in `~/.t3`. The app can handle `t3code://` links. Check your default handler if you also use the official app.
+Data goes in `~/.t3-code-rune` unless you set `T3CODE_HOME`. To bring in your threads from the official app, go to Settings > Projects > Copy threads from T3 Code. The first time, this also copies your settings. It only reads the official data in `~/.t3`. The app can handle `t3code://` links. Check your default handler if you also use the official app.
 
 ## Build
 
