@@ -23,9 +23,11 @@ pub const STRIP: &str = "thread-tab-strip";
 pub const MENU: &str = "thread-tab-menu";
 /// What the tabs and the button after them share.
 const ROOM: &str = "thread-tab-room";
-/// The tabs' middle is level with the window's own buttons and the one that hides the sidebar.
+/// The tabs' middle is level with the button that hides the sidebar and, except on Windows, with the
+/// window's own buttons.
 const TOP: f32 = 9.0;
 const TAB: f32 = 34.0;
+pub const HEIGHT: f32 = TOP + TAB;
 /// From the edge of a tab to its fill.
 const INSET: f32 = 3.0;
 const FILL: f32 = TAB - 2.0 * INSET;
@@ -272,6 +274,17 @@ pub fn strip(app: &App, cx: &mut Cx<App>) -> Option<El> {
             .on_press(toggle_split);
         with_keys(app, button, "tabs.split").build(app).no_window_drag().shrink_by(0.0)
     });
+    let mut ends = row()
+        .gap(2.0)
+        .items_center()
+        .shrink_by(0.0)
+        .children(tools)
+        .children(panel)
+        .children(halves);
+    if cfg!(windows) {
+        // Level with the window's own buttons beside them, which are in the middle of the strip.
+        ends = ends.pb(TOP);
+    }
     let line = row()
         .key("thread-tab-line")
         .w_full()
@@ -279,12 +292,10 @@ pub fn strip(app: &App, cx: &mut Cx<App>) -> Option<El> {
         .gap(2.0)
         .items_center()
         .child(room)
-        .children(tools)
-        .children(panel)
-        .children(halves);
+        .child(ends);
     menu(app);
     carried(app);
-    let bar = row().w_full().h(TOP + TAB).pt(TOP).items_start().child(line);
+    let bar = row().w_full().h(HEIGHT).pt(TOP).items_start().child(line);
     // The first tab's foot meets the page after its rounded corner.
     Some(t3_sidebar_chrome::fit_bar(app, cx, "thread-tabs", [10.0, 12.0], bar))
 }

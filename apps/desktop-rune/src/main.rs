@@ -166,7 +166,13 @@ fn window(app: &App, cx: &mut Cx<App>) -> El {
     }
     let page = t3_thread_tabs::page(app, cx, main);
     let main = col().key("main").grow(1.0).min_w(0.0).h_full();
-    let window = window.child(main.children(t3_thread_tabs::strip(app, cx)).child(page));
+    let strip = t3_thread_tabs::strip(app, cx);
+    // Windows fills the title bar's whole height with its buttons, so they would hang into the page
+    // below the tabs, which are shorter than the headers of screens without them.
+    if cfg!(windows) && strip.is_some() {
+        cx.titlebar_height(t3_thread_tabs::HEIGHT * t3_desktop::scale(app));
+    }
+    let window = window.child(main.children(strip).child(page));
     app.compose(el().w_full().h_full().child(window), cx)
 }
 

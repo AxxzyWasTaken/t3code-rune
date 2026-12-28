@@ -206,11 +206,16 @@ fn interface_scale(app: &App) -> f32 {
     client::settings(app).font_size_interface as f32 / PLAIN_SIZE
 }
 
+/// How much larger than plain everything in the window is drawn.
+pub fn scale(app: &App) -> f32 {
+    factor(app.get::<Window>().zoom) * interface_scale(app)
+}
+
 /// Draws nothing. Zoom is set again on every frame, so it lives in the view. The last one set wins,
 /// so the interface size from the settings is part of this one.
 fn apply_zoom(app: &App, cx: &mut Cx<App>) -> El {
     let window = app.get::<Window>();
-    let k = factor(window.zoom) * interface_scale(app);
+    let k = scale(app);
     if k != 1.0 {
         cx.zoom(k);
         cx.set_titlebar(titlebar(k));
