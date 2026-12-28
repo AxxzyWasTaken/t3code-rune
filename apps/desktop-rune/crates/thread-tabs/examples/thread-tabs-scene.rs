@@ -152,6 +152,10 @@ mod tests {
     }
 
     fn start_at(size: (f32, f32)) -> Runtime<App> {
+        start_with(size, setup)
+    }
+
+    fn start_with(size: (f32, f32), init: fn(&mut App)) -> Runtime<App> {
         let window = |app: &App, cx: &mut Cx<App>| {
             let page = view(app, cx);
             app.compose(page, cx)
@@ -163,7 +167,7 @@ mod tests {
         let handle = scene.handle();
         let mut rt = scene.headless_runtime(size, Env::default());
         rt.state.handle = Some(handle);
-        setup(&mut rt.state);
+        init(&mut rt.state);
         let started = std::time::Instant::now();
         while rt.state.route == Route::Home
             || t3_model_picker::choice(&rt.state, &open(&rt)).blocked.is_some()
@@ -480,7 +484,13 @@ mod tests {
     #[test]
     fn the_panel_is_closed_by_the_button_that_opened_it_and_slides_out() {
         const BUTTON: &str = "rightPanel.toggle";
-        let mut rt = start();
+        // The live timeline's clock can request an instant redraw on the same frame as
+        // the click. Keep it out of the scene and split two drafts instead.
+        let mut rt = start_with((1440.0, 860.0), |app| {
+            app.fill(Slot::Timeline, |_, _| el());
+            setup(app);
+        });
+        command(&mut rt, "tabs.new");
         for split in [false, true] {
             if split {
                 command(&mut rt, "tabs.split");
@@ -489,12 +499,12 @@ mod tests {
             let button = place(&rt, BUTTON);
             rt.click(BUTTON);
             frames(&mut rt);
-            let panel = place(&rt, "right-panel");
             assert_eq!(place(&rt, BUTTON), button);
             // The panel has no second one.
             assert!(rt.find("panel-rightPanel.toggle").is_none());
             // Two clicks at once would be a double click.
             (0..40).for_each(|_| _ = rt.frame(0.016));
+            let panel = place(&rt, "right-panel");
             rt.click(BUTTON);
             (0..4).for_each(|_| _ = rt.frame(0.016));
             assert_eq!(place(&rt, BUTTON), button);
