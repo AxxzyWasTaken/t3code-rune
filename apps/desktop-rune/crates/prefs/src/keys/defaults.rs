@@ -128,8 +128,8 @@ pub const DEFAULTS: &[(&str, &str, &str)] = &[
 /// wins.
 pub const RUNE: &[(&str, &str, &str)] = &[("mod+shift+i", "thread.nextWaiting", "")];
 
-/// For the tabs above the conversation, which only this app has. They count while the tabs are
-/// on, and then come after every other rule.
+/// For the tabs above the conversation, which only this app has. They count in the main
+/// window, and come after every other rule.
 pub const TABS: &[(&str, &str, &str)] = &[
     ("mod+t", "tabs.new", "threadTabs && (isMac || !terminalFocus) && !rightPanelFocus"),
     ("mod+shift+t", "tabs.newIn", "threadTabs && !rightPanelFocus"),

@@ -61,10 +61,9 @@ pub fn register(app: &mut App) {
     footer::register(app);
 }
 
-/// What the sidebar and the tabs stand on. With tabs the page is a card on it.
+/// What the sidebar and the tabs stand on. In the main window the page is a card on it.
 pub fn ground(app: &App) -> Color {
-    let tabs = t3_prefs::client::settings(app).thread_tabs_enabled;
-    if tabs && app.window().is_none() { app.colors.frame() } else { app.colors.canvas }
+    if app.window().is_none() { app.colors.frame() } else { app.colors.canvas }
 }
 
 /// Above the list.

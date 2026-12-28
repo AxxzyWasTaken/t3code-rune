@@ -314,14 +314,18 @@ impl Scoped {
         about: &str,
         field: Field<ServerSettings, bool>,
     ) -> SettingsRow {
+        let control = self.toggle(app, id, field);
+        self.row(app, id, wire, field).description(t(app, about, &[])).control(control)
+    }
+
+    pub fn toggle(&self, app: &App, id: &str, field: Field<ServerSettings, bool>) -> El {
         let shown = self.shown(app, field);
         let scoped = self.clone();
-        let control = Toggle::new(format!("{id}-switch"), index::title(app, id), shown.value)
+        Toggle::new(format!("{id}-switch"), index::title(app, id), shown.value)
             .mixed(shown.mixed)
             .hide_label()
             .on_change(move |app, on, tx| scoped.set(app, tx, field, on))
-            .switch(app);
-        self.row(app, id, wire, field).description(t(app, about, &[])).control(control)
+            .switch(app)
     }
 }
 

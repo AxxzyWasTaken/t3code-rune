@@ -56,12 +56,22 @@ fn beta(app: &App) -> Vec<El> {
         );
         rows.push(nested(app, multiline));
     }
-    rows.push(device_switch(
-        app,
-        "thread-group-tint",
-        "Tint a thread group and its threads with the group's icon color.",
-        field!(sidebar_thread_group_tint),
-    ));
+    let groups = field!(ServerSettings, thread_groups_enabled);
+    rows.extend([
+        // The bundled server starts with these on and others with them off, so there is no one
+        // default for a reset to put back.
+        scoped
+            .row_if(app, "thread-groups", "threadGroupsEnabled", groups, false)
+            .description(say("In the sidebar, choose Add to group… or Move to group… (under Organize if shown). Forks and agent-started threads join automatically. Subagents stay separate."))
+            .control(scoped.toggle(app, "thread-groups", groups))
+            .build(app),
+        device_switch(
+            app,
+            "thread-group-tint",
+            "Tint a thread group and its threads with the group's icon color.",
+            field!(sidebar_thread_group_tint),
+        ),
+    ]);
     rows.extend(scoped.having(app, "botsEnabled").map(|scoped| {
         scoped
             .switch(app, "bots", "botsEnabled", "Keep long-lived agents with one job each, in the sidebar. A bot has its own thread, memory and files on this machine, and can run on a schedule. Turn it on for each machine.", field!(bots_enabled))
@@ -84,12 +94,6 @@ fn beta(app: &App) -> Vec<El> {
             "thread-popout-windows",
             "Open a thread in its own window, from its title or right-click menu.",
             field!(thread_popout_windows_enabled),
-        ),
-        device_switch(
-            app,
-            "thread-tabs",
-            "Open each thread in its own tab above the conversation.",
-            field!(thread_tabs_enabled),
         ),
         scoped
             .switch(app, "guest-links", "guestSharingEnabled", "Share a thread with a guest who watches it live in a browser and sends messages you approve. Needs T3 Connect: sign in and link this machine in Sharing & access. Turning it off stops every guest link.", field!(guest_sharing_enabled))

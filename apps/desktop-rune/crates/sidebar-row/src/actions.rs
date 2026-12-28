@@ -38,7 +38,7 @@ pub fn press(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     close_card(app);
     if mods.shift || mods.cmd {
         app.emit(tx, SelectThread { thread: thread.clone(), range: mods.shift });
-    } else if mods.alt && t3_prefs::client::settings(app).thread_tabs_enabled {
+    } else if mods.alt {
         app.emit(tx, OpenBeside(thread.clone()));
     } else {
         app.emit(tx, Navigate(Route::Thread(thread.clone())));
