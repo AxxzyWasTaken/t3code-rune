@@ -11,7 +11,7 @@ use t3_ui::{Icon, Popover, file_icon, font, icon, pull_request_mark, toggle};
 
 use crate::note::{Note, kind};
 use crate::preview::open_file;
-use crate::text::{FileKind, Reference, fenced, field, replace_references};
+use crate::text::{FileKind, Reference, close_addresses, fenced, field, replace_references};
 use crate::viewer::{Media, open_media, thumbnail};
 
 /// The address a chip has inside the markdown, followed by its number.
@@ -136,7 +136,7 @@ pub(crate) fn prepare(note: &Note, gallery: &[Media]) -> (String, Vec<Chip>, Vec
         add(found)
     };
     let markdown = with_secrets(note.app, markdown, &mut other);
-    let markdown = with_skills(note, markdown, other);
+    let markdown = close_addresses(with_skills(note, markdown, other));
     for (chip, record) in chips.iter().zip(records) {
         if matches!(chip.press, Press::Details) {
             Popover::new(&chip.key).label(&chip.label).width(400.0).build_beside(

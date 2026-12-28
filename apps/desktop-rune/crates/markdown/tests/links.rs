@@ -43,3 +43,25 @@ fn pull_request_in_a_table_opens_the_panel_or_system_browser() {
         }
     }
 }
+
+#[test]
+fn words_without_a_space_after_a_link_stay_out_of_it() {
+    let mut app = App::default();
+    t3_markdown::register(&mut app);
+    app.insert("看**https://a.dev/b**这里有，表格 *https://a.dev/c*这里".to_owned());
+    let mut rt = Runtime::new(
+        app,
+        |app, cx| t3_markdown::markdown(app, cx, "message", app.get::<String>(), false, None),
+        (600.0, 100.0),
+        Env::default(),
+    );
+    rt.frame(0.0);
+    let elements = rt.elements();
+    let texts = elements.iter().filter(|el| el.role == "text");
+    let drawn: String = texts.filter_map(|el| el.text.as_deref()).collect();
+    let drawn: String = drawn.chars().filter(|c| c.is_alphanumeric() || c.is_ascii()).collect();
+    assert_eq!(drawn, "看https://a.dev/b这里有表格 https://a.dev/c这里");
+    let links = elements.iter().filter(|el| el.role == "link");
+    let links: Vec<_> = links.filter_map(|el| el.label.clone()).collect();
+    assert_eq!(links, ["https://a.dev/b", "https://a.dev/c"]);
+}
