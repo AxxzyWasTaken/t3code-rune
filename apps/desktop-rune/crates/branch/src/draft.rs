@@ -298,8 +298,16 @@ fn relocate(
             draft.start_from_origin = before.start_from_origin;
             draft.explicit = true;
         });
-        if let Some(branch) = before.branch.filter(|_| before.mode == Mode::Worktree) {
-            checkout::carry_base(app, tx, &to, branch);
+        if let Some(name) = before.branch.filter(|_| before.mode == Mode::Worktree) {
+            // Only strip a remote prefix if Git identified the source ref as remote.
+            let source = app
+                .get::<Store>()
+                .project(&from.environment, &before.project)
+                .and_then(|project| checkout::get(app, &from.environment, &project.workspace_root))
+                .and_then(|checkout| checkout.find(&name))
+                .cloned()
+                .unwrap_or_else(|| logic::Ref { name, ..Default::default() });
+            checkout::carry_base(app, tx, &to, source);
         }
     }
     if app.route == Route::Thread(from.clone()) && *from != to {

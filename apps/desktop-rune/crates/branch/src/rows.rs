@@ -398,7 +398,7 @@ mod tests {
     use super::*;
 
     /// Connects to a stand-in that never answers. What the machine has comes from the fixtures.
-    fn connect(app: &mut App, id: &str, projects: Value) {
+    fn connect(app: &mut App, id: &str) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("ws://{}/ws", listener.local_addr().unwrap());
         std::thread::spawn(move || {
@@ -409,7 +409,7 @@ mod tests {
         let (http_base, access_token) = (String::new(), String::new());
         let machine = Environment { label: id.into(), http_base, access_token, client };
         app.environments.insert(id.into(), machine);
-        fill_machine(app, id, projects);
+        app.emit(&mut Tx::default(), intent::Connected(id.into()));
     }
 
     #[test]
@@ -426,7 +426,8 @@ mod tests {
         let atlas =
             json!({ "canonicalKey": "github.com/acme/atlas", "locator": { "remoteUrl": url } });
         let here = json!([project("atlas", atlas.clone()), project("notes", Value::Null)]);
-        connect(&mut app, "home", here);
+        connect(&mut app, "home");
+        fill_machine(&mut app, "home", here);
         let thread = |id: &str| ThreadRef { environment: "home".into(), thread: id.into() };
         let (on_atlas, on_notes) = (thread("one"), thread("two"));
         draft::begin_draft(&mut app, &mut Tx::default(), &on_atlas, "atlas".into());
@@ -437,7 +438,9 @@ mod tests {
         };
         assert_eq!(labels(&app, &on_atlas), ["home"]);
 
-        connect(&mut app, "new", json!([]));
+        connect(&mut app, "new");
+        assert_eq!(labels(&app, &on_atlas), ["home"]);
+        fill_machine(&mut app, "new", json!([]));
         assert_eq!(labels(&app, &on_atlas), ["home", "Add to another machine"]);
         assert_eq!(place::machines_to_add(&app, &on_atlas), [&EnvironmentId::from("new")]);
         // There is nothing to clone it from.

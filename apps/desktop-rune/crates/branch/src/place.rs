@@ -184,7 +184,9 @@ pub fn machines_to_add<'a>(app: &'a App, thread: &ThreadRef) -> Vec<&'a Environm
     }
     let having: Vec<_> = machines(app, &place).into_iter().map(|(id, _)| id).collect();
     let store = app.get::<Store>();
-    let is_without = |id: &&EnvironmentId| store.shell(id).is_some() && !having.contains(id);
+    let is_without = |id: &&EnvironmentId| {
+        store.shell(id).is_some_and(|shell| shell.is_loaded()) && !having.contains(id)
+    };
     let mut found: Vec<_> = app.environments.keys().filter(is_without).collect();
     found.sort_by_cached_key(|id| (machine_label(app, id).to_lowercase(), (*id).clone()));
     found

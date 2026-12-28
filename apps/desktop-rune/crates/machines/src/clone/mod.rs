@@ -58,6 +58,7 @@ struct Cloning {
     /// The other machine's clones, as it last told.
     clones: Vec<Value>,
     _follow: Option<Subscription>,
+    generation: u64,
     busy: bool,
     error: Option<String>,
     copies: Vec<Copy>,
@@ -189,6 +190,7 @@ fn ask(app: &mut App, tx: &mut Tx, thread: &ThreadRef, targets: Vec<(Environment
         picked: None,
         clones: Vec::new(),
         _follow: None,
+        generation: 0,
         busy: false,
         error: None,
         copies: Vec::new(),
@@ -237,19 +239,21 @@ fn retarget(app: &mut App, to: &str) {
 /// Learns what the machine it goes to can do, and follows the clones there.
 fn aim(app: &mut App, id: u64) {
     let Some(it) = cloning(app, id) else { return };
+    it.generation += 1;
+    let generation = it.generation;
     let (from, to) = (it.thread.environment.clone(), it.to.clone());
     let exact = [&from, &to].iter().all(|it| server::capability(app, it, "base64FileTransfer"));
     let follow = app.subscribe(&to, "subscribeProjectClones", json!({}), move |app, tx, event| {
+        // A previous subscription can still have callbacks queued after a target change.
+        let Some(it) = cloning(app, id).filter(|it| it.generation == generation) else { return };
         let StreamEvent::Values(mut events) = event else {
-            let lost = t!(app, "The connection to the other machine was lost.");
-            if cloning(app, id).is_some_and(|it| it.started.is_some()) {
+            if it.started.is_some() {
+                let lost = t!(app, "The connection to the other machine was lost.");
                 fail(app, tx, id, lost);
             }
             return;
         };
-        let (Some(it), Some(Value::Array(clones))) = (cloning(app, id), events.pop()) else {
-            return;
-        };
+        let Some(Value::Array(clones)) = events.pop() else { return };
         it.clones = clones;
         check(app, tx, id);
     });
