@@ -8,7 +8,7 @@ use t3_core::intent::Navigate;
 use t3_core::{App, Route, Split, ThreadRef, motion};
 use t3_prefs::{keys, t};
 use t3_store::Store;
-use t3_ui::{Button, ButtonSize, FieldSize, Icon, Menu, MenuItem, font, icon, input};
+use t3_ui::{Button, ButtonSize, FieldSize, Icon, Menu, MenuItem, font, input};
 
 use crate::reopen::closing;
 use crate::state::{Surface, Tabs};
@@ -60,14 +60,14 @@ pub fn bar(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, shown: &Tabs) -> El 
             app.run_command(id, tx);
         })
     };
+    let has_tabs = !shown.surfaces.is_empty();
     // A sheet covers the button above.
     let has_button = !crate::has_button_above(app) || frame::is_sheet(app, cx, shown);
-    let toggle = has_button.then(|| {
+    let toggle = (has_button && has_tabs).then(|| {
         let toggle = Button::icon(Icon::PanelRight, t(app, "Toggle right panel", &[]));
         command(toggle.pressed(true), "rightPanel.toggle").build(app)
     });
-    let strip = (!shown.surfaces.is_empty()).then(|| strip(app, cx, thread, shown));
-    let has_tabs = strip.is_some();
+    let strip = has_tabs.then(|| strip(app, cx, thread, shown));
     let scroll_by = |left: bool| {
         let step = (panel.strip.viewport * 0.75).max(120.0);
         let to = panel.strip.offset + if left { -step } else { step };
@@ -98,7 +98,11 @@ pub fn bar(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, shown: &Tabs) -> El 
         .gap(2.0)
         .items_center()
         .child(command(maximize, "rightPanel.toggleMaximized").build(app))
-        .children(toggle);
+        .children(toggle)
+        .children((!has_tabs).then(|| {
+            let close = Button::icon(Icon::X, t(app, "Dismiss panel", &[]));
+            command(close, "rightPanel.close").build(app)
+        }));
     let tabs = row()
         .key("panel-tabs")
         .grow(1.0)
@@ -166,26 +170,35 @@ fn tab(app: &App, owner: &ThreadRef, shown: &Tabs, surface: &Surface, id: &str) 
     let picked = app.get::<Shown>().selected.iter().any(|other| other == id);
     let title = titles::title(app, owner, surface);
     let ink = if active { c.text } else { c.text_muted };
+    let focused = active && crate::has_focus(app);
     let close_button = {
         let (owner, id) = (owner.clone(), id.to_owned());
-        row()
+        let label = if matches!(surface, Surface::PullRequest { .. }) {
+            t(app, "Close PR tab", &[])
+        } else {
+            t_close(app, &title)
+        };
+        let mut close = Button::icon(Icon::X, label)
             .key(format!("panel-tab-close-{id}"))
-            .absolute(-3.0, -3.0)
-            .size(20.0, 20.0)
-            .center()
-            .radius(6.0)
-            .group_opacity(0.0, 1.0)
-            .hover_fill(c.hover())
-            .role("button")
-            .label(t_close(app, &title))
-            .child(icon(Icon::X, 12.0).color(c.text))
-            .on_press(move |app: &mut App, tx: &mut Tx| close(app, tx, &owner, &id))
+            .size(ButtonSize::Micro)
+            .on_press(move |app, tx| close(app, tx, &owner, &id));
+        if focused && let Some(keys) = keys::label(app, "rightPanel.close") {
+            close = close.shortcut(keys);
+        }
+        let button = close.build(app).shrink_by(0.0);
+        if focused { button.fill(c.text.alpha(0.1)) } else { button }
     };
-    let lead = el()
-        .key("lead")
-        .size(14.0, 14.0)
-        .child(titles::mark(app, owner, surface, 14.0).group_opacity(1.0, 0.0))
-        .child(close_button);
+    let mark = titles::mark(app, owner, surface, 14.0);
+    let lead = el().key("lead").size(14.0, 14.0).shrink_by(0.0);
+    let (lead, end) = if active {
+        (lead.child(mark), Some(close_button))
+    } else {
+        (
+            lead.child(mark.group_opacity(1.0, 0.0))
+                .child(close_button.absolute(-3.0, -3.0).group_opacity(0.0, 1.0)),
+            None,
+        )
+    };
     let on_press = {
         let (owner, id) = (owner.clone(), id.to_owned());
         move |app: &mut App, tx: &mut Tx| {
@@ -211,7 +224,7 @@ fn tab(app: &App, owner: &ThreadRef, shown: &Tabs, surface: &Surface, id: &str) 
         .h(28.0)
         .max_w(168.0)
         .pl(8.0)
-        .pr(10.0)
+        .pr(if active { 4.0 } else { 10.0 })
         .gap(6.0)
         .items_center()
         .radius(8.0)
@@ -236,7 +249,13 @@ fn tab(app: &App, owner: &ThreadRef, shown: &Tabs, surface: &Surface, id: &str) 
         tab
     };
     let tab = if active {
-        tab.child(t3_ui::motion::selection(app, &storage_key(owner), 8.0))
+        let selection = t3_ui::motion::selection(app, &storage_key(owner), 8.0);
+        let selection = if focused {
+            selection.border(1.0, c.accent.alpha(0.55))
+        } else {
+            selection.fill(c.row_highlight)
+        };
+        tab.child(selection)
     } else {
         tab.hover_fill(c.hover())
     };
@@ -254,7 +273,8 @@ fn tab(app: &App, owner: &ThreadRef, shown: &Tabs, surface: &Surface, id: &str) 
                 .min_w(0.0)
                 .help_when_truncated(title),
         )
-        .children(dot.map(|color| t3_ui::status_dot(color, 6.0).key("dot")));
+        .children(dot.map(|color| t3_ui::status_dot(color, 6.0).key("dot")))
+        .children(end);
     let menu_key = format!("panel-tab-menu-{id}");
     t3_ui::context_menu(app, &menu_key, tab, |menu| tab_menu(app, owner, shown, surface, id, menu))
 }
@@ -358,6 +378,9 @@ fn close(app: &mut App, tx: &mut Tx, owner: &ThreadRef, id: &str) {
 
 /// Closes the tabs picked with shift, or the active one when there are none.
 pub fn close_picked(app: &mut App, tx: &mut Tx, owner: &ThreadRef) {
+    if crate::tabs(app, owner).is_some_and(|tabs| tabs.open && tabs.active().is_none()) {
+        return crate::toggle(app, tx, owner);
+    }
     let picked = std::mem::take(&mut app.get_mut::<Shown>().selected);
     closing(app, tx, owner, |tabs| {
         if !tabs.open {

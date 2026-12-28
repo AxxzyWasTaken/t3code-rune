@@ -135,8 +135,9 @@ pub fn page(app: &App, cx: &mut Cx<App>, main: El) -> El {
         .gap(GAP)
         .on_resize(move |app, size, done, _| set_share(app, size / room, done))
         .build(app);
-    let own = card(app, own, true)
-        .child(bar(app, here, true))
+    let panel_focused = t3_right_panel::has_focus(app);
+    let own = card(app, own, !panel_focused)
+        .child(bar(app, here, !panel_focused))
         .child(body(main))
         .children(offers(app, here));
     let to = other.clone();
@@ -155,7 +156,7 @@ pub fn page(app: &App, cx: &mut Cx<App>, main: El) -> El {
     let page = page.child(second.grow(1.0)).children(target);
     let Some(drawer) = drawer else { return around(page) };
     // Over a conversation that is fading out where the panel already was.
-    let panel = card(app, drawer.view, false).paint_order(1);
+    let panel = card(app, drawer.view, panel_focused).paint_order(1);
     if drawer.maximized {
         let panel = panel.absolute(GAP, GAP).size(width - 2.0 * GAP, height - 2.0 * GAP);
         return around(page.child(panel));

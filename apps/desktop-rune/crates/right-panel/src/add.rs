@@ -93,7 +93,7 @@ fn choose(app: &mut App, tx: &mut Tx, thread: &ThreadRef, surface: Surface) {
     match surface {
         Surface::Terminal => t3_terminal::new_in_panel(app, tx, thread),
         Surface::Browser => t3_preview::start_tab(app, tx, thread, None),
-        _ => {}
+        _ => tx.focus_when_shown(tabs::tab_key(&surface.id()), false),
     }
     show(app, tx, thread, surface);
 }
@@ -129,7 +129,7 @@ pub fn launcher(app: &App, thread: &ThreadRef) -> El {
             .center()
             .padding(16.0)
             .gap(12.0)
-            .child(text(t(app, "Open a surface", &[])).font(font::HEADING).color(app.colors.text))
+            .child(text(t(app, "Open in panel", &[])).font(font::HEADING).color(app.colors.text))
             .child(list(app, thread, false)),
     )
 }

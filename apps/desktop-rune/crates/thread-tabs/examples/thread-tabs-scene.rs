@@ -153,7 +153,10 @@ mod tests {
             let page = view(app, cx);
             app.compose(page, cx)
         };
-        let scene = rune::App::new(AppSpec::new("Tabs", size, App::default, window));
+        let scene = rune::App::new(AppSpec::new("Tabs", size, App::default, window))
+            .on_key_capture(|app: &mut App, key: &KeyEvent, tx: &mut Tx| {
+                app.on_key.is_some_and(|f| f(app, key, tx))
+            });
         let handle = scene.handle();
         let mut rt = scene.headless_runtime(size, Env::default());
         rt.state.handle = Some(handle);
@@ -277,6 +280,81 @@ mod tests {
         place(rt, &format!("pane-{}-{}", thread.environment, thread.thread))
     }
 
+    fn close_shortcut(rt: &mut Runtime<App>) {
+        rt.set_key_platform(rune::KeyPlatform::Mac);
+        let mods = Mods { cmd: true, ..Mods::NONE };
+        let key = KeyEvent { key: Key::Command('w'), mods };
+        rt.key(key.clone());
+        rt.key_up(key);
+        frames(rt);
+    }
+
+    #[test]
+    fn closing_a_pr_goes_back_to_the_same_composer_even_in_a_split() {
+        let mut rt = start();
+        let left = open(&rt);
+        command(&mut rt, "tabs.split");
+        let right = open(&rt);
+        tap(&mut rt, Key::Text("draft".into()));
+        tap(&mut rt, Key::Left);
+        rt.update(|app, tx| open_pull(app, tx, &left));
+        frames(&mut rt);
+        close_shortcut(&mut rt);
+        assert_eq!(open(&rt), right);
+        assert_eq!(Split::thread(&rt.state), Some(&left));
+        assert!(rt.find("right-panel").is_none());
+        assert!(!t3_right_panel::has_focus(&rt.state));
+        rt.update(|_, tx| assert!(tx.text_focused()));
+        tap(&mut rt, Key::Text("!".into()));
+        assert_eq!(t3_composer::text(&rt.state, &right), "draf!t");
+    }
+
+    #[test]
+    fn a_question_in_the_opening_thread_does_not_take_focus_from_its_pr() {
+        let mut rt = start();
+        let here = ThreadRef { thread: "asking".into(), ..open(&rt) };
+        rt.update(|app, tx| {
+            app.emit(tx, intent::Navigate(Route::Thread(here.clone())));
+            open_pull(app, tx, &here);
+        });
+        frames(&mut rt);
+        assert!(t3_prefs::keys::label(&rt.state, "rightPanel.close").is_some());
+        close_shortcut(&mut rt);
+        assert_eq!(open(&rt), here);
+        assert!(rt.find("right-panel").is_none());
+
+        command(&mut rt, "rightPanel.toggle");
+        close_shortcut(&mut rt);
+        assert!(rt.find("right-panel").is_none());
+        assert_eq!(open(&rt), here);
+    }
+
+    #[test]
+    fn clicking_the_pr_body_then_closing_stays_in_the_panel_until_its_last_tab() {
+        let mut rt = start();
+        let here = open(&rt);
+        command(&mut rt, "rightPanel.toggle");
+        rt.click("panel-open-F");
+        frames(&mut rt);
+        assert!(t3_right_panel::has_focus(&rt.state));
+        rt.update(|app, tx| open_pull(app, tx, &here));
+        frames(&mut rt);
+        rt.update(|app, tx| t3_composer::focus(app, tx, &here));
+        frames(&mut rt);
+        assert!(!t3_right_panel::has_focus(&rt.state));
+        let [x, y, w, h] = place(&rt, "right-panel");
+        rt.pointer_down(x + w / 2.0, y + h * 0.7);
+        rt.pointer_up(x + w / 2.0, y + h * 0.7);
+        frames(&mut rt);
+        close_shortcut(&mut rt);
+        assert_eq!(open(&rt), here);
+        assert!(rt.find("panel-tab-files").is_some());
+        assert!(t3_right_panel::has_focus(&rt.state));
+        close_shortcut(&mut rt);
+        assert!(rt.find("right-panel").is_none());
+        assert_eq!(open(&rt), here);
+    }
+
     #[test]
     fn a_pull_request_docks_beside_both_halves_and_stays_while_either_is_used() {
         let mut rt = start();
@@ -319,6 +397,11 @@ mod tests {
         // It covers the button in the bar.
         assert!(rt.find("panel-rightPanel.toggle").is_some());
         assert_eq!([pane(&rt, &left), pane(&rt, &right)], before);
+        rt.click(&format!("panel-tab-close-pull:{}:{}", left.environment, pull::URL));
+        frames(&mut rt);
+        assert!(rt.find("right-panel-dialog-dialog").is_none());
+        assert_eq!(open(&rt), right);
+        assert_eq!(Split::thread(&rt.state), Some(&left));
     }
 
     #[test]

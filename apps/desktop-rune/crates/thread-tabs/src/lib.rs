@@ -108,7 +108,9 @@ pub fn register(app: &mut App) {
     app.command("tabs.newIn", t3_palette::open_new_tab_in);
     app.command("tabs.close", |app, tx| {
         // Holding the key would otherwise close them all.
-        if let Some(thread) = focused(app, tx).filter(|_| !tx.key_repeat()) {
+        if !tx.focus_within("sidebar")
+            && let Some(thread) = focused(app, tx).filter(|_| !tx.key_repeat())
+        {
             close(app, tx, &[thread]);
         }
     });

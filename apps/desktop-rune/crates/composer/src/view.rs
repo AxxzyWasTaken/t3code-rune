@@ -107,8 +107,10 @@ fn base_frame(thread: &ThreadRef) -> El {
 fn frame(thread: &ThreadRef) -> El {
     let shown = thread.clone();
     base_frame(thread).on_mount(move |app: &mut App, tx: &mut Tx| {
-        // Two come at once in a split view, and the page's own has the cursor.
-        if t3_core::Split::thread(app) != Some(&shown) {
+        // A PR opened with the thread may have already taken focus.
+        if t3_core::Split::thread(app) != Some(&shown)
+            && !(tx.focus_within(keys::RIGHT_PANEL) && current(app).as_ref() == Some(&shown))
+        {
             crate::focus(app, tx, &shown);
         }
     })
