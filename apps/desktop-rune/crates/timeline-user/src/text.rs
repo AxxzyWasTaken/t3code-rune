@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 
+use pulldown_cmark::{Event, Options, Parser, Tag};
 use serde_json::Value;
 use t3_store::{Actor, Attachment, Id, Status, UserMessage};
 
@@ -227,36 +228,40 @@ pub fn fenced(text: &str) -> Vec<Range<usize>> {
 }
 
 /// Makes a link of each address that Chinese, Japanese or Korean words follow without a space. The
-/// renderer would take those for a part of it.
+/// renderer would take those for a part of it. Code, HTML and links stay as written.
 pub fn close_addresses(text: String) -> String {
     if text.is_ascii() || !text.contains("://") {
         return text;
     }
-    let fences = fenced(&text);
+    let as_written: Vec<_> = Parser::new_ext(&text, Options::ENABLE_TABLES)
+        .into_offset_iter()
+        .filter(|(event, _)| {
+            matches!(
+                event,
+                Event::Code(_)
+                    | Event::Html(_)
+                    | Event::InlineHtml(_)
+                    | Event::Start(Tag::CodeBlock(_) | Tag::Link { .. } | Tag::Image { .. })
+            )
+        })
+        .map(|(_, range)| range)
+        .collect();
     let mut out = String::with_capacity(text.len());
-    let (mut at, mut code) = (0, false);
-    while let Some(c) = text[at..].chars().next() {
-        if let Some(fence) = fences.iter().find(|fence| fence.start == at) {
-            out.push_str(&text[fence.clone()]);
-            at = fence.end;
+    let mut from = 0;
+    for (at, _) in text.match_indices("http") {
+        let (before, rest) = text.split_at(at);
+        let is_address = rest.starts_with("http://") || rest.starts_with("https://");
+        if at < from
+            || !is_address
+            || before.ends_with(|c: char| c.is_ascii_alphanumeric())
+            || as_written.iter().any(|range| range.contains(&at))
+        {
             continue;
         }
-        let (before, rest) = text.split_at(at);
-        if c == '`' {
-            code = !code && rest[1..].contains('`');
-        }
-        let line = &before[before.rfind('\n').map_or(0, |end| end + 1)..];
-        let is_indented = line.starts_with("    ") || line.starts_with('\t');
-        let is_bare = (rest.starts_with("http://") || rest.starts_with("https://"))
-            && !(code || is_indented)
-            && !before.ends_with(|c: char| c.is_ascii_alphanumeric() || matches!(c, '<' | '['))
-            && !before.ends_with("](");
-        let link = if is_bare { t3_markdown::push_address(&mut out, rest) } else { None };
-        at += link.unwrap_or_else(|| {
-            out.push(c);
-            c.len_utf8()
-        });
+        out.push_str(&text[from..at]);
+        from = at + t3_markdown::push_address(&mut out, rest).unwrap_or(0);
     }
+    out.push_str(&text[from..]);
     out
 }
 

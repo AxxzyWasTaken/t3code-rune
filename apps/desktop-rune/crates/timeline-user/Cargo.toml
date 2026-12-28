@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+pulldown-cmark = { version = "0.13", default-features = false }
 rune = { workspace = true }
 rune-kit = { workspace = true }
 serde = { workspace = true }
