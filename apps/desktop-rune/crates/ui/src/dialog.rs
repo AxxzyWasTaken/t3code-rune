@@ -1,11 +1,12 @@
 use std::rc::Rc;
 
 use rune::{Cx, El, ScrollSpec, Side, Transition, Tx, col, el, row, text};
-use rune_kit::{ScrollBar, ScrollBarStyle, headless};
+use rune_kit::headless;
 use t3_core::App;
 
 use crate::button::{Button, ButtonKind, ButtonSize, Handler};
 use crate::icons::Icon;
+use crate::layout::scroll_bar;
 use crate::menu::surface;
 use crate::state::{Ui, close, gather, is_open, show};
 use crate::{font, motion};
@@ -181,10 +182,9 @@ impl Dialog {
                 body = body.grow(1.0);
             }
             if let Some(limit) = self.body_limit {
-                let style = ScrollBarStyle::from_kit(&app.kit).inside().always_visible();
-                body = body.max_h(limit).scroll_bar_styled(style);
+                body = body.max_h(limit);
             }
-            panel = panel.child(body);
+            panel = panel.child(scroll_bar(app, body));
         }
         if !self.footer.is_empty() || self.footer_lead.is_some() {
             let footer = row()
@@ -352,9 +352,10 @@ impl Sheet {
             .fill(c.overlay)
             .border_sides(edge, c.overlay_border)
             .child(header(app, &self.title, self.description.as_deref()))
-            .child(
+            .child(scroll_bar(
+                app,
                 col().key("body").grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(content),
-            )
+            ))
             .children(self.footer.map(|footer| {
                 row()
                     .w_full()

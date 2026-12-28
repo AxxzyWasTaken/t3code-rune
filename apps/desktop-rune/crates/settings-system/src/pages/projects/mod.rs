@@ -253,6 +253,7 @@ fn listed(app: &App, group: &ProjectGroup, all: &[ProjectGroup]) -> El {
             move |app, tx| checkouts::ask_to_remove(app, tx, &chosen)
         });
     let key = group.key.clone();
+    let details = scope::project_details(app, group, all, true);
     let open = row()
         .key(format!("open:{}", group.key))
         .grow(1.0)
@@ -263,7 +264,8 @@ fn listed(app: &App, group: &ProjectGroup, all: &[ProjectGroup]) -> El {
         .items_center()
         .radius(8.0)
         .role("button")
-        .label(group.title.clone())
+        // Two projects can share a name, and only the path tells them apart.
+        .label(format!("{} {details}", group.title))
         .focusable(true)
         .press_on_return()
         .cursor(rune::Cursor::Pointer)
@@ -273,16 +275,9 @@ fn listed(app: &App, group: &ProjectGroup, all: &[ProjectGroup]) -> El {
             let selection = scope::selection(app).with_project(Some(key.clone()));
             scope::select(app, tx, selection);
         })
-        .child(chrome::group_icon(app, group, 16.0))
+        .child(chrome::group_icon(app, group, 16.0).a11y_hidden())
         .child(text(group.title.clone()).font(font::BODY).color(c.text).truncate().shrink())
-        .child(
-            text(scope::project_details(app, group, all, true))
-                .grow(1.0)
-                .w(0.0)
-                .font(font::SMALL)
-                .color(c.text_muted)
-                .truncate(),
-        );
+        .child(text(details).grow(1.0).w(0.0).font(font::SMALL).color(c.text_muted).truncate());
     let line = row()
         .key(format!("project:{}", group.key))
         .w_full()
