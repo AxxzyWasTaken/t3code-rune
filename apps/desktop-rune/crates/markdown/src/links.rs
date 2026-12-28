@@ -155,29 +155,37 @@ pub fn end_before_words(text: &str) -> Option<usize> {
     (words && whole).then_some(address.len())
 }
 
-/// Marks where such addresses end in Markdown that goes to the renderer as it was written.
-pub fn close_addresses(text: String) -> String {
-    if text.is_ascii() {
-        return text;
+/// Writes the address `rest` starts with as a link of its own when words follow it without a space.
+/// Returns how much of `rest` that took.
+pub fn push_address(out: &mut String, rest: &str) -> Option<usize> {
+    let (address, after) = rest.split_at(end_before_words(rest)?);
+    Some(address.len() + push_between(out, &format!("<{address}>"), after))
+}
+
+/// Writes a link, and what of `after` belongs with it. Asterisks between a letter and the
+/// punctuation a link starts and ends with would not count as bold, so such a letter is written as
+/// its character code, which does count as punctuation.
+pub fn push_between(out: &mut String, link: &str, after: &str) -> usize {
+    let code = |c: char| format!("&#{};", c as u32);
+    let before = out.trim_end_matches('*');
+    let letter = before.chars().next_back().filter(|c| c.is_alphanumeric());
+    if let Some(letter) = letter.filter(|_| before.len() < out.len()) {
+        let marks = out.split_off(before.len());
+        out.pop();
+        out.push_str(&code(letter));
+        out.push_str(&marks);
     }
-    let mut out = String::with_capacity(text.len());
-    let (mut at, mut code) = (0, false);
-    while let Some(c) = text[at..].chars().next() {
-        let (before, rest) = text.split_at(at);
-        code ^= c == '`';
-        let bare = !code
-            && (rest.starts_with("http://") || rest.starts_with("https://"))
-            && !before.ends_with(|c: char| c.is_ascii_alphanumeric() || matches!(c, '<' | '['))
-            && !before.ends_with("](");
-        if let Some(end) = bare.then(|| end_before_words(rest)).flatten() {
-            out.extend(["<", &rest[..end], ">"]);
-            at += end;
-        } else {
-            out.push(c);
-            at += c.len_utf8();
+    out.push_str(link);
+    let words = after.trim_start_matches('*');
+    let marks = after.len() - words.len();
+    out.push_str(&after[..marks]);
+    match words.chars().next().filter(|c| marks > 0 && is_cjk(*c)) {
+        Some(letter) => {
+            out.push_str(&code(letter));
+            marks + letter.len_utf8()
         }
+        None => marks,
     }
-    out
 }
 
 /// Whether a click may leave the app for this address. Scripts and unknown schemes never may.
@@ -380,22 +388,23 @@ mod tests {
 
     #[test]
     fn an_address_ends_where_words_without_a_space_follow() {
-        let closed = |text: &str| close_addresses(text.to_owned());
-        for (text, expected) in [
-            ("https://a.dev/b这里有，表格", "<https://a.dev/b>这里有，表格"),
-            ("看https://a.dev/b?c=1を見て", "看<https://a.dev/b?c=1>を見て"),
-            ("(https://a.dev/x_(y))에서", "(<https://a.dev/x_(y)>)에서"),
-            ("**https://a.dev/**这里", "**<https://a.dev/>**这里"),
+        for (text, address) in [
+            ("https://a.dev/b这里有，表格", "https://a.dev/b"),
+            ("https://a.dev/b?c=1を見て", "https://a.dev/b?c=1"),
+            ("https://a.dev/x_(y))에서", "https://a.dev/x_(y)"),
+            ("https://a.dev/**这里", "https://a.dev/"),
         ] {
-            assert_eq!(closed(text), expected);
+            assert_eq!(end_before_words(text), Some(address.len()), "{text}");
         }
         for text in [
-            "https://zh.wikipedia.org/wiki/中文 https://ja.wikipedia.org/wiki/ジョン・レノン",
-            "https://例子.com/a https://a.dev/?q=中文 https://a.dev/b，这里",
-            "https://a.dev/b 这里 [这](https://a.dev/b这) <https://a.dev/b这>",
-            "`curl https://a.dev/b这里`\n```\nhttps://a.dev/b这里\n```",
+            "https://zh.wikipedia.org/wiki/中文",
+            "https://ja.wikipedia.org/wiki/ジョン・レノン",
+            "https://例子.com/a",
+            "https://a.dev/?q=中文",
+            "https://a.dev/b，这里",
+            "https://a.dev/b 这里",
         ] {
-            assert_eq!(closed(text), text);
+            assert_eq!(end_before_words(text), None, "{text}");
         }
     }
 

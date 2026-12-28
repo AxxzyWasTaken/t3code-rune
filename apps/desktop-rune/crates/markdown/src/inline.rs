@@ -460,10 +460,12 @@ impl Writer<'_, '_> {
             word = &word[..word.len() - 1];
         }
         if let Some(thread) = links::thread_link(word) {
-            self.thread(thread, "", out);
-        } else if end.is_some() && word.starts_with("http") {
-            out.extend(["<", word, ">"]);
+            let mut link = String::new();
+            self.thread(thread, "", &mut link);
+            return Some(word.len() + links::push_between(out, &link, &rest[word.len()..]));
+        } else if let Some(length) = links::push_address(out, rest) {
             self.host(word);
+            return Some(length);
         } else {
             out.push_str(word);
             if !growing {

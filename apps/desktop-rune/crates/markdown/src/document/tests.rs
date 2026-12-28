@@ -156,7 +156,7 @@ fn links_end_where_words_without_a_space_follow() {
     let thread = "https://app.t3.codes/threads/e/t";
     let shown = "[Thread](<t3-thread-at:e#t>)";
     reads(&format!("{thread}这里有，表格"), &format!("{shown}这里有，表格"));
-    reads(&format!("看{thread}，**{thread}**这里"), &format!("看{shown}，**{shown}**这里"));
+    reads(&format!("看**{thread}**这里"), &format!("&#30475;**{shown}**&#36825;里"));
     reads(
         "看https://a.dev/b这里 https://a.dev/wiki/中文",
         "看<https://a.dev/b>这里 https://a.dev/wiki/中文",

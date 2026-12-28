@@ -226,6 +226,40 @@ pub fn fenced(text: &str) -> Vec<Range<usize>> {
     found
 }
 
+/// Makes a link of each address that Chinese, Japanese or Korean words follow without a space. The
+/// renderer would take those for a part of it.
+pub fn close_addresses(text: String) -> String {
+    if text.is_ascii() || !text.contains("://") {
+        return text;
+    }
+    let fences = fenced(&text);
+    let mut out = String::with_capacity(text.len());
+    let (mut at, mut code) = (0, false);
+    while let Some(c) = text[at..].chars().next() {
+        if let Some(fence) = fences.iter().find(|fence| fence.start == at) {
+            out.push_str(&text[fence.clone()]);
+            at = fence.end;
+            continue;
+        }
+        let (before, rest) = text.split_at(at);
+        if c == '`' {
+            code = !code && rest[1..].contains('`');
+        }
+        let line = &before[before.rfind('\n').map_or(0, |end| end + 1)..];
+        let is_indented = line.starts_with("    ") || line.starts_with('\t');
+        let is_bare = (rest.starts_with("http://") || rest.starts_with("https://"))
+            && !(code || is_indented)
+            && !before.ends_with(|c: char| c.is_ascii_alphanumeric() || matches!(c, '<' | '['))
+            && !before.ends_with("](");
+        let link = if is_bare { t3_markdown::push_address(&mut out, rest) } else { None };
+        at += link.unwrap_or_else(|| {
+            out.push(c);
+            c.len_utf8()
+        });
+    }
+    out
+}
+
 /// `text` with every reference swapped for what `with` returns.
 pub fn replace_references(text: &str, mut with: impl FnMut(&Reference) -> String) -> String {
     let mut out = String::with_capacity(text.len());
