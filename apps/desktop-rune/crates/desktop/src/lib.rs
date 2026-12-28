@@ -32,7 +32,9 @@ pub use updates::{
     UpdateChanged, UpdateStatus, Updates, check as check_for_updates, install as install_update,
     prepare as prepare_update, release_notes, review as review_update, updates,
 };
-pub use window::{NAME, initial_size, is_focused, reset_zoom, set_taskbar, zoom_in, zoom_out};
+pub use window::{
+    NAME, initial_size, is_focused, reset_zoom, scale, set_taskbar, zoom_in, zoom_out,
+};
 
 /// One of the app's windows came to the front.
 pub struct WindowFocused;

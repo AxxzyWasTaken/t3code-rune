@@ -26,6 +26,7 @@ const ROOM: &str = "thread-tab-room";
 /// The tabs' middle is level with the window's own buttons and the one that hides the sidebar.
 const TOP: f32 = 9.0;
 const TAB: f32 = 34.0;
+pub const HEIGHT: f32 = TOP + TAB;
 /// From the edge of a tab to its fill.
 const INSET: f32 = 3.0;
 const FILL: f32 = TAB - 2.0 * INSET;
@@ -284,7 +285,7 @@ pub fn strip(app: &App, cx: &mut Cx<App>) -> Option<El> {
         .children(halves);
     menu(app);
     carried(app);
-    let bar = row().w_full().h(TOP + TAB).pt(TOP).items_start().child(line);
+    let bar = row().w_full().h(HEIGHT).pt(TOP).items_start().child(line);
     // The first tab's foot meets the page after its rounded corner.
     Some(t3_sidebar_chrome::fit_bar(app, cx, "thread-tabs", [10.0, 12.0], bar))
 }
