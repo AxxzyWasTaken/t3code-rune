@@ -152,6 +152,26 @@ fn a_growing_message_only_grows() {
 }
 
 #[test]
+fn links_end_where_words_without_a_space_follow() {
+    let thread = "https://app.t3.codes/threads/e/t";
+    let shown = "[Thread](<t3-thread-at:e#t>)";
+    reads(&format!("{thread}这里有，表格"), &format!("{shown}这里有，表格"));
+    reads(&format!("看{thread}，**{thread}**这里"), &format!("看{shown}，**{shown}**这里"));
+    reads(
+        "看https://a.dev/b这里 https://a.dev/wiki/中文",
+        "看<https://a.dev/b>这里 https://a.dev/wiki/中文",
+    );
+
+    let text = "看https://a.dev/b这里有";
+    let mut doc = Doc::default();
+    for (at, c) in text.char_indices() {
+        doc.update(&text[..at + c.len_utf8()], true, &rules(false), 0);
+    }
+    doc.update(text, false, &rules(false), 0);
+    assert_eq!(written(&doc.parts), written(&read(text, false).parts));
+}
+
+#[test]
 fn a_long_message_is_cut_where_nothing_carries_over() {
     let item = format!("- {}\n\n  more\n\n", "word ".repeat(300));
     let code = format!("```\n{}\n\nlet x\n```\n\n", "x".repeat(1500));

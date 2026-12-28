@@ -136,7 +136,7 @@ pub(crate) fn prepare(note: &Note, gallery: &[Media]) -> (String, Vec<Chip>, Vec
         add(found)
     };
     let markdown = with_secrets(note.app, markdown, &mut other);
-    let markdown = with_skills(note, markdown, other);
+    let markdown = t3_markdown::close_addresses(with_skills(note, markdown, other));
     for (chip, record) in chips.iter().zip(records) {
         if matches!(chip.press, Press::Details) {
             Popover::new(&chip.key).label(&chip.label).width(400.0).build_beside(

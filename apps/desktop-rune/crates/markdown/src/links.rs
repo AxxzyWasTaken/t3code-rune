@@ -124,6 +124,62 @@ pub fn is_thread_scheme(text: &str) -> bool {
     text.starts_with("t3-thread://") || text.starts_with(HOSTED_THREADS)
 }
 
+/// A letter of Chinese, Japanese or Korean, not their punctuation.
+fn is_cjk(c: char) -> bool {
+    matches!(c,
+        '\u{1100}'..='\u{11ff}'
+            | '\u{3005}'..='\u{3007}'
+            | '\u{3040}'..='\u{30ff}'
+            | '\u{3130}'..='\u{318f}'
+            | '\u{3400}'..='\u{4dbf}'
+            | '\u{4e00}'..='\u{9fff}'
+            | '\u{ac00}'..='\u{d7af}'
+            | '\u{f900}'..='\u{faff}'
+            | '\u{ff66}'..='\u{ff9f}'
+            | '\u{20000}'..='\u{3ffff}')
+}
+
+/// Where the address `text` starts with ends, when Chinese, Japanese or Korean words follow it
+/// without a space. The renderer would take them for a part of it. After a `/`, `=`, `.` and the
+/// like they can be one, as in `/wiki/中文`, so there it is left to the renderer.
+pub fn end_before_words(text: &str) -> Option<usize> {
+    let ends = |c: char| !c.is_ascii() || c.is_whitespace() || matches!(c, '<' | '>' | '"' | '`');
+    let (before, after) = text.split_at(text.find(ends)?);
+    let words = is_cjk(after.chars().next()?);
+    let mut address = before.trim_end_matches([',', ';', '!', '*', '\'']);
+    while address.ends_with(')') && address.matches(')').count() > address.matches('(').count() {
+        address = &address[..address.len() - 1];
+    }
+    let whole =
+        address.len() < before.len() || address.ends_with(|c: char| c.is_ascii_alphanumeric());
+    (words && whole).then_some(address.len())
+}
+
+/// Marks where such addresses end in Markdown that goes to the renderer as it was written.
+pub fn close_addresses(text: String) -> String {
+    if text.is_ascii() {
+        return text;
+    }
+    let mut out = String::with_capacity(text.len());
+    let (mut at, mut code) = (0, false);
+    while let Some(c) = text[at..].chars().next() {
+        let (before, rest) = text.split_at(at);
+        code ^= c == '`';
+        let bare = !code
+            && (rest.starts_with("http://") || rest.starts_with("https://"))
+            && !before.ends_with(|c: char| c.is_ascii_alphanumeric() || matches!(c, '<' | '['))
+            && !before.ends_with("](");
+        if let Some(end) = bare.then(|| end_before_words(rest)).flatten() {
+            out.extend(["<", &rest[..end], ">"]);
+            at += end;
+        } else {
+            out.push(c);
+            at += c.len_utf8();
+        }
+    }
+    out
+}
+
 /// Whether a click may leave the app for this address. Scripts and unknown schemes never may.
 pub fn is_safe_address(href: &str) -> bool {
     let Some((scheme, _)) = href.split_once(':') else { return true };
@@ -320,6 +376,27 @@ mod tests {
         assert_eq!(link("t3-thread://v2/e%20x/abc"), Some((Some("e x".into()), "abc".into())));
         assert_eq!(link("https://app.t3.codes/threads/e/t"), Some((Some("e".into()), "t".into())));
         assert_eq!(link("https://app.t3.codes/settings"), None);
+    }
+
+    #[test]
+    fn an_address_ends_where_words_without_a_space_follow() {
+        let closed = |text: &str| close_addresses(text.to_owned());
+        for (text, expected) in [
+            ("https://a.dev/b这里有，表格", "<https://a.dev/b>这里有，表格"),
+            ("看https://a.dev/b?c=1を見て", "看<https://a.dev/b?c=1>を見て"),
+            ("(https://a.dev/x_(y))에서", "(<https://a.dev/x_(y)>)에서"),
+            ("**https://a.dev/**这里", "**<https://a.dev/>**这里"),
+        ] {
+            assert_eq!(closed(text), expected);
+        }
+        for text in [
+            "https://zh.wikipedia.org/wiki/中文 https://ja.wikipedia.org/wiki/ジョン・レノン",
+            "https://例子.com/a https://a.dev/?q=中文 https://a.dev/b，这里",
+            "https://a.dev/b 这里 [这](https://a.dev/b这) <https://a.dev/b这>",
+            "`curl https://a.dev/b这里`\n```\nhttps://a.dev/b这里\n```",
+        ] {
+            assert_eq!(closed(text), text);
+        }
     }
 
     #[test]
