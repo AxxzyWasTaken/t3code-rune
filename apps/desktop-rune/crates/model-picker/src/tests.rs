@@ -390,3 +390,27 @@ fn the_parts_of_the_context_add_up_to_what_is_used() {
     // Counted over a whole turn.
     assert_eq!(parts(&usage(900_000, 100_000, 4)), [(Part::Used, 179_000)]);
 }
+
+#[test]
+fn effort_shortcut_targets_the_visible_control_in_both_layouts() {
+    use crate::{effort, picker::Subject};
+    let server = two_providers();
+    let catalog = server.catalog();
+    let given = Given { project_default: Some(plain("claudeAgent", "sonnet")), ..Given::default() };
+    let subject = Subject {
+        key: "test",
+        environment: "test",
+        catalog: &catalog,
+        shown: &given.shown(&catalog),
+        lock: None,
+        several: &[],
+        ultrathink: Ultrathink::None,
+        keep_hidden: false,
+        change: std::rc::Rc::new(|_, _, _| {}),
+    };
+    let app = t3_core::App::default();
+    let wide = effort::levels(&app, &subject, false);
+    assert_eq!(effort::first(&wide).unwrap().key, "model-level:effort:high");
+    let narrow = effort::levels(&app, &subject, true);
+    assert_eq!(effort::first(&narrow).unwrap().key, "model-option:effort-trigger");
+}

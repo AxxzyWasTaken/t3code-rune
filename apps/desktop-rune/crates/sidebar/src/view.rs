@@ -12,7 +12,7 @@ use t3_sidebar_chrome::{
     set_environments_hidden,
 };
 use t3_sidebar_row::{GroupHeading, Place, RowLook, group_row, lazy_row, project_icon, row_key};
-use t3_store::{Store, ThreadGroup};
+use t3_store::{Store, ThreadGroup, Timestamp};
 use t3_thread_find::search::{self, Results};
 use t3_ui::{Button, ButtonSize, Icon, font};
 
@@ -116,6 +116,12 @@ fn list_row(app: &App, list: &Rc<List>, index: usize) -> El {
             let place = match group {
                 Some(group) => Place::Group { last, active: holds_open_thread(app, group) },
                 None if list.in_folders => Place::Folder { foreign: *section != Section::Active },
+                None if *section == Section::Working => Place::Working,
+                None if *section == Section::Active => app
+                    .get::<Sidebar>()
+                    .returns
+                    .done_until(thread, Timestamp::now())
+                    .map_or(Place::List, |until| Place::Returned { until }),
                 None => Place::List,
             };
             thread_row(app, thread, place)

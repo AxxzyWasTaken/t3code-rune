@@ -297,6 +297,6 @@ fn providers(app: &App, env: &EnvironmentId, window: f32) -> El {
     } else {
         list()
     };
-    let body = settings_card(app).key("providers-card").w_full().clip_rounded(12.0).child(body);
+    let body = settings_card(app).key("providers-card").child(body);
     col().key("providers-section").w_full().gap(10.0).child(head).child(body)
 }

@@ -17,11 +17,9 @@ const INSET: f32 = 16.0;
 
 /// The box around a group of settings: one soft fill that reads on any surface, without an edge.
 pub fn settings_card(app: &App) -> El {
-    col().w_full().radius(12.0).fill(app.colors.text.alpha(if app.colors.is_dark() {
-        0.05
-    } else {
-        0.035
-    }))
+    const RADIUS: f32 = 12.0;
+    let fill = app.colors.text.alpha(if app.colors.is_dark() { 0.05 } else { 0.035 });
+    col().w_full().radius(RADIUS).clip_rounded(RADIUS).fill(fill)
 }
 
 /// The colour of a line on a [`settings_card`], where the theme's own hairline would not show.

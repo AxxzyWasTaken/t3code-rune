@@ -15,7 +15,7 @@ use crate::state::{self, Rows, SNOOZE_MENU, THREAD_MENU, rows};
 use crate::status::facts;
 use crate::{OpenBehind, Place, RowLook, SelectionMenu, actions, menu, row_key, snooze};
 
-/// The first column of every row: a thread's sign, a project's icon, a page's icon.
+/// Space for the status in folders or the project icon on slim rows.
 const LEAD: f32 = 16.0;
 /// From a group's heading to the rows under it, with the line that ties them together.
 const RAIL: f32 = 20.0;
@@ -25,7 +25,7 @@ const CORNER: f32 = 42.0;
 const FADE: f32 = 16.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Shape {
+pub(crate) enum Shape {
     /// The title over a quieter line, or whatever the person arranged.
     Card,
     /// One line, for threads out of the way.
@@ -36,7 +36,7 @@ enum Shape {
 }
 
 pub fn build(app: &App, target: &ThreadRef, look: RowLook) -> El {
-    let Some(facts) = facts(app, target) else { return el() };
+    let Some(mut facts) = facts(app, target) else { return el() };
     let settings = t3_prefs::client::settings(app);
     let shape = match look.place {
         Place::Folder { .. } if !facts.snoozed && !facts.thread.is_settled() => {
@@ -45,7 +45,14 @@ pub fn build(app: &App, target: &ThreadRef, look: RowLook) -> El {
         _ if facts.snoozed || facts.thread.is_settled() => Shape::Slim,
         _ => Shape::Card,
     };
-    let (tick, wait) = facts.tick();
+    // During the return grace period a follow-up run may still start.
+    if look.place == Place::Working {
+        facts.unread = false;
+    }
+    let (tick, wait) = match look.place {
+        Place::Returned { until } => (0, Some(until.0 - facts.now.0)),
+        _ => facts.tick(),
+    };
     if let Some(wait) = wait {
         state::wake_at(app, facts.now.0 + wait.max(1));
     }
@@ -56,10 +63,10 @@ pub fn build(app: &App, target: &ThreadRef, look: RowLook) -> El {
         machine.label = "";
     }
     let (driver, provider_name) = provider(app, target, facts.thread);
-    let view = RowView { app, target, driver, provider_name, machine, facts, look };
+    let view = RowView { app, target, driver, provider_name, machine, facts, look, shape };
     let id = format!("{}-box", row_key(target));
     if state::is_renaming(app, target) {
-        return view.draw(shape, &layout, false).key(id);
+        return view.draw(&layout, false).key(id);
     }
     let menu_open = is_open(app, SNOOZE_MENU) && rows(app).menu.contains(target);
     let facts = &view.facts;
@@ -69,12 +76,12 @@ pub fn build(app: &App, target: &ThreadRef, look: RowLook) -> El {
         (shape, look, menu_open, &*layout, Split::is_right(app, target, look.selected)),
         (driver, provider_name, &view.machine, tr(app).code(), t3_images::revision(app)),
     );
-    rune::memo(id, version, || view.draw(shape, &layout, menu_open))
+    rune::memo(id, version, || view.draw(&layout, menu_open))
 }
 
 impl RowView<'_> {
-    fn draw(&self, shape: Shape, layout: &Layout, menu_open: bool) -> El {
-        let body = match shape {
+    fn draw(&self, layout: &Layout, menu_open: bool) -> El {
+        let body = match self.shape {
             Shape::Card => self.card(layout, menu_open),
             Shape::Slim => self.slim(layout, menu_open),
             Shape::Folder { details } => self.folder(layout, menu_open, details),
@@ -142,8 +149,7 @@ impl RowView<'_> {
             })
     }
 
-    /// `lines` beside the first column, over the ground of the chosen row, which slides over from
-    /// the row that had it.
+    /// Cards only need a leading column when they show a split marker.
     fn body(&self, lead: Option<El>, lines: Vec<El>) -> El {
         let side = Split::is_right(self.app, self.target, self.look.selected);
         let ground = self.look.selected.then(|| {
@@ -165,11 +171,12 @@ impl RowView<'_> {
                 }
             }
         };
-        let lead = lead.key("lead").shrink_by(0.0);
+        let lead =
+            (self.shape != Shape::Card || side.is_some()).then(|| lead.key("lead").shrink_by(0.0));
         // Keyed, or the ground coming and going before them would pass each for the next one, and
         // both would show while one fades into the other.
         let lines = col().key("lines").grow(1.0).w(0.0).gap(2.0).children(lines);
-        row().px(8.0).gap(8.0).items_start().children(ground).child(lead).child(lines)
+        row().px(8.0).gap(8.0).items_start().children(ground).children(lead).child(lines)
     }
 
     fn in_folder(&self) -> bool {
@@ -201,7 +208,7 @@ impl RowView<'_> {
             };
             Some(content.key(["top", "middle", "bottom"][line as usize]))
         });
-        self.body(self.sign(), lines.collect()).py(6.0)
+        self.body(None, lines.collect()).py(6.0)
     }
 
     /// One line of items. `news` takes the line's free room.
