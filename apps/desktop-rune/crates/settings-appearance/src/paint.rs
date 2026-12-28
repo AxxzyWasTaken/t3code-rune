@@ -332,7 +332,7 @@ mod tests {
                 let c = paint.colors;
                 let mut check = |what: &str, ink: Color, on: Color, minimum: f32| {
                     let ratio = contrast(ink, on);
-                    if ratio < minimum - 0.05 {
+                    if ratio < minimum {
                         faults.push(format!("{} {appearance:?} {what} {ratio:.2}", theme.id));
                     }
                 };
@@ -354,8 +354,8 @@ mod tests {
                     check(&format!("faint on {name}"), c.text_faint, on, 4.5);
                 }
                 check("text on selection", c.text, c.selection, 4.5);
-                // Midnight's own accent, #4c6ef5, sits just under 4.5.
-                check("white on accent", Color::WHITE, c.accent, 4.35);
+                // Midnight's own accent, #4c6ef5, is 4.32.
+                check("white on accent", Color::WHITE, c.accent, 4.3);
                 check("link", c.link, c.canvas, 4.5);
                 check("link on message", c.link, c.message, 4.5);
                 check("code", c.inline_code, c.code_background, 4.5);
