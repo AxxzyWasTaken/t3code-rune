@@ -13,6 +13,7 @@ use rune::{
 use rune_kit::markdown::{
     Dialect, Highlight, Markdown, MarkdownStyle, MissingImage, StreamSourceKey,
 };
+use rune_kit::{ScrollBar, ScrollBarStyle};
 use t3_core::theme::Colors;
 use t3_core::{App, ThreadRef, motion};
 use t3_prefs::client::settings;
@@ -387,6 +388,9 @@ impl Painter<'_> {
                 let group = format!("{button}-group");
                 let copy = t3_ui::motion::reveal_on_hover(copy, group.clone());
                 let under = row().w_full().h(12.0).child(el().grow(1.0)).child(copy);
+                let c = &tables.colors;
+                let bar = ScrollBarStyle::table_overlay(c.text_faint, c.text_muted).horizontal();
+                let card = card.scroll_bar_styled(bar);
                 col().key(group).w_full().hover_group().child(card).child(under)
             })
             .table_frame_key(version)
