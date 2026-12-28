@@ -15,8 +15,8 @@ use t3_store::Store;
 use t3_ui::{Button, ButtonKind, ButtonSize, Icon, Menu, MenuItem, Placement, font, icon};
 
 use crate::{
-    ThreadTabs, close, drop_on, focus_pane, is_on, keep, new_tab, project_of, separate, show,
-    split, split_with_new, swap, tabs, toggle_pinned, toggle_split, update,
+    ThreadTabs, close, drop_on, focus_pane, is_on, new_tab, project_of, separate, show, split,
+    split_with_new, swap, tabs, toggle_pinned, toggle_split, update,
 };
 
 pub const STRIP: &str = "thread-tab-strip";
@@ -373,7 +373,6 @@ fn tab(
     let c = &app.colors;
     // In a split view, the half the page's own thread is in.
     let focused = t3_composer::current(app).as_ref() == Some(thread);
-    let preview = tabs(app).preview.as_ref() == Some(thread);
     let title = title(app, thread);
     let partner = tabs(app).partner(thread);
     let (first, last) = match partner {
@@ -437,7 +436,7 @@ fn tab(
     let words = titled.then(|| text(title.clone())).map(|words| {
         words
             .key("title")
-            .font(if preview { style.italic() } else { style })
+            .font(style)
             .color(if focused { c.text } else { c.text_muted })
             .truncate_fade()
             .grow(1.0)
@@ -470,12 +469,6 @@ fn tab(
         .children(words)
         .children(end);
     let tab = if titled { tab } else { tab.justify_center() };
-    // The first press went to it, and the second must not open its menu.
-    let keeps = on(|app, tx, thread| {
-        t3_ui::close(app, tx, MENU);
-        keep(app, tx, thread);
-    });
-    let tab = if preview { tab.on_double_press(keeps) } else { tab };
     let dragging = app.get::<ThreadTabs>().strip.dragging.is_some();
     if dragging || t3_ui::is_open(app, MENU) {
         return tab.key(tab_key(thread));
@@ -609,8 +602,6 @@ fn tab_menu(app: &App, thread: &ThreadRef, menu: Menu) -> Menu {
         let item = MenuItem::new(say("Swap sides")).icon(Icon::ArrowRightLeft).on_select(on(swap));
         keyed(item, if is_right { "tabs.moveRight" } else { "tabs.moveLeft" })
     });
-    let keep_open = (tabs(app).preview.as_ref() == Some(thread))
-        .then(|| MenuItem::new(say("Keep open")).icon(Icon::Check).on_select(on(keep)));
     let open = &tabs(app).open;
     let at = tabs(app).index(thread).unwrap_or_default();
     // As in a browser, closing many leaves the pinned ones.
@@ -626,7 +617,6 @@ fn tab_menu(app: &App, thread: &ThreadRef, menu: Menu) -> Menu {
         close_this.on_select(on(|app, tx, thread| close(app, tx, std::slice::from_ref(thread))));
     let menu = menu
         .label(say("Tab"))
-        .maybe(keep_open)
         .item(keyed(pin.on_select(on(toggle_pinned)), "tabs.pin"))
         .item(keyed(halves.icon(Icon::Columns2), "tabs.split"))
         .maybe(trade)
@@ -714,7 +704,6 @@ fn draggable(app: &App, tab: El, thread: &ThreadRef, index: usize, widths: &Rc<[
                         if let Some(from) = tabs.index(&thread) {
                             tabs.move_to(from, held.to);
                         }
-                        tabs.keep(&thread);
                     });
                 }
             }

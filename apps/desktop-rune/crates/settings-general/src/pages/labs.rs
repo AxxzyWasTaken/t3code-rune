@@ -93,7 +93,7 @@ fn beta(app: &App) -> Vec<El> {
         device_switch(
             app,
             "thread-tabs",
-            "Keep several threads open in tabs above the conversation. The next thread you open replaces one you only looked at.",
+            "Open each thread in its own tab above the conversation.",
             field!(thread_tabs_enabled),
         ),
         scoped

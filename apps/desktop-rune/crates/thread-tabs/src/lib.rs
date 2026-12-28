@@ -1,6 +1,4 @@
-//! Tabs of threads above the conversation, which Labs can turn off. Opening a thread shows it in the one
-//! preview tab, and doing anything to it keeps that tab. They follow the page rather than lead it:
-//! whatever navigates to a thread ends up in a tab.
+//! Each thread you open gets its own tab above the conversation when tabs are enabled in Labs.
 //!
 //! Two tabs can share a split view. Going to either shows both, and going to another tab leaves
 //! them together for later.
@@ -16,14 +14,14 @@ use std::collections::HashSet;
 use rune::Tx;
 use serde::{Deserialize, Serialize};
 use t3_branch::DraftMoved;
-use t3_composer::{Edited, NewThreadShown};
+use t3_composer::NewThreadShown;
 use t3_core::intent::{Navigate, NewTab};
 use t3_core::{App, ChatPane, EnvironmentId, Route, Split, ThreadRef};
 use t3_prefs::client::{self, ClientSettingsChanged};
 use t3_prefs::{keys, ui_state};
 use t3_sidebar::PageDrop;
 use t3_sidebar_row::{Leaving, OpenBehind, OpenBeside};
-use t3_store::{Id, ShellChanged, Store, ThreadCommand, Timestamp, quiet, visit};
+use t3_store::{Id, ShellChanged, Store, Timestamp, quiet, visit};
 
 pub use split::page;
 use state::Tabs;
@@ -50,7 +48,6 @@ struct ThreadTabs {
 #[derive(Default, Serialize, Deserialize)]
 struct Saved {
     open: Vec<(EnvironmentId, Id)>,
-    preview: Option<(EnvironmentId, Id)>,
     #[serde(default)]
     pairs: Vec<[(EnvironmentId, Id); 2]>,
     #[serde(default)]
@@ -64,7 +61,7 @@ pub fn register(app: &mut App) {
     let listed = open.iter().cloned().collect();
     let pairs = saved.pairs.into_iter().map(|pair| pair.map(thread)).collect();
     let pinned = saved.pinned.into_iter().map(thread).collect();
-    let tabs = Tabs { open, preview: saved.preview.map(thread), active: None, pairs, pinned };
+    let tabs = Tabs { open, active: None, pairs, pinned };
     let share = ui_state::get(app, split::SHARE).unwrap_or(0.5);
     app.insert(ThreadTabs { tabs, listed, share, ..ThreadTabs::default() });
     app.insert_per_window::<Split>();
@@ -83,8 +80,6 @@ pub fn register(app: &mut App) {
         follow(app, tx);
         read_other_half(app, tx, environment);
     });
-    app.on::<Edited>(|app, tx, Edited(thread)| keep(app, tx, thread));
-    app.on::<ThreadCommand>(|app, tx, ThreadCommand(thread)| keep(app, tx, thread));
     app.on::<DraftMoved>(|app, tx, moved| {
         update(app, tx, |tabs| tabs.rename(&moved.from, &moved.to));
     });
@@ -211,7 +206,6 @@ fn update(app: &mut App, tx: &mut Tx, change: impl FnOnce(&mut Tabs)) {
     let name = |thread: &ThreadRef| (thread.environment.clone(), thread.thread.clone());
     let saved = Saved {
         open: tabs.open.iter().map(name).collect(),
-        preview: tabs.preview.as_ref().map(name),
         pairs: tabs.pairs.iter().map(|pair| pair.each_ref().map(name)).collect(),
         pinned: tabs.pinned.iter().map(name).collect(),
     };
@@ -243,17 +237,7 @@ fn activate(app: &mut App, tx: &mut Tx) {
     if tabs(app).active.as_ref() == Some(&thread) {
         return;
     }
-    let preview = tabs(app).preview.clone();
     update(app, tx, |tabs| tabs.show(&thread));
-    if let Some(replaced) = preview.filter(|it| tabs(app).index(it).is_none()) {
-        t3_composer::discard_if_blank(app, tx, &replaced);
-    }
-}
-
-fn keep(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
-    if tabs(app).preview.as_ref() == Some(thread) {
-        update(app, tx, |tabs| tabs.keep(thread));
-    }
 }
 
 fn show(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
@@ -427,14 +411,11 @@ fn close(app: &mut App, tx: &mut Tx, closing: &[ThreadRef]) {
         if tabs(app).open.len() == 1 && is_blank(app, thread) {
             return;
         }
-        // As the last tab closes, an empty one takes its place, which the next thread replaces.
+        // Leave a new thread in the same project when the last tab closes.
         if let Some(project) = project_of(app, thread) {
             let next =
                 t3_composer::begin_in_tab(app, tx, &thread.environment, &project, Some(thread));
-            update(app, tx, |tabs| {
-                tabs.add(&next, None);
-                tabs.preview = Some(next);
-            });
+            update(app, tx, |tabs| tabs.add(&next, None));
         }
     }
     remember(app, closing);

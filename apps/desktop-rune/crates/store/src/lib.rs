@@ -59,9 +59,6 @@ pub struct ShellChanged(pub EnvironmentId);
 /// The user removed an environment, so what was kept of it on disk has to go.
 pub struct EnvironmentForgotten(pub EnvironmentId);
 
-/// A command about a thread is on its way: a message, an answer, a new name. Looking at it is none.
-pub struct ThreadCommand(pub ThreadRef);
-
 /// An open thread changed.
 pub struct DetailChanged(pub ThreadRef);
 
