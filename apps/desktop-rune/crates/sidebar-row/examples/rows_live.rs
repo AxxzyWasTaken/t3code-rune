@@ -205,20 +205,15 @@ fn main() -> Result<(), Error> {
     run.button(&two, "Wake thread now")?;
     run.wait("the same place wakes it", is(&two, |it| it.snoozed_until.is_none()))?;
 
-    run.button(&two, "Settle")?;
+    run.button(&two, "Settle thread")?;
     run.wait("the settle button settles", is(&two, Thread::is_settled))?;
     run.button(&two, "Un-settle thread")?;
     run.wait("and brings it back", is(&two, |it| !it.is_settled()))?;
 
-    let id = home.clone();
-    handle.update(move |app: &mut App, tx| {
-        t3_prefs::server::update(app, tx, &id, |it| it.thread_groups_enabled = true);
-    });
-    let enabled = Instant::now();
-    while !t3_prefs::server::settings(&run.0.state, &home).thread_groups_enabled {
-        assert!(enabled.elapsed() < Duration::from_secs(10), "thread groups did not turn on");
-        run.frames(1);
-    }
+    assert!(
+        t3_prefs::server::settings(&run.0.state, &home).thread_groups_enabled,
+        "the bundled server should enable thread groups by default"
+    );
     run.menu(&threads[2], "Add to group…")?;
     run.0.ime(Ime::Commit("Release".into()));
     run.frames(3);
