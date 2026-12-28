@@ -1,6 +1,7 @@
 //! Connections and access: the machines this app reaches, and who can reach them.
 
 mod access;
+pub mod bots;
 mod connections;
 mod http;
 mod machine;
@@ -17,6 +18,7 @@ pub fn register(app: &mut App) {
     app.fill(Slot::Settings("access"), access::view);
     app.fill(Slot::Settings("connections"), connections::view);
     app.on::<intent::Connected>(|app, _, intent::Connected(environment)| {
+        access::live::forget(app, environment);
         access::live::follow(app, environment);
     });
     app.on::<intent::Disconnected>(|app, tx, intent::Disconnected(environment)| {

@@ -170,8 +170,11 @@ impl Scoped {
         Self { kind: found.kind, targets, blocked }
     }
 
-    /// Only the targets whose server has a setting. None when no server does.
+    /// The targets that support a setting. Bots require access on the whole selection.
     pub fn having(&self, app: &App, key: &str) -> Option<Self> {
+        if key == "botsEnabled" {
+            return scope::can_configure_bots(app).then(|| self.clone());
+        }
         let has = |target: &&Target| server::has_setting(app, &target.environment, key);
         let targets: Rc<[Target]> = self.targets.iter().filter(has).cloned().collect();
         (!targets.is_empty()).then(|| Self { targets, ..self.clone() })

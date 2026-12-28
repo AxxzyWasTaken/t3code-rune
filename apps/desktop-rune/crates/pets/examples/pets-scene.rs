@@ -61,6 +61,7 @@ fn drift(app: &mut App) {
 fn connect(app: &mut App, tx: &mut Tx) {
     let (url, token) = (std::env::var("T3_URL").unwrap(), std::env::var("T3_TOKEN").unwrap());
     let home = EnvironmentId::from("local");
+    t3_settings_connections::register(app);
     let session = t3_core::session::Session::sign_in(&url, &token).expect("signs in");
     let client = session.connect(|_| {}).expect("connects");
     let access_token = session.access_token.clone();

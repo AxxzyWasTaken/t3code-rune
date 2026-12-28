@@ -15,6 +15,8 @@ use t3_store::Timestamp;
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
+const GRANTS: &[&str] =
+    &["orchestration:read", "orchestration:operate", "filesystem:read", "settings:write"];
 const HOME: &str = t3_store::fixtures::ENVIRONMENT;
 
 fn main() {
@@ -54,6 +56,7 @@ fn setup(app: &mut App) {
         t3_settings_appearance::library::set_mode(app, &mut Tx::default(), light);
     }
     if let (Ok(url), Ok(token)) = (std::env::var("T3_URL"), std::env::var("T3_TOKEN")) {
+        t3_settings_connections::register(app);
         let session = t3_core::session::Session::sign_in(&url, &token).expect("signs in");
         let client = session.connect(|_| {}).expect("connects");
         let access_token = session.access_token.clone();
@@ -62,6 +65,7 @@ fn setup(app: &mut App) {
         return;
     }
     t3_store::fixtures::fill(app);
+    t3_settings_connections::set_demo_permissions(app, HOME, GRANTS);
     let environment = Environment {
         label: "studio".into(),
         http_base: "http://127.0.0.1:4100".into(),
@@ -113,8 +117,18 @@ fn act(app: &mut App, tx: &mut Tx) {
 }
 
 /// What the server answers, or None for a method it does not have.
-fn answer(_: &str, method: &str, payload: &Value) -> Option<Value> {
+fn answer(environment: &str, method: &str, payload: &Value) -> Option<Value> {
     match method {
+        "subscribeServerConfig" if environment == "upstream" => {
+            Some(json!({ "type": "snapshot", "config": {
+                "environment": { "capabilities": {} }, "settings": {}
+            } }))
+        }
+        "subscribeServerConfig" if environment == "partial" => {
+            let mut snapshot = config();
+            snapshot["config"]["environment"]["capabilities"]["botCare"] = false.into();
+            Some(snapshot)
+        }
         "subscribeServerConfig" => Some(config()),
         "orchestration.subscribeShell" => Some(chat::shell()),
         "orchestration.subscribeThread" => chat::thread(payload["threadId"].as_str()?),
@@ -139,7 +153,7 @@ fn config() -> Value {
     };
     json!({ "type": "snapshot", "config": {
         "environment": { "environmentId": HOME, "platform": { "machine": "laptop" },
-            "capabilities": { "botCare": true, "scheduledTaskThreadModes": true } },
+            "capabilities": { "bots": true, "botCare": true, "scheduledTaskThreadModes": true } },
         "keybindings": [],
         "settings": { "botsEnabled": true },
         "providers": [
@@ -228,4 +242,83 @@ fn a_draft_stays_with_its_bot_and_a_reply_names_its_message() {
     press(&mut rt, Key::Escape);
     frames(&mut rt, 30);
     assert!(!rt.a11y_json().contains("Replying to"));
+}
+
+#[test]
+fn bots_wait_for_access_and_stay_out_of_upstream_settings() {
+    use rune::{AppSpec, Env};
+    use std::time::{Duration, Instant};
+    use t3_prefs::server;
+    use t3_settings_general::{available_settings, scope};
+
+    let size = (1100.0, 780.0);
+    let app = rune::App::new(AppSpec::new("Labs", size, App::default, |_: &App, _| el()));
+    let handle = app.handle();
+    let mut rt = app.headless_runtime(size, Env::default());
+    rt.state.handle = Some(handle);
+    let folder = format!("bots-access-{}", std::process::id());
+    t3_prefs::register_in(&mut rt.state, &std::env::temp_dir().join(folder));
+    t3_ui::register(&mut rt.state);
+    t3_store::register(&mut rt.state);
+    t3_sidebar_chrome::register(&mut rt.state);
+    t3_settings_general::register(&mut rt.state);
+    t3_bots::register(&mut rt.state);
+    let mut tx = Tx::default();
+    let targets = [HOME, "upstream", "partial"];
+    for id in targets {
+        let machine = Environment {
+            label: id.into(),
+            http_base: String::new(),
+            access_token: String::new(),
+            client: self::server::start(id),
+        };
+        rt.state.environments.insert(id.into(), machine);
+        rt.state.emit(&mut tx, intent::Connected(id.into()));
+        if id != HOME {
+            t3_settings_connections::set_demo_permissions(&mut rt.state, id, GRANTS);
+        }
+    }
+    let start = Instant::now();
+    while !targets.iter().all(|id| server::is_loaded(&rt.state, id)) {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(4));
+        rt.frame(0.016);
+    }
+    let visible = |app: &App| available_settings(app).any(|(entry, _)| entry.id == "bots");
+    let select = |app: &mut App, tx: &mut Tx, id: &str| {
+        scope::select(app, tx, scope::Selection::default().with_environment(Some(id.into())));
+    };
+    select(&mut rt.state, &mut tx, HOME);
+    assert!(!visible(&rt.state), "still waiting for the session");
+    assert!(t3_bots::sidebar_section(&rt.state).is_none());
+    let grant = |app: &mut App, tx: &mut Tx, scopes: &[&str]| {
+        t3_settings_connections::set_demo_permissions(app, HOME, scopes);
+        app.emit(tx, t3_settings_connections::PermissionsChanged(HOME.into()));
+    };
+    grant(&mut rt.state, &mut tx, &GRANTS[..3]);
+    assert!(!visible(&rt.state), "only settings writers can change the switch");
+    assert!(t3_bots::sidebar_section(&rt.state).is_some());
+    t3_bots::open_watch(&mut rt.state, &mut tx, &thread("asking"));
+    assert!(t3_ui::is_open(&rt.state, "bot-watch"));
+    for missing in &GRANTS[..3] {
+        let held: Vec<_> = GRANTS.iter().copied().filter(|scope| scope != missing).collect();
+        grant(&mut rt.state, &mut tx, &held);
+        assert!(!visible(&rt.state), "missing {missing}");
+        assert!(!t3_ui::is_open(&rt.state, "bot-watch"));
+        assert!(t3_bots::sidebar_section(&rt.state).is_none());
+    }
+    grant(&mut rt.state, &mut tx, GRANTS);
+    assert!(visible(&rt.state));
+    assert!(t3_bots::sidebar_section(&rt.state).is_some());
+    scope::select(&mut rt.state, &mut tx, scope::Selection::default());
+    assert!(!visible(&rt.state), "the switch must apply to every selected machine");
+    select(&mut rt.state, &mut tx, "partial");
+    assert!(!visible(&rt.state), "botsEnabled alone is insufficient");
+    assert!(!t3_bots::enabled(&rt.state, "partial"));
+    select(&mut rt.state, &mut tx, "upstream");
+    assert!(!visible(&rt.state), "the local server cannot enable an upstream setting");
+    select(&mut rt.state, &mut tx, HOME);
+    rt.state.emit(&mut tx, intent::Connected(HOME.into()));
+    assert!(!visible(&rt.state), "the old config must not survive reconnection");
+    assert!(t3_bots::sidebar_section(&rt.state).is_none());
 }
