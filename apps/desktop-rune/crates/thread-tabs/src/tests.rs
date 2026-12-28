@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use rune::{Key, KeyEvent, Mods, Tx};
 use t3_core::intent::{Navigate, NewTab};
 use t3_core::{App, Route, Split, ThreadRef};
-use t3_prefs::client;
 use t3_sidebar_row::{Leaving, OpenBehind, OpenBeside};
 use t3_store::Store;
 
@@ -243,20 +242,6 @@ fn tabs_come_back_after_a_restart_with_their_words() {
     let again = Window::start(window.folder.clone());
     assert_eq!(tabs(&again.app).open, [a.clone(), written.clone()]);
     assert_eq!(t3_composer::text(&again.app, &written), "still here");
-}
-
-#[test]
-fn nothing_changes_while_they_are_off() {
-    let mut window = Window::open();
-    client::update(&mut window.app, &mut window.tx, |it| it.thread_tabs_enabled = false);
-    let [a, b, ..] = &window.threads()[..] else { panic!("too few threads") };
-    window.go(a);
-    window.app.emit(&mut window.tx, OpenBehind(b.clone()));
-    assert!(tabs(&window.app).open.is_empty());
-    assert_eq!(t3_prefs::keys::label(&window.app, "tabs.new"), None);
-    client::update(&mut window.app, &mut window.tx, |it| it.thread_tabs_enabled = true);
-    window.expect(&[a], a);
-    assert!(t3_prefs::keys::label(&window.app, "tabs.new").is_some());
 }
 
 #[test]

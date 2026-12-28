@@ -1,6 +1,6 @@
 //! The tabs in a whole window, over the store's fixtures and a stand-in server:
 //! `SCENE=many cargo run -p t3-thread-tabs --example thread-tabs-scene -- --settle --snap out.png`.
-//! `SCENE` takes any of `few`, `many`, `pinned`, `split`, `pull`, `light`, `closed` (the sidebar), `cards` (Boring Sidebar off) and `off`.
+//! `SCENE` takes any of `few`, `many`, `pinned`, `split`, `pull`, `light`, `closed` (the sidebar) and `cards` (Boring Sidebar off).
 
 use rune::{Cx, El, Tx, col, el, row};
 use t3_core::{App, Environment, Route, Slot, ThreadRef, intent};
@@ -78,7 +78,6 @@ fn setup(app: &mut App) {
     let handle = app.handle.clone().expect("the demo gives the app a handle");
     handle.update(move |app: &mut App, tx: &mut Tx| {
         t3_prefs::client::update(app, tx, |it| {
-            it.thread_tabs_enabled = !scene("off");
             it.boring_sidebar_enabled = !scene("cards");
         });
         app.emit(tx, intent::Connected(environment));
@@ -701,7 +700,7 @@ mod tests {
     }
 
     #[test]
-    fn the_active_tab_owns_rename_until_tabs_are_turned_off() {
+    fn the_active_tab_owns_rename() {
         let mut rt = start();
         rt.settle_all();
         let thread = open(&rt);
@@ -714,13 +713,6 @@ mod tests {
         rt.settle_all();
         assert!(rt.find("thread-title-field").is_none());
         assert_eq!(open(&rt), thread);
-        search(&mut rt, "");
-        rt.update(|app, tx| t3_prefs::client::update(app, tx, |it| it.thread_tabs_enabled = false));
-        rt.frame(0.016);
-        rt.settle_all();
-        assert!(rt.find(&tab(&thread)).is_none());
-        assert!(rt.find("thread-title").is_some());
-        assert!(!t3_ui::is_open(&rt.state, MENU));
     }
 
     #[test]

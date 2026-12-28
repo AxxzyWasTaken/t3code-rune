@@ -69,7 +69,7 @@ const JUMPS: [&str; 9] = [
     "thread.jump.9",
 ];
 
-/// The same keys while thread tabs are on.
+/// The same keys where there are thread tabs.
 const TAB_JUMPS: [&str; 9] = [
     "tabs.jump.1",
     "tabs.jump.2",
@@ -102,8 +102,7 @@ fn projects(app: &App, begin: start::Begin) -> Group {
             start::without_project(app, tx, &environment, begin);
         }));
     }
-    let tabs = t3_prefs::client::settings(app).thread_tabs_enabled;
-    for (item, jump) in items.iter_mut().zip(if tabs { TAB_JUMPS } else { JUMPS }) {
+    for (item, jump) in items.iter_mut().zip(TAB_JUMPS) {
         item.command = Some(jump);
     }
     if items.is_empty() {

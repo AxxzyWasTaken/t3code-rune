@@ -1,4 +1,4 @@
-//! Each thread you open gets its own tab above the conversation when tabs are enabled in Labs.
+//! Each thread you open gets its own tab above the conversation.
 //!
 //! Two tabs can share a split view. Going to either shows both, and going to another tab leaves
 //! them together for later.
@@ -17,7 +17,6 @@ use t3_branch::DraftMoved;
 use t3_composer::NewThreadShown;
 use t3_core::intent::{Navigate, NewTab};
 use t3_core::{App, ChatPane, EnvironmentId, Route, Split, ThreadRef};
-use t3_prefs::client::{self, ClientSettingsChanged};
 use t3_prefs::{keys, ui_state};
 use t3_sidebar::PageDrop;
 use t3_sidebar_row::{Leaving, OpenBehind, OpenBeside};
@@ -69,12 +68,6 @@ pub fn register(app: &mut App) {
 
     app.on::<Navigate>(|app, tx, _| follow(app, tx));
     app.on::<NewThreadShown>(|app, tx, _| follow(app, tx));
-    app.on::<ClientSettingsChanged>(|app, tx, changed| {
-        if changed.before.thread_tabs_enabled != client::settings(app).thread_tabs_enabled {
-            t3_ui::close(app, tx, view::MENU);
-            follow(app, tx);
-        }
-    });
     app.on::<ShellChanged>(|app, tx, ShellChanged(environment)| {
         close_deleted(app, tx, environment);
         follow(app, tx);
@@ -147,7 +140,7 @@ pub fn register(app: &mut App) {
 
 /// Another window is on one thread, so only the main one has tabs.
 fn is_on(app: &App) -> bool {
-    app.window().is_none() && client::settings(app).thread_tabs_enabled
+    app.window().is_none()
 }
 
 fn tabs(app: &App) -> &Tabs {

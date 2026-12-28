@@ -27,7 +27,6 @@ pub use words::{
     command_label, condition_names, knows_condition, plain_command, web_command_label, when_label,
 };
 
-use crate::client::{self, ClientSettingsChanged};
 use crate::types::KeyShortcut;
 use crate::{SaveFailed, server};
 
@@ -74,11 +73,6 @@ struct Keys {
 pub(crate) fn register(app: &mut App) {
     app.insert(Keys::default());
     app.on::<KeybindingsChanged>(|app, _, _| app.get::<Keys>().chords.borrow_mut().clear());
-    app.on::<ClientSettingsChanged>(|app, tx, changed| {
-        if changed.before.thread_tabs_enabled != client::settings(app).thread_tabs_enabled {
-            app.emit(tx, KeybindingsChanged);
-        }
-    });
     app.on::<t3_core::intent::Connected>(|app, tx, _| app.emit(tx, KeybindingsChanged));
     app.on::<t3_core::intent::Disconnected>(|app, tx, _| app.emit(tx, KeybindingsChanged));
 }
@@ -200,8 +194,7 @@ fn active_environment(app: &App) -> Option<EnvironmentId> {
 pub fn bindings(app: &App) -> Arc<[Binding]> {
     static RUNE: LazyLock<Vec<Binding>> = LazyLock::new(|| parsed(defaults::RUNE));
     static TABS: LazyLock<Vec<Binding>> = LazyLock::new(|| parsed(defaults::TABS));
-    let tabs: &[Binding] = if client::settings(app).thread_tabs_enabled { &TABS } else { &[] };
-    RUNE.iter().chain(&*server_bindings(app)).chain(tabs).cloned().collect()
+    RUNE.iter().chain(&*server_bindings(app)).chain(&*TABS).cloned().collect()
 }
 
 fn server_bindings(app: &App) -> Arc<[Binding]> {
@@ -289,7 +282,7 @@ fn chord_in(bindings: &[Binding], command: &str, platform: KeyPlatform) -> Optio
             "isMac" => platform == KeyPlatform::Mac,
             "isDesktop" => true,
             "isWeb" => false,
-            // Its rules are only there while it holds.
+            // Only a window on one thread has no tabs.
             "threadTabs" => true,
             // The thread strip yields the close shortcut while the panel has focus.
             "rightPanelFocus" if command == "rightPanel.close" => true,
