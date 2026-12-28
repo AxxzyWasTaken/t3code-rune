@@ -67,6 +67,11 @@ use t3_core::intent::Connected;
 use t3_core::{App, EnvironmentId, Slot};
 pub use wsl::WslDistro;
 
+/// The version of the server this app brings along. The app has releases of its own.
+pub fn server_version() -> &'static str {
+    &manifest::SERVER.version
+}
+
 /// The server this app runs on this computer.
 pub const LOCAL: &str = "local";
 /// The server this app runs inside WSL on Windows.
