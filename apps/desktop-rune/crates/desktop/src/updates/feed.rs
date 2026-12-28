@@ -55,11 +55,31 @@ impl Source {
     }
 
     /// Where a person downloads the app by hand.
-    pub fn page(&self) -> String {
+    pub fn page(&self, version: &str) -> String {
         match &self.place {
-            Place::GitHub { owner, repo } => format!("https://github.com/{owner}/{repo}/releases"),
+            Place::GitHub { owner, repo } => {
+                let version = version.trim_start_matches('v');
+                format!("https://github.com/{owner}/{repo}/releases/tag/v{version}")
+            }
             Place::Url(url) => url.clone(),
         }
+    }
+
+    /// Rune publishes the changelog on the GitHub release, separately from the YAML assets.
+    /// A missing or rate-limited release body must not hide an available update.
+    pub fn github_notes(&self, version: &str) -> Option<String> {
+        let Place::GitHub { owner, repo } = &self.place else { return None };
+        let tag = format!("v{}", version.trim_start_matches('v'));
+        let url = format!("https://api.github.com/repos/{owner}/{repo}/releases/tags/{tag}");
+        let response = ureq::get(url)
+            .config()
+            .timeout_global(Some(Duration::from_secs(5)))
+            .https_only(true)
+            .build()
+            .call()
+            .ok()?;
+        let body = response.into_body().into_reader().take(MAX_TEXT);
+        github_body(body, &tag)
     }
 
     fn manifest_name(&self) -> String {
@@ -109,6 +129,16 @@ impl Source {
         let manifest = parse_electron_yaml(&text).map_err(|error| error.to_string())?;
         Ok(Release { url, manifest })
     }
+}
+
+fn github_body(reader: impl Read, tag: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Notes {
+        tag_name: String,
+        body: String,
+    }
+    let notes: Notes = serde_json::from_reader(reader).ok()?;
+    (notes.tag_name == tag && !notes.body.trim().is_empty()).then_some(notes.body)
 }
 
 fn compare(a: &str, b: &str) -> Ordering {
@@ -307,13 +337,25 @@ mod tests {
     }
 
     #[test]
+    fn only_the_offered_tag_supplies_release_notes() {
+        let json = r###"{"tag_name":"v0.1.15","body":"## New\n\n- **Tabs**"}"###;
+        assert_eq!(
+            github_body(json.as_bytes(), "v0.1.15").as_deref(),
+            Some("## New\n\n- **Tabs**")
+        );
+        assert_eq!(github_body(json.as_bytes(), "v0.1.14"), None);
+        assert_eq!(github_body(b"{}".as_slice(), "v0.1.15"), None);
+    }
+
+    #[test]
     fn a_packaged_source_names_its_own_manifest() {
         let source =
             Source::parse("provider: github\nowner: a\nrepo: 'b'\nchannel: rune\n").unwrap();
         assert!(source.manifest_name().starts_with("rune"));
-        assert_eq!(source.page(), "https://github.com/a/b/releases");
+        assert_eq!(source.page("0.1.15"), "https://github.com/a/b/releases/tag/v0.1.15");
         let moved = source.at("https://updates.example/");
-        assert_eq!(moved.page(), "https://updates.example");
+        assert_eq!(moved.page("0.1.15"), "https://updates.example");
+        assert_eq!(moved.github_notes("0.1.15"), None);
         assert!(moved.manifest_name().starts_with("rune"));
         assert_eq!(Source::parse("provider: s3\nbucket: x"), None);
     }

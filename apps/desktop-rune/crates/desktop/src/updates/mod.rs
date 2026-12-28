@@ -1,5 +1,4 @@
-//! Finds, downloads and installs new versions of this app. It looks and, unless that is turned
-//! off, downloads on its own. It installs only when asked.
+//! Checks for updates in the background. Only a confirmed offer starts a download.
 
 #[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
 mod bundle;
@@ -9,12 +8,9 @@ mod feed;
 mod install;
 mod prompt;
 
-use std::io;
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use rune::{QuitReason, Tx};
-use serde_json::{Map, Value};
 use t3_core::App;
 use t3_prefs::{Arg, t};
 use t3_sidebar_chrome::{AppUpdate, UpdateStage};
@@ -25,13 +21,12 @@ use crate::WindowFocused;
 use feed::{Policy, Release, Source};
 use install::{Download, Kind, Next};
 pub(crate) use prompt::check_from_menu;
+pub use prompt::{release_notes, review};
 
 const FIRST_CHECK: Duration = Duration::from_secs(1);
 const EVERY: Duration = Duration::from_secs(5 * 60);
 const ON_FOCUS: Duration = Duration::from_secs(60);
 const RETRY: Duration = Duration::from_secs(2 * 60);
-/// In `desktop-settings.json`.
-const AUTOMATIC: &str = "automaticUpdates";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UpdateStatus {
@@ -60,8 +55,6 @@ enum Cleanup {
 /// Read it with [`updates`]. [`UpdateChanged`] is emitted after each change.
 pub struct Updates {
     pub status: UpdateStatus,
-    /// Whether a new version is downloaded without asking.
-    pub automatic: bool,
     pub current: &'static str,
     /// The version on offer or downloaded.
     pub version: Option<String>,
@@ -82,8 +75,8 @@ pub struct Updates {
     source: Option<Source>,
     release: Option<Release>,
     download: Option<Download>,
-    /// Whether the download ends in a question. One the person did not ask for waits in the sidebar.
-    asks: bool,
+    /// Standalone downloads ask about restarting. A combined run has its own countdown.
+    ask_to_restart: bool,
     /// Checks from before the last one are ignored.
     turn: u64,
 }
@@ -93,6 +86,8 @@ pub struct UpdateChanged;
 /// For a copy that cannot replace itself.
 const HOW_TO_UPDATE: &str = if cfg!(target_os = "macos") {
     "This copy can\u{2019}t install updates. Download the new version and move it to your Applications folder."
+} else if cfg!(windows) {
+    "This copy can\u{2019}t install updates. Download and run the Windows installer."
 } else {
     "This copy can\u{2019}t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian."
 };
@@ -119,7 +114,7 @@ impl Updates {
 
     /// Where a person downloads the app by hand.
     pub fn page(&self) -> Option<String> {
-        self.source.as_ref().map(Source::page)
+        Some(self.source.as_ref()?.page(self.version.as_deref()?))
     }
 
     /// What to expect after the restart, when that is more than the restart.
@@ -143,7 +138,6 @@ pub(crate) fn register(app: &mut App) {
         .and_then(Source::parse);
     let mut updates = Updates {
         status: UpdateStatus::Idle,
-        automatic: read_settings().get(AUTOMATIC).and_then(Value::as_bool).unwrap_or(true),
         current,
         version: None,
         notes: None,
@@ -159,7 +153,7 @@ pub(crate) fn register(app: &mut App) {
         source: packaged,
         release: None,
         download: None,
-        asks: false,
+        ask_to_restart: false,
         turn: 0,
     };
     #[cfg(windows)]
@@ -201,7 +195,7 @@ pub(crate) fn register(app: &mut App) {
 fn look_if_old(app: &mut App, tx: &mut Tx) {
     let Some(last) = updates(app).checked_at else { return };
     if Timestamp::now().0 - last.0 >= ON_FOCUS.as_millis() as i64 && can_check(app) {
-        look(app, tx, false, |_, _| {});
+        look(app, tx, false);
     }
 }
 
@@ -271,14 +265,14 @@ fn cleanup_failed(app: &mut App, tx: &mut Tx) {
 
 fn own_reason(updates: &Updates) -> Option<&'static str> {
     if cfg!(debug_assertions) || rune::is_headless() {
-        return Some("Automatic updates are only available in packaged production builds.");
+        return Some("Updates are only available in packaged production builds.");
     }
     if updates.source.is_none() {
-        return Some("Automatic updates are not available because no update feed is configured.");
+        return Some("Updates are not available because no update feed is configured.");
     }
     let flag = std::env::var("T3CODE_DISABLE_AUTO_UPDATE").unwrap_or_default();
     matches!(flag.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on")
-        .then_some("Automatic updates are disabled by the T3CODE_DISABLE_AUTO_UPDATE setting.")
+        .then_some("Updates are disabled by the T3CODE_DISABLE_AUTO_UPDATE setting.")
 }
 
 fn can_check(app: &App) -> bool {
@@ -309,7 +303,7 @@ fn later(app: &App, wait: Duration) {
             });
             let can = !recent && can_check(app);
             if can {
-                look(app, tx, true, |_, _| {});
+                look(app, tx, true);
             }
             can
         });
@@ -325,20 +319,31 @@ fn change(app: &mut App, tx: &mut Tx, status: UpdateStatus) {
 /// Looks for a newer version now.
 pub fn check(app: &mut App, tx: &mut Tx) {
     if can_check(app) {
-        look(app, tx, false, |_, _| {});
+        look(app, tx, false);
     }
 }
 
-fn look(app: &mut App, tx: &mut Tx, retry: bool, done: fn(&mut App, &mut Tx)) {
+fn look(app: &mut App, tx: &mut Tx, retry: bool) {
     let Some(handle) = app.handle.clone() else { return };
     let updates = app.get_mut::<Updates>();
     let Some(source) = updates.source.clone() else { return };
     updates.turn += 1;
     updates.message = None;
     let turn = updates.turn;
+    let current = updates.current;
+    let cached = updates.version.clone().zip(updates.notes.clone());
     change(app, tx, UpdateStatus::Checking);
     let work = move || {
-        let found = source.newest();
+        let mut found = source.newest();
+        if let Ok(release) = &mut found
+            && release.is_newer_than(current)
+            && release.manifest.release_notes.as_deref().is_none_or(|text| text.trim().is_empty())
+        {
+            release.manifest.release_notes = cached
+                .filter(|(version, _)| version == &release.manifest.version)
+                .map(|(_, notes)| notes)
+                .or_else(|| source.github_notes(&release.manifest.version));
+        }
         handle.update(move |app: &mut App, tx: &mut Tx| {
             if app.get::<Updates>().turn != turn {
                 return;
@@ -348,7 +353,6 @@ fn look(app: &mut App, tx: &mut Tx, retry: bool, done: fn(&mut App, &mut Tx)) {
             if failed && retry {
                 retry_once(app, turn);
             }
-            done(app, tx);
         });
     };
     if rune::task::spawn("update-check", work).is_err() {
@@ -363,7 +367,7 @@ fn retry_once(app: &App, turn: u64) {
         handle.update_if(move |app: &mut App, tx: &mut Tx| {
             let again = updates(app).turn == turn && can_check(app);
             if again {
-                look(app, tx, false, |_, _| {});
+                look(app, tx, false);
             }
             again
         });
@@ -403,23 +407,15 @@ fn found_release(app: &mut App, tx: &mut Tx, found: Result<Release, String>) {
             UpdateStatus::UpToDate
         }
     };
-    let automatic = updates.automatic;
     change(app, tx, status);
-    if status == UpdateStatus::Available && automatic {
+}
+
+/// A confirmed combined run can also take over an existing download of the same version.
+pub fn prepare(app: &mut App, tx: &mut Tx, version: &str) {
+    if updates(app).version.as_deref() == Some(version) {
+        app.get_mut::<Updates>().ask_to_restart = false;
         fetch(app, tx, false);
     }
-}
-
-/// Downloads the version on offer and verifies it. It installs with [`install`].
-pub fn download(app: &mut App, tx: &mut Tx) {
-    fetch(app, tx, true);
-}
-
-/// Has the version on offer downloaded without a question at the end, for a run that asked before
-/// and calls [`install`] itself.
-pub fn prepare(app: &mut App, tx: &mut Tx) {
-    app.get_mut::<Updates>().asks = false;
-    fetch(app, tx, false);
 }
 
 fn fetch(app: &mut App, tx: &mut Tx, asks: bool) {
@@ -433,7 +429,7 @@ fn fetch(app: &mut App, tx: &mut Tx, asks: bool) {
     updates.percent = 0;
     updates.receiving = false;
     updates.message = None;
-    updates.asks = asks;
+    updates.ask_to_restart = asks;
     change(app, tx, UpdateStatus::Downloading);
     // Keep the early manifest check. Only staging shares the previous Mac update's folder.
     #[cfg(target_os = "macos")]
@@ -520,12 +516,12 @@ fn downloaded(app: &mut App, tx: &mut Tx, result: Result<Download, String>) {
         }
     };
     change(app, tx, status);
-    if status == UpdateStatus::Ready && app.get::<Updates>().asks {
-        prompt::ask_to_restart(app, tx);
+    if app.get::<Updates>().ask_to_restart {
+        review(app, tx);
     }
 }
 
-/// Installs what [`download`] fetched and restarts. Ask first: running tasks stop.
+/// Installs the verified download and restarts. Ask first: running tasks stop.
 pub fn install(app: &mut App, tx: &mut Tx) {
     let Some(handle) = app.handle.clone() else { return };
     let updates = app.get_mut::<Updates>();
@@ -547,26 +543,13 @@ pub fn install(app: &mut App, tx: &mut Tx) {
             }
             None => {
                 app.get_mut::<Updates>().download = None;
-                change(app, tx, UpdateStatus::Available);
-                self::download(app, tx);
+                downloaded(app, tx, Err("The downloaded update is missing or has changed.".into()));
             }
         });
     };
     if rune::task::spawn("update-install", work).is_err() {
+        app.get_mut::<Updates>().message = Some("Could not start the installer.".into());
         change(app, tx, UpdateStatus::Ready);
-    }
-}
-
-/// Turning it on also downloads a version already on offer.
-pub fn set_automatic(app: &mut App, tx: &mut Tx, on: bool) {
-    if let Err(error) = save_automatic(on) {
-        let failed = t3_ui::Toast::error(t(app, "Could not save settings", &[]));
-        return t3_ui::toast(app, tx, failed.description(error.to_string()));
-    }
-    app.get_mut::<Updates>().automatic = on;
-    app.emit(tx, UpdateChanged);
-    if on {
-        fetch(app, tx, false);
     }
 }
 
@@ -579,25 +562,6 @@ pub fn pretend(app: &mut App, tx: &mut Tx, status: UpdateStatus, version: &str, 
     updates.message = None;
     updates.kind = Kind::AppImage;
     change(app, tx, status);
-}
-
-fn settings_file() -> PathBuf {
-    t3_prefs::state_dir().join("desktop-settings.json")
-}
-
-fn read_settings() -> Map<String, Value> {
-    let bytes = std::fs::read(settings_file()).unwrap_or_default();
-    serde_json::from_slice(&bytes).unwrap_or_default()
-}
-
-fn save_automatic(on: bool) -> io::Result<()> {
-    let mut file = read_settings();
-    file.insert(AUTOMATIC.into(), on.into());
-    let path = settings_file();
-    std::fs::create_dir_all(t3_prefs::state_dir())?;
-    let next = path.with_extension("json.rune");
-    std::fs::write(&next, serde_json::to_vec_pretty(&file)?)?;
-    std::fs::rename(next, path)
 }
 
 /// What the sidebar says about updates, and what a press there does.
@@ -616,19 +580,19 @@ fn show(app: &mut App) {
         Manual => (UpdateStage::Available, t(app, "Manual update required", &[])),
         Checking => (UpdateStage::Checking, t(app, "Checking for updates", &[])),
         Available if failed => {
-            (UpdateStage::Available, versioned("Download failed for {version}. Click to retry."))
+            (UpdateStage::Available, versioned("Download failed for {version}. Click to review."))
         }
-        Available => (UpdateStage::Available, versioned("Update {version} ready to download")),
+        Available => (UpdateStage::Available, versioned("View changes in {version}")),
         Downloading => (
             UpdateStage::Downloading(f32::from(updates.percent) / 100.0),
             t(app, "Downloading update ({percent}%)", &[("percent", updates.percent_label())]),
         ),
         Ready | Installing if failed => {
-            (UpdateStage::Ready, versioned("Install failed for {version}. Click to retry."))
+            (UpdateStage::Ready, versioned("Install failed for {version}. Click to review."))
         }
         Ready | Installing => (
             UpdateStage::Ready,
-            versioned("Update {version} downloaded. Click to restart and install."),
+            versioned("Update {version} downloaded. Click to review and restart."),
         ),
         Failed => (UpdateStage::Idle, updates.message.clone().unwrap_or_default()),
     };
@@ -642,6 +606,54 @@ fn show(app: &mut App) {
         Ready | Installing => t(app, "Restart to update", &[]),
         _ => t(app, "Update available", &[]),
     };
-    let press = prompt::press;
+    let press = match updates.status {
+        Idle | UpToDate | Failed => check,
+        _ => review,
+    };
     app.insert(AppUpdate { stage, label, failed, tooltip, press, warning: None });
+}
+
+#[test]
+fn a_download_requires_confirmation_after_review() {
+    use rune::{AppSpec, el};
+    let size = (390.0, 600.0);
+    let window = rune::App::new(AppSpec::new("Update", size, App::default, |app: &App, cx| {
+        app.compose(el().w_full().h_full(), cx)
+    }));
+    let handle = window.handle();
+    let mut rt = window.headless_runtime(size, rune::Env::default());
+    let (app, tx) = (&mut rt.state, &mut Tx::default());
+    t3_ui::register(app);
+    register(app);
+    app.handle = Some(handle);
+    // The empty file list can fail immediately. Record the transition before the worker replies.
+    app.insert(Vec::<UpdateStatus>::new());
+    app.on::<UpdateChanged>(|app, _, _| {
+        let status = updates(app).status;
+        app.get_mut::<Vec<UpdateStatus>>().push(status);
+    });
+    let state = app.get_mut::<Updates>();
+    state.kind = Kind::AppImage;
+    state.current = "0.1.14";
+    let release = Release {
+        url: String::new(),
+        manifest: rune_update::feed::electron_yaml::ElectronYamlManifest {
+            version: "0.1.15".into(),
+            release_notes: Some("## New".into()),
+            ..Default::default()
+        },
+    };
+    found_release(app, tx, Ok(release));
+    assert_eq!(updates(app).status, UpdateStatus::Available);
+    assert_eq!(updates(app).notes.as_deref(), Some("## New"));
+    (app.get::<AppUpdate>().press)(app, tx);
+    assert_eq!(updates(app).status, UpdateStatus::Available);
+    rt.frame(0.0);
+    rt.click("app-update-cancel");
+    assert!(!t3_ui::is_open(&rt.state, "app-update"));
+    assert_eq!(rt.state.get::<Vec<UpdateStatus>>(), &[UpdateStatus::Available]);
+
+    rt.update(check_from_menu);
+    rt.click("app-update-confirm");
+    assert_eq!(rt.state.get::<Vec<UpdateStatus>>()[1], UpdateStatus::Downloading);
 }
