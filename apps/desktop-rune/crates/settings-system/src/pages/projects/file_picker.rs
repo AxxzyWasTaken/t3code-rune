@@ -15,6 +15,7 @@ use super::update;
 use crate::pages::words;
 
 const DIALOG: &str = "project-file-picker";
+const LIST: &str = "project-files";
 const LIMIT: usize = 50;
 const ROW_HEIGHT: f32 = 40.0;
 
@@ -62,8 +63,10 @@ pub fn open(app: &mut App, tx: &mut Tx, title: &str, members: &[Member]) {
 }
 
 /// Waits a moment after typing before it asks.
-fn typed(app: &mut App, _: &mut Tx) {
+fn typed(app: &mut App, tx: &mut Tx) {
     let Some(search) = edit(app) else { return };
+    // The first result is the one lit when the answer comes.
+    tx.scroll_to_instant(LIST, 0.0, 0.0);
     search.asked += 1;
     search.pending = true;
     let asked = search.asked;
@@ -126,13 +129,16 @@ pub fn dialog(app: &App) {
             .autofocus()
             .on_edit_opt(|app: &mut App| edit(app).map(|search| &mut search.query))
             .on_change(typed)
-            .on_key_preview(|app: &mut App, event: &KeyEvent, _: &mut Tx| {
+            .on_key_preview(|app: &mut App, event: &KeyEvent, tx: &mut Tx| {
                 let Some(search) = edit(app) else { return false };
                 let last = search.paths.len().saturating_sub(1);
                 match event.key {
                     Key::Down => search.at = (search.at + 1).min(last),
                     Key::Up => search.at = search.at.saturating_sub(1),
                     _ => return false,
+                }
+                if let Some(path) = search.paths.get(search.at) {
+                    tx.scroll_into_view_in(LIST, row_key(path));
                 }
                 true
             })
@@ -144,6 +150,10 @@ pub fn dialog(app: &App) {
             .build(&app.kit);
         dialog.child(col().w_full().gap(10.0).child(field).child(list(app, search)))
     });
+}
+
+fn row_key(path: &str) -> String {
+    format!("file:{path}")
 }
 
 fn list(app: &App, search: &Search) -> El {
@@ -167,11 +177,11 @@ fn list(app: &App, search: &Search) -> El {
     let rows = col().w_full().growth(GrowthSpec::default()).virtual_rows(
         paths.len(),
         ROW_HEIGHT,
-        move |_: &App, at| format!("file:{}", keys[at]).into(),
+        move |_: &App, at| row_key(&keys[at]).into(),
         move |app: &App, at| file(app, &environment, &cwd, &paths[at], at, at == lit),
     );
     col()
-        .key("project-files")
+        .key(LIST)
         .w_full()
         .h(340.0)
         .scroll(ScrollSpec::default())

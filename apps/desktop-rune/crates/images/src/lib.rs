@@ -233,7 +233,14 @@ fn find(app: &App, source: Source) {
             (environment, resource)
         }
         Source::File { environment, root, path } => {
-            (environment, json!({ "_tag": "draft-workspace-file", "cwd": root, "path": path }))
+            // As a download, since the server has no preview of an .icns file.
+            let resource = json!({
+                "_tag": "draft-workspace-file",
+                "cwd": root,
+                "path": path,
+                "disposition": "attachment",
+            });
+            (environment, resource)
         }
     };
     let Some(base) = app.environments.get(environment).map(|it| it.http_base.clone()) else {
@@ -252,7 +259,8 @@ fn find(app: &App, source: Source) {
             let version = files::hash(name);
             let images = app.get::<Images>();
             let entry = images.entries.borrow().get(&source).map(|entry| entry.version);
-            if entry == Some(version) {
+            // A file keeps its address when it changes.
+            if entry == Some(version) && !matches!(source, Source::File { .. }) {
                 return settle(app, tx, &source, None);
             }
             let address = format!("{}{address}", base.trim_end_matches('/'));
@@ -280,7 +288,8 @@ fn show(app: &mut App, tx: &mut Tx, source: &Source, loaded: Option<Loaded>) {
     let Some(Loaded { width, height, rgba, version }) = loaded else { return };
     let images = app.get::<Images>();
     let mut entries = images.entries.borrow_mut();
-    let entry = entries.entry(source.clone()).or_default();
+    // Forgotten while it was on its way, so it may be out of date. Drawing it asks again.
+    let Some(entry) = entries.get_mut(source) else { return };
     entry.picture = Some(images.cache.rgba(width, height, rgba));
     entry.version = version;
     images.revision.set(images.revision.get() + 1);
