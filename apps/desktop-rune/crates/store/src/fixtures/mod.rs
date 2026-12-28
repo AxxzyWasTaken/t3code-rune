@@ -62,6 +62,13 @@ pub fn fill(app: &mut App) -> Fixtures {
     shown
 }
 
+/// Lists `projects` as all that a machine has.
+pub fn fill_machine(app: &mut App, environment: &str, projects: Value) {
+    let shell = app.get_mut::<Store>().environments.entry(environment.into()).or_default();
+    let snapshot = json!({ "snapshotSequence": 1, "projects": projects, "threads": [] });
+    shell.apply(ShellEvent::read(json!({ "kind": "snapshot", "snapshot": snapshot })));
+}
+
 /// Changes fields of a thread's row, as the server would.
 pub fn patch(app: &mut App, tx: &mut Tx, thread: &str, patch: Value) {
     let store = app.get_mut::<Store>();

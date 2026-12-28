@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use rune::Tx;
 use serde_json::json;
-use t3_core::{App, EnvironmentId, ThreadRef};
+use t3_core::{App, EnvironmentId, ThreadRef, intent};
 use t3_prefs::{server, t, t_in};
 use t3_store::{Id, Project, Store};
 use t3_ui::{Icon, Toast, toast};
@@ -30,6 +30,8 @@ pub(crate) enum Act {
     Move(EnvironmentId, Id),
     /// Without a project, one is made there for threads that have none.
     Machine(EnvironmentId, Option<Id>),
+    /// Clones the project to a machine that does not have it.
+    AddToMachine,
     Balance,
 }
 
@@ -186,7 +188,12 @@ fn machines(app: &App, place: &Place) -> Vec<Row> {
         let row = Row::new("auto-balance", label, Lead::Icon(Icon::Scale), Act::Balance);
         Row { selected: balanced, ..row }
     });
-    auto.into_iter().chain(all.into_iter().map(row)).collect()
+    let add = place::can_add_to_machine(app, place).then(|| {
+        let label = t(app, "Add to another machine", &[]);
+        let row = Row::new("add-to-machine", label, Lead::Icon(Icon::Plus), Act::AddToMachine);
+        Row { disabled: kept, ..row }
+    });
+    auto.into_iter().chain(all.into_iter().map(row)).chain(add).collect()
 }
 
 /// One row for each repository, whatever machines have it, the busiest first. Picking one keeps
@@ -298,6 +305,11 @@ pub(crate) fn run(app: &mut App, tx: &mut Tx, thread: &ThreadRef, act: Act) {
             pick_machine(app, tx, thread, environment, &project);
         }
         Act::Machine(environment, None) => make_scratch(app, tx, thread, environment),
+        Act::AddToMachine => {
+            // Left open, it would take a press on the dialog as one outside itself.
+            picker::close(app, tx);
+            app.emit(tx, intent::AddToMachine(thread.clone()));
+        }
         Act::Balance => {
             picker::close(app, tx);
             draft::unsettle(app, tx, thread);
@@ -372,5 +384,69 @@ fn go(
         ThreadRef { environment, thread: thread.thread.clone() }
     } else {
         thread.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::TcpListener;
+
+    use serde_json::Value;
+    use t3_core::Environment;
+    use t3_store::fixtures::fill_machine;
+
+    use super::*;
+
+    /// Connects to a stand-in that never answers. What the machine has comes from the fixtures.
+    fn connect(app: &mut App, id: &str) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://{}/ws", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let mut socket = tungstenite::accept(listener.accept().unwrap().0).unwrap();
+            while socket.read().is_ok() {}
+        });
+        let client = t3_rpc::Client::connect(&url, |_| {}).unwrap();
+        let (http_base, access_token) = (String::new(), String::new());
+        let machine = Environment { label: id.into(), http_base, access_token, client };
+        app.environments.insert(id.into(), machine);
+        app.emit(&mut Tx::default(), intent::Connected(id.into()));
+    }
+
+    #[test]
+    fn a_project_can_be_added_to_the_machines_without_it() {
+        let mut app = App::default();
+        t3_store::register(&mut app);
+        crate::register(&mut app);
+        let project = |id: &str, identity: Value| {
+            json!({ "id": id, "title": id, "workspaceRoot": format!("/code/{id}"),
+                "createdAt": "2026-01-01T00:00:00.000Z", "updatedAt": "2026-01-01T00:00:00.000Z",
+                "repositoryIdentity": identity })
+        };
+        let url = "https://github.com/acme/atlas.git";
+        let atlas =
+            json!({ "canonicalKey": "github.com/acme/atlas", "locator": { "remoteUrl": url } });
+        let here = json!([project("atlas", atlas.clone()), project("notes", Value::Null)]);
+        connect(&mut app, "home");
+        fill_machine(&mut app, "home", here);
+        let thread = |id: &str| ThreadRef { environment: "home".into(), thread: id.into() };
+        let (on_atlas, on_notes) = (thread("one"), thread("two"));
+        draft::begin_draft(&mut app, &mut Tx::default(), &on_atlas, "atlas".into());
+        draft::begin_draft(&mut app, &mut Tx::default(), &on_notes, "notes".into());
+        let labels = |app: &App, thread: &ThreadRef| -> Vec<String> {
+            let place = Place::of(app, thread).unwrap();
+            machines(app, &place).into_iter().map(|row| row.label).collect()
+        };
+        assert_eq!(labels(&app, &on_atlas), ["home"]);
+
+        connect(&mut app, "new");
+        assert_eq!(labels(&app, &on_atlas), ["home"]);
+        fill_machine(&mut app, "new", json!([]));
+        assert_eq!(labels(&app, &on_atlas), ["home", "Add to another machine"]);
+        assert_eq!(place::machines_to_add(&app, &on_atlas), [&EnvironmentId::from("new")]);
+        // There is nothing to clone it from.
+        assert_eq!(labels(&app, &on_notes), ["home"]);
+
+        fill_machine(&mut app, "new", json!([project("atlas-2", atlas)]));
+        assert_eq!(labels(&app, &on_atlas), ["home", "new"]);
     }
 }

@@ -94,6 +94,15 @@ records! {
     }
 }
 
+impl Project {
+    /// The address its repository is cloned from, the original's when this one is a fork's copy.
+    pub fn remote_url(&self) -> Option<&str> {
+        let identity = self.repository_identity.as_ref()?;
+        let origin = identity.origin.as_ref().and_then(|it| it["remoteUrl"].as_str());
+        origin.or_else(|| identity.locator["remoteUrl"].as_str()).filter(|url| !url.is_empty())
+    }
+}
+
 names! {
     pub enum ScriptIcon {
         Play = "play", Test = "test", Lint = "lint", Configure = "configure", Build = "build",

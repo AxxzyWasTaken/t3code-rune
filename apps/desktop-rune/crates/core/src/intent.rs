@@ -125,6 +125,10 @@ pub struct PictureSent {
     pub bytes: Arc<[u8]>,
 }
 
+/// Asks which machine to clone the project of a thread nobody has sent yet onto, then moves the
+/// thread there.
+pub struct AddToMachine(pub ThreadRef);
+
 /// Opens the dialog that makes a guest link for a thread.
 pub struct ShareWithGuest(pub ThreadRef);
 
