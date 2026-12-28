@@ -256,12 +256,39 @@ pub fn move_draft(
     environment: &EnvironmentId,
     project: &Id,
 ) -> bool {
+    let Some(before) = draft(app, from) else { return false };
+    let own = (&*from.environment, &*before.project);
+    let same = is_same_repository(app, own, (environment, project));
+    relocate(app, tx, from, environment, project, same)
+}
+
+/// Moves a draft to the clone just made of its project on another machine. That server may not
+/// have said yet which repository the clone is.
+pub fn move_draft_to_clone(
+    app: &mut App,
+    tx: &mut Tx,
+    from: &ThreadRef,
+    environment: &EnvironmentId,
+    project: &Id,
+) {
+    if relocate(app, tx, from, environment, project, true) {
+        let to = ThreadRef { environment: environment.clone(), thread: from.thread.clone() };
+        settle(app, &to, Machine::Picked);
+    }
+}
+
+fn relocate(
+    app: &mut App,
+    tx: &mut Tx,
+    from: &ThreadRef,
+    environment: &EnvironmentId,
+    project: &Id,
+    same: bool,
+) -> bool {
     let Some(before) = draft(app, from).cloned() else { return false };
     if from.environment != *environment && place::keeps_machine(app, from) {
         return false;
     }
-    let same =
-        is_same_repository(app, (&from.environment, &before.project), (environment, project));
     let to = ThreadRef { environment: environment.clone(), thread: from.thread.clone() };
     end_draft(app, from);
     begin(app, tx, &to, project.clone());
@@ -468,6 +495,26 @@ mod tests {
             move_draft(&mut app, &mut tx, &thread, &thread.environment, &project);
             assert_eq!(draft(&app, &thread).unwrap().mode, if explicit { other } else { default });
         }
+    }
+
+    #[test]
+    fn a_draft_keeps_its_workspace_on_a_clone_whose_repository_is_not_known_yet() {
+        let (mut app, thread) = setup("draft");
+        let mut tx = Tx::default();
+        begin_draft(&mut app, &mut tx, &thread, "atlas".into());
+        edit(&mut app, &thread, |draft| {
+            draft.mode = Mode::Worktree;
+            draft.explicit = true;
+        });
+        let clone =
+            json!([{ "id": "clone", "title": "atlas", "workspaceRoot": "/home/dev/atlas" }]);
+        t3_store::fixtures::fill_machine(&mut app, "studio", clone);
+        move_draft_to_clone(&mut app, &mut tx, &thread, &"studio".into(), &"clone".into());
+        assert!(draft(&app, &thread).is_none());
+        let there = ThreadRef { environment: "studio".into(), ..thread };
+        let moved = draft(&app, &there).unwrap();
+        assert_eq!((moved.mode, moved.machine), (Mode::Worktree, Machine::Picked));
+        assert_eq!(&*moved.project, "clone");
     }
 
     #[test]

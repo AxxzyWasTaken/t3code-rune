@@ -383,10 +383,11 @@ pub(crate) fn carry_base(app: &mut App, tx: &mut Tx, thread: &ThreadRef, branch:
         {
             return;
         }
-        if refs.is_some_and(|refs| refs.iter().any(|item| item.name == branch)) {
+        if let Some(found) = refs.and_then(|refs| Some(logic::counterpart(&refs, &branch)?.clone()))
+        {
             edit(app, &target, |draft| {
                 if draft.mode == Mode::Worktree && draft.worktree_path.is_none() {
-                    draft.branch = Some(branch);
+                    draft.branch = Some(found.name);
                 }
             });
             tx.animated();
