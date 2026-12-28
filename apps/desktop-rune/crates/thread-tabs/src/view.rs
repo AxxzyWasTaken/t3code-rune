@@ -15,8 +15,8 @@ use t3_store::Store;
 use t3_ui::{Button, ButtonKind, ButtonSize, Icon, Menu, MenuItem, Placement, font, icon};
 
 use crate::{
-    ThreadTabs, close, drop_on, focus_pane, is_on, keep, new_tab, project_of, separate, show,
-    split, split_with_new, swap, tabs, toggle_pinned, toggle_split, update,
+    ThreadTabs, close, drop_on, focus_pane, is_on, new_tab, project_of, separate, show, split,
+    split_with_new, swap, tabs, toggle_pinned, toggle_split, update,
 };
 
 pub const STRIP: &str = "thread-tab-strip";
@@ -60,8 +60,7 @@ pub struct Strip {
     /// Where the halves are, or would be. None while the page has no room for two.
     halves: Cell<Option<split::Halves>>,
     scrolled: f32,
-    /// Whose menu is open, and the element it stands beside.
-    menu: Option<(ThreadRef, String)>,
+    pub menu: Option<ThreadRef>,
 }
 
 impl Strip {
@@ -77,10 +76,6 @@ impl Strip {
     /// The same for a thread from the sidebar, which is only on its way until it reaches the page.
     fn half_from_list(&self, at: [f32; 2]) -> Option<bool> {
         self.half_at(at).filter(|_| self.halves.get().is_some_and(|halves| halves.spans(at[0])))
-    }
-
-    pub fn menu_thread(&self) -> Option<&ThreadRef> {
-        self.menu.as_ref().map(|(thread, _)| thread)
     }
 }
 
@@ -108,9 +103,14 @@ impl Place {
         if self.pinned {
             return PINNED;
         }
-        let (share, least) =
-            if self.half { ((share * HALF).round(), ACTIVE_HALF) } else { (share, ACTIVE) };
-        if self.shown { share.max(least) } else { share }
+        // The tab strip is the only place the two titles appear. Give both the room when it fits.
+        if self.shown {
+            share.max(if self.half { ACTIVE_HALF } else { ACTIVE })
+        } else if self.half {
+            (share * HALF).round()
+        } else {
+            share
+        }
     }
 }
 
@@ -373,7 +373,6 @@ fn tab(
     let c = &app.colors;
     // In a split view, the half the page's own thread is in.
     let focused = t3_composer::current(app).as_ref() == Some(thread);
-    let preview = tabs(app).preview.as_ref() == Some(thread);
     let title = title(app, thread);
     let partner = tabs(app).partner(thread);
     let (first, last) = match partner {
@@ -390,7 +389,9 @@ fn tab(
         close(app, tx, std::slice::from_ref(&target));
     };
 
-    let chip = (place.half && focused).then(|| fill(0.0, width).key("chip").fill(c.row_highlight));
+    let keyboard = focused && !t3_right_panel::has_focus(app);
+    let chip_color = if keyboard { c.accent_soft() } else { c.row_highlight };
+    let chip = (place.half && focused).then(|| fill(0.0, width).key("chip").fill(chip_color));
     let hover =
         (!focused).then(|| fill(0.0, width).key("hover").fill(c.hover()).group_opacity(0.0, 1.0));
     let next_shown = places.get(index + 1).is_some_and(|next| next.shown);
@@ -399,12 +400,12 @@ fn tab(
         line.fill(c.text.alpha(0.16)).group_opacity(1.0, 0.0).a11y_hidden()
     });
 
-    let lead = lead(app, thread);
+    let lead = if place.half { t3_sidebar_row::split_mark(app, last) } else { lead(app, thread) };
     let small = place.pinned || width < CLOSES;
     let lead = match t3_sidebar_row::news(app, thread).filter(|_| small) {
         Some((color, _)) => {
             let ground = match (place.half && focused, place.shown) {
-                (true, _) => c.row_highlight,
+                (true, _) => chip_color,
                 (_, true) => c.canvas,
                 _ => c.frame(),
             };
@@ -415,7 +416,7 @@ fn tab(
     };
     let end = (!small).then(|| {
         let mark = t3_sidebar_row::mark(app, thread);
-        let rest = if focused && !place.half && mark.is_none() { 1.0 } else { 0.0 };
+        let rest = if keyboard && mark.is_none() { 1.0 } else { 0.0 };
         let button = row()
             .key(format!("{}-close", card_key(thread)))
             .absolute(-1.0, -1.0)
@@ -437,7 +438,7 @@ fn tab(
     let words = titled.then(|| text(title.clone())).map(|words| {
         words
             .key("title")
-            .font(if preview { style.italic() } else { style })
+            .font(style)
             .color(if focused { c.text } else { c.text_muted })
             .truncate_fade()
             .grow(1.0)
@@ -459,7 +460,7 @@ fn tab(
         .focus_ring(1.5, -INSET, c.focus)
         .no_window_drag()
         .click_slop(DRAG_START)
-        .on_press(on(press))
+        .on_press(on(if focused && !keyboard { focus_pane } else { press }))
         .on_middle_press(close_here)
         .on_secondary_press(on_secondary(thread))
         .children(ground(app, index, first, places, widths))
@@ -470,12 +471,6 @@ fn tab(
         .children(words)
         .children(end);
     let tab = if titled { tab } else { tab.justify_center() };
-    // The first press went to it, and the second must not open its menu.
-    let keeps = on(|app, tx, thread| {
-        t3_ui::close(app, tx, MENU);
-        keep(app, tx, thread);
-    });
-    let tab = if preview { tab.on_double_press(keeps) } else { tab };
     let dragging = app.get::<ThreadTabs>().strip.dragging.is_some();
     if dragging || t3_ui::is_open(app, MENU) {
         return tab.key(tab_key(thread));
@@ -523,7 +518,7 @@ fn carried(app: &App) {
 
 fn on_secondary(thread: &ThreadRef) -> impl Fn(&mut App, rune::PointerPress, &mut Tx) + 'static {
     let thread = thread.clone();
-    move |app, _, tx| toggle_menu(app, tx, &thread, &tab_key(&thread))
+    move |app, _, tx| toggle_menu(app, tx, &thread)
 }
 
 /// Goes to a tab. The one gone to already opens its menu, and Alt puts one beside it.
@@ -531,7 +526,7 @@ fn press(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     t3_ui::close_hover_card(app);
     let here = t3_composer::current(app);
     if here.as_ref() == Some(thread) {
-        toggle_menu(app, tx, thread, &tab_key(thread));
+        toggle_menu(app, tx, thread);
     } else if Split::thread(app) == Some(thread) {
         focus_pane(app, tx, thread);
     } else if tx.mods().alt {
@@ -561,9 +556,9 @@ fn details(app: &App, thread: &ThreadRef) -> El {
 }
 
 /// Opens a thread's menu beside an element, or closes it.
-pub fn toggle_menu(app: &mut App, tx: &mut Tx, thread: &ThreadRef, anchor: &str) {
+fn toggle_menu(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     t3_ui::close_hover_card(app);
-    let menu = Some((thread.clone(), anchor.to_owned()));
+    let menu = Some(thread.clone());
     if t3_ui::is_open(app, MENU) && app.get::<ThreadTabs>().strip.menu == menu {
         return t3_ui::close(app, tx, MENU);
     }
@@ -572,11 +567,11 @@ pub fn toggle_menu(app: &mut App, tx: &mut Tx, thread: &ThreadRef, anchor: &str)
 }
 
 fn menu(app: &App) {
-    let Some((thread, anchor)) = &app.get::<ThreadTabs>().strip.menu else { return };
-    let on_tab = *anchor == tab_key(thread);
-    let placement = if on_tab { Placement::BottomStart } else { Placement::BottomEnd };
+    let Some(thread) = &app.get::<ThreadTabs>().strip.menu else { return };
     let words = t(app, "Search actions", &[]);
-    t3_ui::search_menu(app, MENU, anchor, words, placement, |menu| tab_menu(app, thread, menu));
+    t3_ui::search_menu(app, MENU, &tab_key(thread), words, Placement::BottomStart, |menu| {
+        tab_menu(app, thread, menu)
+    });
 }
 
 fn tab_menu(app: &App, thread: &ThreadRef, menu: Menu) -> Menu {
@@ -609,8 +604,6 @@ fn tab_menu(app: &App, thread: &ThreadRef, menu: Menu) -> Menu {
         let item = MenuItem::new(say("Swap sides")).icon(Icon::ArrowRightLeft).on_select(on(swap));
         keyed(item, if is_right { "tabs.moveRight" } else { "tabs.moveLeft" })
     });
-    let keep_open = (tabs(app).preview.as_ref() == Some(thread))
-        .then(|| MenuItem::new(say("Keep open")).icon(Icon::Check).on_select(on(keep)));
     let open = &tabs(app).open;
     let at = tabs(app).index(thread).unwrap_or_default();
     // As in a browser, closing many leaves the pinned ones.
@@ -626,7 +619,6 @@ fn tab_menu(app: &App, thread: &ThreadRef, menu: Menu) -> Menu {
         close_this.on_select(on(|app, tx, thread| close(app, tx, std::slice::from_ref(thread))));
     let menu = menu
         .label(say("Tab"))
-        .maybe(keep_open)
         .item(keyed(pin.on_select(on(toggle_pinned)), "tabs.pin"))
         .item(keyed(halves.icon(Icon::Columns2), "tabs.split"))
         .maybe(trade)
@@ -714,7 +706,6 @@ fn draggable(app: &App, tab: El, thread: &ThreadRef, index: usize, widths: &Rc<[
                         if let Some(from) = tabs.index(&thread) {
                             tabs.move_to(from, held.to);
                         }
-                        tabs.keep(&thread);
                     });
                 }
             }

@@ -160,9 +160,9 @@ fn digit(event: &KeyEvent) -> Option<usize> {
     Some(digit - 1)
 }
 
-/// Lets the number keys work as soon as a thread with a question opens.
-pub fn take_focus(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
-    if let Some(ask) = first(app, thread).filter(|_| !tx.text_focused()) {
+/// Focus the current answer field or the choices when moving to a waiting thread.
+pub fn focus_question(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
+    if let Some(ask) = first(app, thread) {
         focus_page(app, tx, &ask);
     }
 }

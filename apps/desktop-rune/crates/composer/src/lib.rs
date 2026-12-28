@@ -83,9 +83,6 @@ pub(crate) struct Composer {
 /// The home page, which was on screen already, shows another new thread.
 pub struct NewThreadShown;
 
-/// Something changed what is written in a thread's composer.
-pub struct Edited(pub ThreadRef);
-
 #[derive(Default)]
 struct EditorMotion {
     /// How tall each thread's text is, moving while it gets or loses a line.

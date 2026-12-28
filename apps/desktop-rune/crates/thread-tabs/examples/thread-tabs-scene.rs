@@ -1,6 +1,6 @@
 //! The tabs in a whole window, over the store's fixtures and a stand-in server:
 //! `SCENE=many cargo run -p t3-thread-tabs --example thread-tabs-scene -- --settle --snap out.png`.
-//! `SCENE` takes any of `few`, `many`, `pinned`, `split`, `pull`, `light`, `closed` (the sidebar) and `off`.
+//! `SCENE` takes any of `few`, `many`, `pinned`, `split`, `pull`, `light`, `closed` (the sidebar), `cards` (Boring Sidebar off) and `off`.
 
 use rune::{Cx, El, Tx, col, el, row};
 use t3_core::{App, Environment, Route, Slot, ThreadRef, intent};
@@ -77,7 +77,10 @@ fn setup(app: &mut App) {
     app.environments.insert(environment.clone(), connected);
     let handle = app.handle.clone().expect("the demo gives the app a handle");
     handle.update(move |app: &mut App, tx: &mut Tx| {
-        t3_prefs::client::update(app, tx, |it| it.thread_tabs_enabled = !scene("off"));
+        t3_prefs::client::update(app, tx, |it| {
+            it.thread_tabs_enabled = !scene("off");
+            it.boring_sidebar_enabled = !scene("cards");
+        });
         app.emit(tx, intent::Connected(environment));
         let threads = app.get::<Store>().threads();
         let mut threads: Vec<_> = threads
@@ -153,7 +156,10 @@ mod tests {
             let page = view(app, cx);
             app.compose(page, cx)
         };
-        let scene = rune::App::new(AppSpec::new("Tabs", size, App::default, window));
+        let scene = rune::App::new(AppSpec::new("Tabs", size, App::default, window))
+            .on_key_capture(|app: &mut App, key: &KeyEvent, tx: &mut Tx| {
+                app.on_key.is_some_and(|f| f(app, key, tx))
+            });
         let handle = scene.handle();
         let mut rt = scene.headless_runtime(size, Env::default());
         rt.state.handle = Some(handle);
@@ -277,6 +283,142 @@ mod tests {
         place(rt, &format!("pane-{}-{}", thread.environment, thread.thread))
     }
 
+    fn close_shortcut(rt: &mut Runtime<App>) {
+        rt.set_key_platform(rune::KeyPlatform::Mac);
+        let mods = Mods { cmd: true, ..Mods::NONE };
+        let key = KeyEvent { key: Key::Command('w'), mods };
+        rt.key(key.clone());
+        rt.key_up(key);
+        frames(rt);
+    }
+
+    #[test]
+    fn closing_a_pr_goes_back_to_the_same_composer_even_in_a_split() {
+        let mut rt = start();
+        let left = open(&rt);
+        command(&mut rt, "tabs.split");
+        let right = open(&rt);
+        tap(&mut rt, Key::Text("draft".into()));
+        tap(&mut rt, Key::Left);
+        rt.update(|app, tx| open_pull(app, tx, &left));
+        frames(&mut rt);
+        close_shortcut(&mut rt);
+        assert_eq!(open(&rt), right);
+        assert_eq!(Split::thread(&rt.state), Some(&left));
+        assert!(rt.find("right-panel").is_none());
+        assert!(!t3_right_panel::has_focus(&rt.state));
+        rt.update(|_, tx| assert!(tx.text_focused()));
+        tap(&mut rt, Key::Text("!".into()));
+        assert_eq!(t3_composer::text(&rt.state, &right), "draf!t");
+    }
+
+    #[test]
+    fn a_question_in_the_opening_thread_does_not_take_focus_from_its_pr() {
+        let mut rt = start();
+        let here = ThreadRef { thread: "asking".into(), ..open(&rt) };
+        rt.update(|app, tx| {
+            app.emit(tx, intent::Navigate(Route::Thread(here.clone())));
+            open_pull(app, tx, &here);
+        });
+        frames(&mut rt);
+        assert!(t3_prefs::keys::label(&rt.state, "rightPanel.close").is_some());
+        close_shortcut(&mut rt);
+        assert_eq!(open(&rt), here);
+        assert!(rt.find("right-panel").is_none());
+
+        command(&mut rt, "rightPanel.toggle");
+        close_shortcut(&mut rt);
+        assert!(rt.find("right-panel").is_none());
+        assert_eq!(open(&rt), here);
+    }
+
+    #[test]
+    fn clicking_the_pr_body_then_closing_stays_in_the_panel_until_its_last_tab() {
+        let mut rt = start();
+        let here = open(&rt);
+        command(&mut rt, "rightPanel.toggle");
+        rt.click("panel-open-F");
+        frames(&mut rt);
+        assert!(t3_right_panel::has_focus(&rt.state));
+        rt.update(|app, tx| open_pull(app, tx, &here));
+        frames(&mut rt);
+        rt.update(|app, tx| t3_composer::focus(app, tx, &here));
+        frames(&mut rt);
+        assert!(!t3_right_panel::has_focus(&rt.state));
+        let [x, y, w, h] = place(&rt, "right-panel");
+        rt.pointer_down(x + w / 2.0, y + h * 0.7);
+        rt.pointer_up(x + w / 2.0, y + h * 0.7);
+        frames(&mut rt);
+        close_shortcut(&mut rt);
+        assert_eq!(open(&rt), here);
+        assert!(rt.find("panel-tab-files").is_some());
+        assert!(t3_right_panel::has_focus(&rt.state));
+        close_shortcut(&mut rt);
+        assert!(rt.find("right-panel").is_none());
+        assert_eq!(open(&rt), here);
+    }
+
+    fn cycle(rt: &mut Runtime<App>, letter: char) {
+        rt.set_key_platform(rune::KeyPlatform::Mac);
+        let mods = Mods { ctrl: true, ..Mods::NONE };
+        let event = KeyEvent { key: Key::Command(letter), mods };
+        rt.key(event.clone());
+        rt.key_up(event);
+        frames(rt);
+    }
+
+    #[test]
+    fn cycling_back_from_a_pr_focuses_the_waiting_question_and_preserves_the_split() {
+        let mut rt = start();
+        let left = open(&rt);
+        let right = ThreadRef { thread: "asking".into(), ..left.clone() };
+        rt.update(|app, tx| {
+            t3_prefs::client::update(app, tx, |it| it.boring_sidebar_enabled = false);
+            app.emit(tx, t3_sidebar_row::OpenBeside(right.clone()));
+        });
+        frames(&mut rt);
+        assert!(!t3_prefs::client::settings(&rt.state).boring_sidebar_enabled);
+        rt.update(|app, tx| open_pull(app, tx, &right));
+        frames(&mut rt);
+        cycle(&mut rt, 'h');
+        rt.update(|app, tx| assert!(t3_requests::has_focus(app, tx, &right)));
+        cycle(&mut rt, 'h');
+        assert_eq!(open(&rt), left);
+        assert_eq!(Split::thread(&rt.state), Some(&right));
+        for (thread, side) in [(&left, "split-left"), (&right, "split-right")] {
+            let row = t3_sidebar_row::row_key(thread);
+            assert!(
+                rt.elements()
+                    .iter()
+                    .any(|el| { el.path.contains(&row) && el.key.as_deref() == Some(side) }),
+                "missing {side} in {row}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_chat_and_panel_cycle_without_a_split() {
+        let mut rt = start();
+        let here = open(&rt);
+        tap(&mut rt, Key::Text("draft".into()));
+        tap(&mut rt, Key::Left);
+        rt.update(|app, tx| open_pull(app, tx, &here));
+        frames(&mut rt);
+        for letter in ['l', 'h'] {
+            cycle(&mut rt, letter);
+            rt.update(|_, tx| assert!(tx.text_focused()));
+            cycle(&mut rt, letter);
+            assert!(t3_right_panel::has_focus(&rt.state));
+        }
+        cycle(&mut rt, 'l');
+        tap(&mut rt, Key::Text("!".into()));
+        assert_eq!(t3_composer::text(&rt.state, &here), "draf!t");
+        cycle(&mut rt, 'l');
+        close_shortcut(&mut rt);
+        assert_eq!(open(&rt), here);
+        assert!(rt.find("right-panel").is_none());
+    }
+
     #[test]
     fn a_pull_request_docks_beside_both_halves_and_stays_while_either_is_used() {
         let mut rt = start();
@@ -293,12 +435,18 @@ mod tests {
         assert!(a[2] >= 320.0 && b[2] >= 320.0 && panel[2] >= 360.0);
         assert!(rt.find("right-panel-dialog-dialog").is_none());
 
-        for (side, thread) in [("tabs.focusLeft", &left), ("tabs.focusRight", &right)] {
-            command(&mut rt, side);
-            assert_eq!(open(&rt), *thread);
-            rt.update(|_, tx| assert!(tx.text_focused()));
-            assert_eq!(place(&rt, "right-panel"), panel);
+        for (letter, order) in [('l', [&left, &right]), ('h', [&right, &left])] {
+            for thread in order {
+                cycle(&mut rt, letter);
+                assert_eq!(open(&rt), *thread);
+                rt.update(|_, tx| assert!(tx.text_focused()));
+                assert_eq!(place(&rt, "right-panel"), panel);
+            }
+            cycle(&mut rt, letter);
+            assert!(t3_right_panel::has_focus(&rt.state));
         }
+        cycle(&mut rt, 'h');
+        assert_eq!(open(&rt), right);
         // The keys for the panel work from the half that did not open it.
         command(&mut rt, "rightPanel.toggle");
         assert!(rt.find("right-panel").is_none());
@@ -318,7 +466,15 @@ mod tests {
         assert!(rt.find("right-panel-dialog-dialog").is_some());
         // It covers the button in the bar.
         assert!(rt.find("panel-rightPanel.toggle").is_some());
+        cycle(&mut rt, 'l');
+        assert!(t3_right_panel::has_focus(&rt.state));
+        assert_eq!(open(&rt), right);
         assert_eq!([pane(&rt, &left), pane(&rt, &right)], before);
+        rt.click(&format!("panel-tab-close-pull:{}:{}", left.environment, pull::URL));
+        frames(&mut rt);
+        assert!(rt.find("right-panel-dialog-dialog").is_none());
+        assert_eq!(open(&rt), right);
+        assert_eq!(Split::thread(&rt.state), Some(&left));
     }
 
     #[test]
@@ -481,7 +637,40 @@ mod tests {
     }
 
     #[test]
-    fn a_half_is_gone_to_by_its_message_box_or_its_bar() {
+    fn clicking_a_message_or_empty_space_activates_that_half() {
+        let mut rt = start();
+        let left = open(&rt);
+        command(&mut rt, "tabs.split");
+        let right = open(&rt);
+
+        let [x, y, ..] = place(&rt, "markdown-long-item-257");
+        // Selecting text should leave the conversation in place for copying.
+        rt.pointer_down(x + 70.0, y + 10.0);
+        rt.pointer_move(x + 180.0, y + 10.0);
+        rt.pointer_up(x + 180.0, y + 10.0);
+        frames(&mut rt);
+        assert!(rt.selected_text().is_some_and(|text| !text.is_empty()));
+        assert_eq!(open(&rt), right);
+
+        let [rx, ry, w, h] = pane(&rt, &right);
+        for (thread, px, py, word) in
+            [(&left, x + 20.0, y + 10.0, "left"), (&right, rx + w / 2.0, ry + h / 3.0, "right")]
+        {
+            rt.pointer_down(px, py);
+            rt.pointer_up(px, py);
+            frames(&mut rt);
+            assert_eq!(&open(&rt), thread);
+            rt.frame(0.5); // Let the border finish changing color.
+            let key = format!("pane-{}-{}", thread.environment, thread.thread);
+            let card = rt.elements().into_iter().find(|it| it.key.as_ref() == Some(&key)).unwrap();
+            assert_eq!(card.border_color, Some(rt.state.colors.accent));
+            tap(&mut rt, Key::Text(word.into()));
+            assert_eq!(t3_composer::text(&rt.state, thread), word);
+        }
+    }
+
+    #[test]
+    fn a_half_is_gone_to_by_its_message_box_or_tab() {
         let mut rt = start();
         let thread = open(&rt);
         command(&mut rt, "tabs.split");
@@ -494,10 +683,7 @@ mod tests {
         assert_eq!(Split::thread(&rt.state), Some(&new));
         rt.update(|_, tx| assert!(tx.text_focused()));
 
-        let pane = format!("pane-{}-{}", new.environment, new.thread);
-        let [x, y, ..] = place(&rt, &pane);
-        rt.pointer_down(x + 120.0, y + 18.0);
-        rt.pointer_up(x + 120.0, y + 18.0);
+        rt.click(&tab(&new));
         (0..10).for_each(|_| _ = rt.frame(0.016));
         rt.settle_all();
         assert_eq!(open(&rt), new);

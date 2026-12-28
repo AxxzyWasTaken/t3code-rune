@@ -33,6 +33,7 @@ use t3_store::ShellChanged;
 
 pub use edit::{Accepted, Action, Edit, Pill, file_link};
 pub use items::thread_link;
+pub use links::can_tag_bot;
 pub use state::{
     Context, SideChat, accept, active_kind, dismiss, is_open, move_highlight, on_key, reset,
     set_context, update,
@@ -49,6 +50,12 @@ pub fn register(app: &mut App) {
     app.on::<ShellChanged>(|app, _, _| {
         state::refresh(app, Kind::Mention);
         state::refresh(app, Kind::PullRequest);
+    });
+    t3_settings_connections::bots::on_change(app, |app, _, environment| {
+        if !t3_settings_connections::bots::enabled(app, environment) {
+            links::disconnected(app, environment);
+        }
+        state::refresh(app, Kind::Mention);
     });
     app.on::<Disconnected>(|app, _, Disconnected(environment)| {
         state::disconnected(app, environment);

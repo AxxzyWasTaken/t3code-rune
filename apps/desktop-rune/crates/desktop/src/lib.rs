@@ -29,9 +29,8 @@ pub use sound::{Sound, play as play_sound};
 #[doc(hidden)]
 pub use updates::pretend as pretend_update;
 pub use updates::{
-    UpdateChanged, UpdateStatus, Updates, check as check_for_updates, download as download_update,
-    install as install_update, prepare as prepare_update, set_automatic as set_automatic_updates,
-    updates,
+    UpdateChanged, UpdateStatus, Updates, check as check_for_updates, install as install_update,
+    prepare as prepare_update, release_notes, review as review_update, updates,
 };
 pub use window::{NAME, initial_size, is_focused, reset_zoom, set_taskbar, zoom_in, zoom_out};
 

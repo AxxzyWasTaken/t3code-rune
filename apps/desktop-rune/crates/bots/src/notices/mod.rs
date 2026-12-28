@@ -511,6 +511,10 @@ fn close(app: &mut App, tx: &mut Tx, over: impl Fn(&Shown) -> bool) {
     }
 }
 
+pub fn disconnected(app: &mut App, tx: &mut Tx, environment: &EnvironmentId) {
+    close(app, tx, |shown| shown.news.at.environment == *environment);
+}
+
 /// Takes down what was answered elsewhere.
 pub fn review(app: &mut App, tx: &mut Tx) {
     let over: Vec<String> = bots(app)

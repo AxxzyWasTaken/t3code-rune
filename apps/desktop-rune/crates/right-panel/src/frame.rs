@@ -16,7 +16,6 @@ use crate::{
 };
 
 pub const DEFAULT_WIDTH: f32 = 540.0;
-pub const CONTENTS: &str = "panel-contents";
 pub const SPLIT_DEFAULT_WIDTH: f32 = 420.0;
 const MIN_WIDTH: f32 = 360.0;
 /// What each half of a split view keeps beside the panel.
@@ -109,6 +108,10 @@ impl Default for Widths {
 }
 
 impl Widths {
+    pub fn is_sheet(&self) -> bool {
+        self.form.get() == Form::Sheet
+    }
+
     /// Whether another thread's panel, or none, was here before.
     fn changes_owner(&self, owner: &str) -> bool {
         self.owner.replace(owner.to_owned()) != owner
@@ -319,12 +322,22 @@ fn contents(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, shown: &Tabs) -> El
         }
         None => col().key("panel-launcher").child(add::launcher(app, thread)),
     };
-    col().key(CONTENTS).grow(1.0).min_w(0.0).h_full().child(bar).child(
-        el().w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .child(body.w_full().h_full().transition(Transition::none())),
-    )
+    col()
+        .key(t3_prefs::keys::RIGHT_PANEL)
+        .focusable(true)
+        .on_focus_within_change(|app: &mut App, focused, _| {
+            app.get_mut::<Shown>().focused = focused;
+        })
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .child(bar)
+        .child(
+            el().w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .child(body.w_full().h_full().transition(Transition::none())),
+        )
 }
 
 fn body(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, surface: &Surface) -> El {

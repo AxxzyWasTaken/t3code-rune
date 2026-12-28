@@ -14,6 +14,14 @@ git sparse-checkout set apps packages scripts patches oxlint-plugin-t3code infra
 git fetch --depth=1 --filter=blob:none origin "$pin"
 git checkout --quiet --detach FETCH_HEAD
 [[ $(git rev-parse HEAD) == "$pin" ]]
+# Default groups on in the bundled server. Saved settings and managed policy still take precedence.
+git apply --unidiff-zero <<'PATCH'
+--- a/packages/contracts/src/settings.ts
++++ b/packages/contracts/src/settings.ts
+@@ -1729 +1729 @@
+-  threadGroupsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
++  threadGroupsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+PATCH
 # Neither a local desktop session nor its relay configuration belongs in the bundle.
 while read -r key; do unset "$key"; done < <(compgen -e | grep -E '^(T3CODE_|T3_|VITE_|EXPO_PUBLIC_)' || true)
 if [[ ${TARGET_PLATFORM:-} == win32 && $(node -p process.platform) != win32 ]]; then

@@ -59,11 +59,18 @@ pub fn register(app: &mut App) {
     app.command("usage.open", |app, tx| app.emit(tx, Navigate(Route::Page("usage"))));
 
     app.on::<ShellChanged>(|app, _, _| refresh(app, false));
+    t3_settings_connections::bots::on_change(app, |app, _, environment| {
+        if !t3_bots::enabled(app, environment) {
+            palette_mut(app).bots.remove(environment);
+        } else if palette(app).open {
+            bots::follow(app);
+        }
+        refresh(app, false);
+    });
     app.on::<Connected>(|app, tx, _| {
         if !palette(app).open {
             return;
         }
-        bots::follow(app);
         if palette(app).moved {
             refresh(app, false);
         } else {
@@ -74,7 +81,6 @@ pub fn register(app: &mut App) {
     app.on::<t3_port_forward::Changed>(|app, _, _| refresh(app, false));
     app.on::<Disconnected>(|app, _, Disconnected(environment)| {
         let state = palette_mut(app);
-        state.bots.remove(environment);
         state.hosts.remove(environment);
         refresh(app, false);
     });

@@ -14,6 +14,7 @@ t3-store = { path = "../store" }
 t3-ui = { path = "../ui" }
 t3-prefs = { path = "../prefs" }
 t3-model-picker = { path = "../model-picker" }
+t3-settings-connections = { path = "../settings-connections" }
 t3-settings-general = { path = "../settings-general" }
 
 [dev-dependencies]

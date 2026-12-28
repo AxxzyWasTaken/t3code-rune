@@ -56,17 +56,12 @@ fn beta(app: &App) -> Vec<El> {
         );
         rows.push(nested(app, multiline));
     }
-    rows.extend([
-        scoped
-            .switch(app, "thread-groups", "threadGroupsEnabled", "In the sidebar, choose Add to group… or Move to group… (under Organize if shown). Forks and agent-started threads join automatically. Subagents stay separate.", field!(thread_groups_enabled))
-            .build(app),
-        device_switch(
-            app,
-            "thread-group-tint",
-            "Tint a thread group and its threads with the group's icon color.",
-            field!(sidebar_thread_group_tint),
-        ),
-    ]);
+    rows.push(device_switch(
+        app,
+        "thread-group-tint",
+        "Tint a thread group and its threads with the group's icon color.",
+        field!(sidebar_thread_group_tint),
+    ));
     rows.extend(scoped.having(app, "botsEnabled").map(|scoped| {
         scoped
             .switch(app, "bots", "botsEnabled", "Keep long-lived agents with one job each, in the sidebar. A bot has its own thread, memory and files on this machine, and can run on a schedule. Turn it on for each machine.", field!(bots_enabled))
@@ -93,7 +88,7 @@ fn beta(app: &App) -> Vec<El> {
         device_switch(
             app,
             "thread-tabs",
-            "Keep several threads open in tabs above the conversation. The next thread you open replaces one you only looked at.",
+            "Open each thread in its own tab above the conversation.",
             field!(thread_tabs_enabled),
         ),
         scoped

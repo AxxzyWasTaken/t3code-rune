@@ -1,6 +1,4 @@
-//! Tabs of threads above the conversation, which Labs can turn off. Opening a thread shows it in the one
-//! preview tab, and doing anything to it keeps that tab. They follow the page rather than lead it:
-//! whatever navigates to a thread ends up in a tab.
+//! Each thread you open gets its own tab above the conversation when tabs are enabled in Labs.
 //!
 //! Two tabs can share a split view. Going to either shows both, and going to another tab leaves
 //! them together for later.
@@ -16,14 +14,14 @@ use std::collections::HashSet;
 use rune::Tx;
 use serde::{Deserialize, Serialize};
 use t3_branch::DraftMoved;
-use t3_composer::{Edited, NewThreadShown};
+use t3_composer::NewThreadShown;
 use t3_core::intent::{Navigate, NewTab};
 use t3_core::{App, ChatPane, EnvironmentId, Route, Split, ThreadRef};
 use t3_prefs::client::{self, ClientSettingsChanged};
 use t3_prefs::{keys, ui_state};
 use t3_sidebar::PageDrop;
 use t3_sidebar_row::{Leaving, OpenBehind, OpenBeside};
-use t3_store::{Id, ShellChanged, Store, ThreadCommand, Timestamp, quiet, visit};
+use t3_store::{Id, ShellChanged, Store, Timestamp, quiet, visit};
 
 pub use split::page;
 use state::Tabs;
@@ -50,7 +48,6 @@ struct ThreadTabs {
 #[derive(Default, Serialize, Deserialize)]
 struct Saved {
     open: Vec<(EnvironmentId, Id)>,
-    preview: Option<(EnvironmentId, Id)>,
     #[serde(default)]
     pairs: Vec<[(EnvironmentId, Id); 2]>,
     #[serde(default)]
@@ -64,7 +61,7 @@ pub fn register(app: &mut App) {
     let listed = open.iter().cloned().collect();
     let pairs = saved.pairs.into_iter().map(|pair| pair.map(thread)).collect();
     let pinned = saved.pinned.into_iter().map(thread).collect();
-    let tabs = Tabs { open, preview: saved.preview.map(thread), active: None, pairs, pinned };
+    let tabs = Tabs { open, active: None, pairs, pinned };
     let share = ui_state::get(app, split::SHARE).unwrap_or(0.5);
     app.insert(ThreadTabs { tabs, listed, share, ..ThreadTabs::default() });
     app.insert_per_window::<Split>();
@@ -83,8 +80,6 @@ pub fn register(app: &mut App) {
         follow(app, tx);
         read_other_half(app, tx, environment);
     });
-    app.on::<Edited>(|app, tx, Edited(thread)| keep(app, tx, thread));
-    app.on::<ThreadCommand>(|app, tx, ThreadCommand(thread)| keep(app, tx, thread));
     app.on::<DraftMoved>(|app, tx, moved| {
         update(app, tx, |tabs| tabs.rename(&moved.from, &moved.to));
     });
@@ -113,7 +108,9 @@ pub fn register(app: &mut App) {
     app.command("tabs.newIn", t3_palette::open_new_tab_in);
     app.command("tabs.close", |app, tx| {
         // Holding the key would otherwise close them all.
-        if let Some(thread) = focused(app, tx).filter(|_| !tx.key_repeat()) {
+        if !tx.focus_within("sidebar")
+            && let Some(thread) = focused(app, tx).filter(|_| !tx.key_repeat())
+        {
             close(app, tx, &[thread]);
         }
     });
@@ -130,8 +127,10 @@ pub fn register(app: &mut App) {
     app.command("tabs.focusRight", |app, tx| focus_side(app, tx, true));
     app.command("tabs.moveLeft", |app, tx| move_side(app, tx, false));
     app.command("tabs.moveRight", |app, tx| move_side(app, tx, true));
-    // Elsewhere the keys are the text field's.
-    for command in ["tabs.focusLeft", "tabs.focusRight", "tabs.moveLeft", "tabs.moveRight"] {
+    for command in ["tabs.focusLeft", "tabs.focusRight"] {
+        keys::only_when(app, command, |app, _| can_cycle(app));
+    }
+    for command in ["tabs.moveLeft", "tabs.moveRight"] {
         keys::only_when(app, command, |app, _| Split::thread(app).is_some());
     }
     app.command("tabs.jump.1", |app, tx| jump(app, tx, 0));
@@ -169,12 +168,15 @@ fn focused(app: &App, tx: &Tx) -> Option<ThreadRef> {
 /// Shows the other half of the thread on screen beside it, or nothing.
 fn show_split(app: &mut App, tx: &mut Tx) {
     let here = t3_composer::current(app).filter(|_| is_on(app));
-    let other = here.and_then(|here| Some(tabs(app).partner(&here)?.0.clone()));
+    let pair = here.as_ref().and_then(|here| tabs(app).partner(here));
+    let other = pair.map(|(thread, _)| thread.clone());
+    let other_is_right = pair.is_some_and(|(_, right)| right);
+    app.get_mut::<Split>().other_is_right = other_is_right;
     if Split::thread(app) == other.as_ref() {
         return;
     }
     // First, as marking it visited is news that leads back here.
-    app.get_mut::<Split>().0 = other.clone();
+    app.get_mut::<Split>().other = other.clone();
     tx.animated();
     let known = other.as_ref().and_then(|other| app.get::<Store>().thread(other));
     let completed = known.map(|thread| thread.latest_run_completed_at);
@@ -211,7 +213,6 @@ fn update(app: &mut App, tx: &mut Tx, change: impl FnOnce(&mut Tabs)) {
     let name = |thread: &ThreadRef| (thread.environment.clone(), thread.thread.clone());
     let saved = Saved {
         open: tabs.open.iter().map(name).collect(),
-        preview: tabs.preview.as_ref().map(name),
         pairs: tabs.pairs.iter().map(|pair| pair.each_ref().map(name)).collect(),
         pinned: tabs.pinned.iter().map(name).collect(),
     };
@@ -219,7 +220,7 @@ fn update(app: &mut App, tx: &mut Tx, change: impl FnOnce(&mut Tabs)) {
         tx.scroll_into_view_in(view::STRIP, view::tab_key(active));
     }
     let moved_on = tabs.active != before.active;
-    let menu = app.get::<ThreadTabs>().strip.menu_thread();
+    let menu = app.get::<ThreadTabs>().strip.menu.as_ref();
     if moved_on || menu.is_some_and(|thread| saved.open.iter().all(|it| *it != name(thread))) {
         t3_ui::close(app, tx, view::MENU);
     }
@@ -243,17 +244,7 @@ fn activate(app: &mut App, tx: &mut Tx) {
     if tabs(app).active.as_ref() == Some(&thread) {
         return;
     }
-    let preview = tabs(app).preview.clone();
     update(app, tx, |tabs| tabs.show(&thread));
-    if let Some(replaced) = preview.filter(|it| tabs(app).index(it).is_none()) {
-        t3_composer::discard_if_blank(app, tx, &replaced);
-    }
-}
-
-fn keep(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
-    if tabs(app).preview.as_ref() == Some(thread) {
-        update(app, tx, |tabs| tabs.keep(thread));
-    }
 }
 
 fn show(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
@@ -301,7 +292,13 @@ fn focus_pane(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     if Split::thread(app) == Some(thread) {
         show(app, tx, thread);
     }
-    t3_composer::focus(app, tx, thread);
+    // Read-only chats and pending approvals have no composer. Never focus an approval button.
+    tx.focus(view::tab_key(thread), false);
+    if t3_requests::waiting(app, thread) {
+        t3_requests::focus_question(app, tx, thread);
+    } else {
+        t3_composer::focus(app, tx, thread);
+    }
 }
 
 /// The thread on one side of the split view on screen.
@@ -311,10 +308,34 @@ fn on_side(app: &App, right: bool) -> Option<ThreadRef> {
     Some(if other_is_right == right { other.clone() } else { here })
 }
 
-fn focus_side(app: &mut App, tx: &mut Tx, right: bool) {
-    if let Some(thread) = on_side(app, right) {
-        focus_pane(app, tx, &thread);
+fn can_cycle(app: &App) -> bool {
+    let Some(here) = shown(app) else { return false };
+    if t3_right_panel::is_open_beside(app, &here) {
+        return !t3_right_panel::covers_chats(app, &here);
     }
+    let split = app.get::<Split>();
+    split.other.is_some() && !split.collapsed.get()
+}
+
+/// The right panel is the last stop after the visible chats. Neither direction visits the sidebar.
+fn focus_side(app: &mut App, tx: &mut Tx, right: bool) {
+    if !can_cycle(app) {
+        return;
+    }
+    let Some(here) = shown(app) else { return };
+    let split = app.get::<Split>();
+    let other = split.other.as_ref().filter(|_| !split.collapsed.get());
+    let target = if tx.focus_within(keys::RIGHT_PANEL) {
+        // From the panel, forward wraps to the leftmost chat and back goes to the rightmost.
+        other.filter(|_| split.other_is_right != right).cloned().unwrap_or(here)
+    } else if let Some(other) = other
+        && (split.other_is_right == right || !t3_right_panel::is_open_beside(app, &here))
+    {
+        other.clone()
+    } else {
+        return t3_right_panel::focus_panel(app, tx);
+    };
+    focus_pane(app, tx, &target);
 }
 
 /// Moves the half the keyboard is in to a side, and the other half to the other.
@@ -427,14 +448,11 @@ fn close(app: &mut App, tx: &mut Tx, closing: &[ThreadRef]) {
         if tabs(app).open.len() == 1 && is_blank(app, thread) {
             return;
         }
-        // As the last tab closes, an empty one takes its place, which the next thread replaces.
+        // Leave a new thread in the same project when the last tab closes.
         if let Some(project) = project_of(app, thread) {
             let next =
                 t3_composer::begin_in_tab(app, tx, &thread.environment, &project, Some(thread));
-            update(app, tx, |tabs| {
-                tabs.add(&next, None);
-                tabs.preview = Some(next);
-            });
+            update(app, tx, |tabs| tabs.add(&next, None));
         }
     }
     remember(app, closing);
