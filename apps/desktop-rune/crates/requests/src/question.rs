@@ -9,7 +9,7 @@ use rune::{
 };
 use rune_kit::Markdown;
 use t3_core::{App, ThreadRef};
-use t3_prefs::{keys, t, t_in};
+use t3_prefs::{t, t_in};
 use t3_store::{Item, PendingQuestion, Question, QuestionOption, Store};
 use t3_ui::{Button, ButtonKind, ButtonSize, Toast, after, font, motion, toast};
 use t3_ui::{Icon, icon};
@@ -160,12 +160,9 @@ fn digit(event: &KeyEvent) -> Option<usize> {
     Some(digit - 1)
 }
 
-/// Lets the number keys work as soon as a thread with a question opens.
-pub fn take_focus(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
-    if !tx.text_focused()
-        && !tx.focus_within(keys::RIGHT_PANEL)
-        && let Some(ask) = first(app, thread)
-    {
+/// Focus the current answer field or the choices when moving to a waiting thread.
+pub fn focus_question(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
+    if let Some(ask) = first(app, thread) {
         focus_page(app, tx, &ask);
     }
 }

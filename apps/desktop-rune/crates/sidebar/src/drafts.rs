@@ -101,7 +101,11 @@ fn shell(
 ) -> El {
     let c = &app.colors;
     let pen = row().size(16.0, 20.0).center();
-    let pen = pen.child(icon(Icon::SquarePen, 14.0).color(c.text_faint).group_color(c.text));
+    let side = t3_core::Split::is_right(app, &draft.thread, open);
+    let pen = pen.child(match side {
+        Some(right) => t3_sidebar_row::split_mark(app, right),
+        None => icon(Icon::SquarePen, 14.0).color(c.text_faint).group_color(c.text),
+    });
     let ground = open.then(|| motion::selection(app, "sidebar", 8.0));
     let (press, menu) = (draft.thread.clone(), draft.thread.clone());
     let body = row()

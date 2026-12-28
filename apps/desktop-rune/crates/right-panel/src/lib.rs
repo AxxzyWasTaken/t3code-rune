@@ -222,6 +222,18 @@ pub fn has_focus(app: &App) -> bool {
     app.try_get::<Shown>().is_some_and(|shown| shown.focused)
 }
 
+/// The panel is the only available pane while it covers the chats.
+pub fn covers_chats(app: &App, thread: &ThreadRef) -> bool {
+    is_maximized(app, thread) || app.get::<Shown>().widths.is_sheet()
+}
+
+/// Give the visible panel the keyboard without changing which chat owns it.
+pub fn focus_panel(app: &App, tx: &mut Tx) {
+    if let Some(owner) = current(app) {
+        focus_active(app, tx, &owner);
+    }
+}
+
 /// Whether the panel is open for a thread or, in a split view, for the other half.
 pub fn is_open_beside(app: &App, thread: &ThreadRef) -> bool {
     beside(app, thread).is_some()
@@ -276,7 +288,7 @@ fn storage_key(thread: &ThreadRef) -> String {
 }
 
 fn tabs<'a>(app: &'a App, thread: &ThreadRef) -> Option<&'a Tabs> {
-    app.get::<RightPanel>().threads.get(&storage_key(thread))
+    app.try_get::<RightPanel>()?.threads.get(&storage_key(thread))
 }
 
 fn panel_owner(app: &App, source: &ThreadRef) -> ThreadRef {

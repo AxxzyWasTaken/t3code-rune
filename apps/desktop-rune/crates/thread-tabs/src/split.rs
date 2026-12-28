@@ -1,13 +1,13 @@
-//! Two threads side by side, each a card with a bar of its own. The page's own thread is in the
+//! Two threads side by side, named by the paired tabs above them. The page's own thread is in the
 //! half its tab stands for, and the other half shows the second conversation the timeline and the
 //! composer can hold.
 
 use rune::{Cx, El, Transition, Tx, col, el, row, text};
 use t3_core::{App, ChatPane, Split, ThreadRef};
 use t3_prefs::{t, ui_state};
-use t3_ui::{Button, ButtonSize, Icon, SplitAxis, SplitHandle, font};
+use t3_ui::{SplitAxis, SplitHandle, font};
 
-use crate::{ThreadTabs, close, focus_pane, tabs, take_place, view};
+use crate::{ThreadTabs, focus_pane, tabs, take_place, view};
 
 pub const PAGE: &str = "page";
 pub const SHARE: &str = "threadTabs.share";
@@ -19,7 +19,6 @@ const CLEAR: f32 = 16.0;
 const GAP: f32 = 6.0;
 const RADIUS: f32 = 10.0;
 const PANE_RADIUS: f32 = 8.0;
-const BAR: f32 = 36.0;
 /// How many open tabs an empty half offers.
 const OFFERED: usize = 4;
 
@@ -95,6 +94,7 @@ pub fn page(app: &App, cx: &mut Cx<App>, main: El) -> El {
     let page =
         if t3_right_panel::leaves_card(app) { page.child_exit(Transition::none()) } else { page };
     let place = cx.layout(PAGE).filter(has_room);
+    app.get::<Split>().collapsed.set(place.is_none());
     let here = t3_composer::current(app);
     let halves = app.get::<ThreadTabs>();
     let over = halves.strip.over();
@@ -136,14 +136,10 @@ pub fn page(app: &App, cx: &mut Cx<App>, main: El) -> El {
         .on_resize(move |app, size, done, _| set_share(app, size / room, done))
         .build(app);
     let panel_focused = t3_right_panel::has_focus(app);
-    let own = card(app, own, !panel_focused)
-        .child(bar(app, here, !panel_focused))
-        .child(body(main))
-        .children(offers(app, here));
+    let own = card(app, own, !panel_focused).child(body(main)).children(offers(app, here));
     let to = other.clone();
     let side = col().key(key(Some(other))).min_w(0.0).h_full();
     let side = card(app, side, false)
-        .child(bar(app, other, false))
         .child(body(half(app, cx, other)))
         .on_background_press(move |app: &mut App, tx: &mut Tx| focus_pane(app, tx, &to));
     let (first, second) = if is_right { (own, side) } else { (side, own) };
@@ -190,43 +186,6 @@ fn target(app: &App) -> El {
         .border(1.5, c.accent)
         .a11y_hidden()
         .child(words)
-}
-
-/// Whose half it is, and what can be done with it.
-fn bar(app: &App, thread: &ThreadRef, focused: bool) -> El {
-    let c = &app.colors;
-    let title = view::title(app, thread);
-    let id = format!("{}-{}", thread.environment, thread.thread);
-    let anchor = format!("pane-more-{id}");
-    let (for_menu, menu_anchor) = (thread.clone(), anchor.clone());
-    let more = Button::icon(Icon::Ellipsis, t(app, "Thread actions", &[]))
-        .key(anchor)
-        .size(ButtonSize::Compact)
-        .on_press(move |app, tx| view::toggle_menu(app, tx, &for_menu, &menu_anchor));
-    let closing = thread.clone();
-    let shut = Button::icon(Icon::X, t(app, "Close tab", &[]))
-        .key(format!("pane-close-{id}"))
-        .size(ButtonSize::Compact)
-        .on_press(move |app, tx| close(app, tx, std::slice::from_ref(&closing)));
-    row()
-        .w_full()
-        .h(BAR)
-        .shrink_by(0.0)
-        .pl(12.0)
-        .pr(4.0)
-        .gap(8.0)
-        .items_center()
-        .child(view::lead(app, thread))
-        .child(
-            text(title)
-                .font(font::SMALL_MEDIUM)
-                .color(if focused { c.text } else { c.text_muted })
-                .truncate()
-                .grow(1.0)
-                .w(0.0),
-        )
-        .children(t3_sidebar_row::mark(app, thread))
-        .child(row().shrink_by(0.0).child(more.build(app)).child(shut.build(app)))
 }
 
 /// Open tabs to put where a new thread nothing is written in stands.

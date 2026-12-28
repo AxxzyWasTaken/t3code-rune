@@ -127,8 +127,10 @@ pub fn register(app: &mut App) {
     app.command("tabs.focusRight", |app, tx| focus_side(app, tx, true));
     app.command("tabs.moveLeft", |app, tx| move_side(app, tx, false));
     app.command("tabs.moveRight", |app, tx| move_side(app, tx, true));
-    // Elsewhere the keys are the text field's.
-    for command in ["tabs.focusLeft", "tabs.focusRight", "tabs.moveLeft", "tabs.moveRight"] {
+    for command in ["tabs.focusLeft", "tabs.focusRight"] {
+        keys::only_when(app, command, |app, _| can_cycle(app));
+    }
+    for command in ["tabs.moveLeft", "tabs.moveRight"] {
         keys::only_when(app, command, |app, _| Split::thread(app).is_some());
     }
     app.command("tabs.jump.1", |app, tx| jump(app, tx, 0));
@@ -166,12 +168,15 @@ fn focused(app: &App, tx: &Tx) -> Option<ThreadRef> {
 /// Shows the other half of the thread on screen beside it, or nothing.
 fn show_split(app: &mut App, tx: &mut Tx) {
     let here = t3_composer::current(app).filter(|_| is_on(app));
-    let other = here.and_then(|here| Some(tabs(app).partner(&here)?.0.clone()));
+    let pair = here.as_ref().and_then(|here| tabs(app).partner(here));
+    let other = pair.map(|(thread, _)| thread.clone());
+    let other_is_right = pair.is_some_and(|(_, right)| right);
+    app.get_mut::<Split>().other_is_right = other_is_right;
     if Split::thread(app) == other.as_ref() {
         return;
     }
     // First, as marking it visited is news that leads back here.
-    app.get_mut::<Split>().0 = other.clone();
+    app.get_mut::<Split>().other = other.clone();
     tx.animated();
     let known = other.as_ref().and_then(|other| app.get::<Store>().thread(other));
     let completed = known.map(|thread| thread.latest_run_completed_at);
@@ -215,7 +220,7 @@ fn update(app: &mut App, tx: &mut Tx, change: impl FnOnce(&mut Tabs)) {
         tx.scroll_into_view_in(view::STRIP, view::tab_key(active));
     }
     let moved_on = tabs.active != before.active;
-    let menu = app.get::<ThreadTabs>().strip.menu_thread();
+    let menu = app.get::<ThreadTabs>().strip.menu.as_ref();
     if moved_on || menu.is_some_and(|thread| saved.open.iter().all(|it| *it != name(thread))) {
         t3_ui::close(app, tx, view::MENU);
     }
@@ -287,7 +292,13 @@ fn focus_pane(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     if Split::thread(app) == Some(thread) {
         show(app, tx, thread);
     }
-    t3_composer::focus(app, tx, thread);
+    // Read-only chats and pending approvals have no composer. Never focus an approval button.
+    tx.focus(view::tab_key(thread), false);
+    if t3_requests::waiting(app, thread) {
+        t3_requests::focus_question(app, tx, thread);
+    } else {
+        t3_composer::focus(app, tx, thread);
+    }
 }
 
 /// The thread on one side of the split view on screen.
@@ -297,10 +308,34 @@ fn on_side(app: &App, right: bool) -> Option<ThreadRef> {
     Some(if other_is_right == right { other.clone() } else { here })
 }
 
-fn focus_side(app: &mut App, tx: &mut Tx, right: bool) {
-    if let Some(thread) = on_side(app, right) {
-        focus_pane(app, tx, &thread);
+fn can_cycle(app: &App) -> bool {
+    let Some(here) = shown(app) else { return false };
+    if t3_right_panel::is_open_beside(app, &here) {
+        return !t3_right_panel::covers_chats(app, &here);
     }
+    let split = app.get::<Split>();
+    split.other.is_some() && !split.collapsed.get()
+}
+
+/// The right panel is the last stop after the visible chats. Neither direction visits the sidebar.
+fn focus_side(app: &mut App, tx: &mut Tx, right: bool) {
+    if !can_cycle(app) {
+        return;
+    }
+    let Some(here) = shown(app) else { return };
+    let split = app.get::<Split>();
+    let other = split.other.as_ref().filter(|_| !split.collapsed.get());
+    let target = if tx.focus_within(keys::RIGHT_PANEL) {
+        // From the panel, forward wraps to the leftmost chat and back goes to the rightmost.
+        other.filter(|_| split.other_is_right != right).cloned().unwrap_or(here)
+    } else if let Some(other) = other
+        && (split.other_is_right == right || !t3_right_panel::is_open_beside(app, &here))
+    {
+        other.clone()
+    } else {
+        return t3_right_panel::focus_panel(app, tx);
+    };
+    focus_pane(app, tx, &target);
 }
 
 /// Moves the half the keyboard is in to a side, and the other half to the other.
