@@ -54,7 +54,12 @@ pub fn settings_menu_button(
 
 /// The name of a group of settings, for groups that are not a [`SettingsSection`].
 pub fn settings_label(app: &App, label: impl Into<String>) -> El {
-    text(label.into()).font(font::ROW_MEDIUM).color(app.colors.text_muted).truncate()
+    text(label.into())
+        .font(font::ROW_MEDIUM)
+        .color(app.colors.text_muted)
+        .truncate()
+        .role("heading")
+        .level(2)
 }
 
 /// A titled group of [`SettingsRow`]s in one card.
@@ -230,7 +235,7 @@ impl SettingsRow {
         let reset = self.reset.map(|reset| {
             Button::icon(Icon::Undo2, format!("Reset {} to default", self.title))
                 .key(format!("{}-reset", self.key))
-                .size(ButtonSize::Micro)
+                .size(ButtonSize::Xs)
                 .tooltip("Reset to default")
                 .tooltip_side(Side::Top)
                 .on_press(reset)
@@ -248,11 +253,16 @@ impl SettingsRow {
                 .gap(2.0)
                 .min_w(0.0)
                 .child(title)
-                .children(self.description.map(|line| {
+                .children(self.description.clone().map(|line| {
                     text(line).font(font::SMALL).color(c.text_muted).max_w(560.0).wrap()
                 }))
                 .children(self.status);
-        let control = self.control.map(|control| match self.locked {
+        // What the row says about its control is read with it.
+        let control = self.control.map(|control| match self.description {
+            Some(line) => control.append_control_description(line),
+            None => control,
+        });
+        let control = control.map(|control| match self.locked {
             Some(reason) => row()
                 .items_center()
                 .focusable(true)

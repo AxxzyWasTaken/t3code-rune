@@ -1,6 +1,7 @@
 use std::ops::RangeInclusive;
 
 use rune::{Cursor, Drag, El, Phase, Tx, col, el, row, text};
+use rune_kit::{ScrollBar, ScrollBarStyle};
 use t3_core::App;
 
 use crate::button::disclosure_chevron;
@@ -14,6 +15,14 @@ pub fn separator(app: &App) -> El {
 /// A hairline between items of a row.
 pub fn vertical_separator(app: &App, height: f32) -> El {
     el().w(1.0).h(height).fill(app.colors.border).role("separator")
+}
+
+/// Gives a scrolling element a bar that stays in view while there is more than fits, for people who
+/// cannot use a wheel or a trackpad. The kit's own thumb is too faint to find at rest.
+pub fn scroll_bar(app: &App, viewport: El) -> El {
+    let c = &app.colors;
+    let style = ScrollBarStyle::from_kit(&app.kit).inside().always_visible();
+    viewport.scroll_bar_styled(style.thumb(c.text_faint).thumb_hover(c.text_muted))
 }
 
 /// A raised box with a hairline edge. Add your own padding and children.

@@ -99,7 +99,7 @@ pub fn colors() -> Colors {
         text_strong: rgb(0xececf0),
         text_prose: rgb(0xd8d8dc),
         text_muted: rgb(0xa1a1aa),
-        text_faint: rgb(0x7a7a83),
+        text_faint: rgb(0x83838c),
         accent: rgb(0x4c6ef5),
         focus: rgb(0x8aa2ff),
         link: rgb(0x8aa2ff),
