@@ -637,6 +637,39 @@ mod tests {
     }
 
     #[test]
+    fn clicking_a_message_or_empty_space_activates_that_half() {
+        let mut rt = start();
+        let left = open(&rt);
+        command(&mut rt, "tabs.split");
+        let right = open(&rt);
+
+        let [x, y, ..] = place(&rt, "markdown-long-item-257");
+        // Selecting text should leave the conversation in place for copying.
+        rt.pointer_down(x + 70.0, y + 10.0);
+        rt.pointer_move(x + 180.0, y + 10.0);
+        rt.pointer_up(x + 180.0, y + 10.0);
+        frames(&mut rt);
+        assert!(rt.selected_text().is_some_and(|text| !text.is_empty()));
+        assert_eq!(open(&rt), right);
+
+        let [rx, ry, w, h] = pane(&rt, &right);
+        for (thread, px, py, word) in
+            [(&left, x + 20.0, y + 10.0, "left"), (&right, rx + w / 2.0, ry + h / 3.0, "right")]
+        {
+            rt.pointer_down(px, py);
+            rt.pointer_up(px, py);
+            frames(&mut rt);
+            assert_eq!(&open(&rt), thread);
+            rt.frame(0.5); // Let the border finish changing color.
+            let key = format!("pane-{}-{}", thread.environment, thread.thread);
+            let card = rt.elements().into_iter().find(|it| it.key.as_ref() == Some(&key)).unwrap();
+            assert_eq!(card.border_color, Some(rt.state.colors.accent));
+            tap(&mut rt, Key::Text(word.into()));
+            assert_eq!(t3_composer::text(&rt.state, thread), word);
+        }
+    }
+
+    #[test]
     fn a_half_is_gone_to_by_its_message_box_or_tab() {
         let mut rt = start();
         let thread = open(&rt);
