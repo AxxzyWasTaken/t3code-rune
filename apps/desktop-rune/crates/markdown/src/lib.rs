@@ -34,9 +34,6 @@ use t3_core::{App, Route, Slot, ThreadRef};
 use t3_thread_find::Marks;
 use view::Source;
 
-/// Supplied by the pull request panel, which knows how to read each forge's URLs.
-pub struct PullRequestMenuItem(pub fn(&App, &ThreadRef, &str) -> Option<t3_ui::MenuItem>);
-
 pub fn register(app: &mut App) {
     let state = State::new(app);
     app.insert(state);
@@ -139,6 +136,9 @@ pub fn revision(app: &App, key: &str) -> u64 {
     // The three only ever count up, so their sum changes whenever one of them does.
     choices + state.media.arrived.get() + state.formulas
 }
+
+/// Supplied by the pull request panel, which knows how to read each forge's URLs.
+pub struct PullRequestMenuItem(pub fn(&App, &ThreadRef, &str) -> Option<t3_ui::MenuItem>);
 
 /// Opens an address something in a thread asked for, where a link in one of its messages would.
 pub fn open_address(app: &mut App, tx: &mut Tx, thread: &ThreadRef, url: &str) {
