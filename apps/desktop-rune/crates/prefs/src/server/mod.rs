@@ -58,6 +58,14 @@ pub struct ServerConfigChanged {
     pub environment: EnvironmentId,
 }
 
+/// A save or file watcher event, as distinct from a reconnect or a change of primary.
+pub struct KeybindingsReloaded(pub EnvironmentId);
+
+/// A reconnect keeps the old bindings until the snapshot arrives. Do not warn about old issues.
+pub fn keybinding_config<'a>(app: &'a App, environment: &str) -> Option<&'a Json> {
+    server(app, environment).filter(|server| server.fresh).map(|server| &server.config)
+}
+
 #[derive(Default)]
 struct Servers {
     by_id: HashMap<EnvironmentId, Server>,
@@ -641,6 +649,7 @@ fn receive(app: &mut App, tx: &mut Tx, environment: &EnvironmentId, update: Upda
     let Some(server) = app.get_mut::<Servers>().by_id.get_mut(environment) else {
         return;
     };
+    let reload = matches!(update, Update::Keybindings { .. });
     let (mut settings, mut providers, mut config, mut bindings) = (false, false, false, false);
     match update {
         Update::Snapshot { config: new, settings: confirmed, providers: all, bindings: rules } => {
@@ -685,6 +694,9 @@ fn receive(app: &mut App, tx: &mut Tx, environment: &EnvironmentId, update: Upda
         app.emit(tx, ProvidersChanged { environment: environment() });
     }
     if bindings {
+        if reload {
+            app.emit(tx, KeybindingsReloaded(environment()));
+        }
         app.emit(tx, crate::keys::KeybindingsChanged);
     }
     if config {
