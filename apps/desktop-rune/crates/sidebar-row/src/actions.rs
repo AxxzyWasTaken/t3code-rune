@@ -45,6 +45,19 @@ pub fn press(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     }
 }
 
+pub fn turn_into_project(app: &mut App, _tx: &mut Tx, thread: &ThreadRef) {
+    let name = title(app, thread);
+    let payload = serde_json::json!({ "threadId": thread.thread });
+    app.call(&thread.environment, "projects.createFromThread", payload, move |app, tx, reply| {
+        match reply {
+            Ok(_) => {
+                toast(app, tx, Toast::success(t(app, "Project created", &[])).description(name))
+            }
+            Err(error) => or_toast("Could not turn thread into a project")(app, tx, Err(error)),
+        }
+    });
+}
+
 /// Turns the row's title into a field.
 pub fn rename(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     let title = title(app, thread);
