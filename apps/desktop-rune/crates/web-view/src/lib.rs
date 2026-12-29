@@ -47,7 +47,7 @@ pub use live::{Live, Room};
 #[cfg(target_os = "macos")]
 use mac as system;
 #[cfg(target_os = "macos")]
-pub use mac::{clear_profile, open_in_safari};
+pub use mac::{clear_profile, open_in_safari, set_cookies};
 #[cfg(not(any(target_os = "macos", windows)))]
 use pretend as system;
 #[cfg(not(any(target_os = "macos", windows)))]
@@ -57,7 +57,7 @@ pub use shortcuts::app_shortcuts;
 #[cfg(windows)]
 use win as system;
 #[cfg(windows)]
-pub use win::clear_profile;
+pub use win::{clear_profile, set_cookies};
 
 /// Whether this computer can show web pages in the app.
 pub fn supported() -> bool {
@@ -135,6 +135,32 @@ pub enum Stored {
     /// Sign-ins and the site storage cleared with them.
     Cookies,
     Cache,
+}
+
+/// How a cookie limits itself to sites that may send it back.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CookieSameSite {
+    #[default]
+    Unspecified,
+    NoRestriction,
+    Lax,
+    Strict,
+}
+
+/// One cookie to write into a profile's jar, as [`set_cookies`] takes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cookie {
+    pub url: String,
+    pub name: String,
+    pub value: String,
+    /// `None` for a host-only cookie. A leading-dot domain widens it to subdomains.
+    pub domain: Option<String>,
+    pub path: String,
+    pub secure: bool,
+    pub http_only: bool,
+    /// Unix seconds, or `None` for a session cookie.
+    pub expiration: Option<i64>,
+    pub same_site: CookieSameSite,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

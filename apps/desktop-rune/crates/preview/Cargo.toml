@@ -19,6 +19,7 @@ t3-store = { path = "../store" }
 t3-ui = { path = "../ui" }
 t3-prefs = { path = "../prefs" }
 t3-thread-find = { path = "../thread-find" }
+t3-browser-import = { path = "../browser-import" }
 t3-web-view = { path = "../web-view" }
 tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 ureq = { version = "3", features = ["json"] }
