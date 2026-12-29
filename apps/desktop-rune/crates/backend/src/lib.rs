@@ -282,6 +282,11 @@ pub fn update_settings(app: &mut App, tx: &mut Tx, change: impl FnOnce(&mut Desk
     own_server::update_settings(app, tx, change);
 }
 
+/// An attached debug session uses only its supplied server, even after relaunch.
+pub fn can_configure_wsl(app: &App) -> bool {
+    cfg!(windows) && app.try_get::<Backend>().is_some_and(|backend| !backend.attached)
+}
+
 /// The WSL distros on this computer, or why there are none to list.
 pub fn wsl_distros(
     app: &App,

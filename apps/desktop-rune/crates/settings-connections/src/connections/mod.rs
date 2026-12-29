@@ -70,8 +70,7 @@ fn this_app(app: &App) -> Option<El> {
     if let Some(local) = t3_backend::connection(app, LOCAL) {
         rows.push(local_environment(app, local.enabled));
     }
-    if cfg!(windows) && (!rows.is_empty() || t3_backend::connection(app, t3_backend::WSL).is_some())
-    {
+    if t3_backend::can_configure_wsl(app) {
         rows.extend(wsl::rows(app));
     }
     (!rows.is_empty()).then(|| SettingsSection::new(t(app, "This app", &[])).rows(rows).build(app))

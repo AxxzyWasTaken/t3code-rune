@@ -137,6 +137,7 @@ pub struct Running {
 type Job = Box<dyn FnOnce() + Send>;
 
 pub struct Backend {
+    pub attached: bool,
     pub home: Result<Home, String>,
     pub settings: DesktopSettings,
     /// What the running server was started with.
@@ -161,6 +162,7 @@ impl Backend {
         let (writer, jobs) = channel::<Job>();
         std::thread::spawn(move || jobs.into_iter().for_each(|job| job()));
         Self {
+            attached: false,
             server_settings: Arc::new(Mutex::new(settings.clone())),
             settings,
             secret: crate::random::hex::<32>(),
@@ -222,6 +224,7 @@ pub fn background<T: Send + 'static>(
 
 pub fn start(app: &mut App) {
     if let Some((url, token)) = attached_server() {
+        app.get_mut::<Backend>().attached = true;
         let connector = OwnServer {
             address: Arc::new(Mutex::new(Some(url.clone()))),
             credential: Credential::Once(token),

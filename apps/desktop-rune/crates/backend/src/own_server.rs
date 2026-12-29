@@ -6,7 +6,7 @@ use rune::Tx;
 use t3_core::App;
 
 use crate::connection::ConnectionStatus;
-use crate::connectors::{Credential, OwnServer, attached_server};
+use crate::connectors::{Credential, OwnServer};
 use crate::paths::{Bundle, Home};
 use crate::server::launch::Local;
 use crate::server::{Server, ServerPhase, ServerStatus, Spec};
@@ -131,10 +131,11 @@ pub fn stop_server(app: &mut App, tx: &mut Tx, id: &str) {
 }
 
 pub fn restart_server(app: &mut App, tx: &mut Tx, id: &str) {
-    let Some(entry) = app.get::<Backend>().entry(id) else { return };
+    let backend = app.get::<Backend>();
+    let Some(entry) = backend.entry(id) else { return };
     if let Some(server) = &entry.server {
         server.process.restart();
-    } else if matches!(&*entry.info.id, LOCAL | WSL) && attached_server().is_none() {
+    } else if matches!(&*entry.info.id, LOCAL | WSL) && !backend.attached {
         let id = Arc::clone(&entry.info.id);
         set_enabled(app, tx, &id, true);
     }
