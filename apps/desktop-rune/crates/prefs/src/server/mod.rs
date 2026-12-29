@@ -10,6 +10,7 @@
 //! refuses it, the old value comes back and [`SaveFailed`](crate::SaveFailed) is emitted.
 
 mod names;
+pub mod one_password;
 mod patch;
 mod provider;
 mod settings;

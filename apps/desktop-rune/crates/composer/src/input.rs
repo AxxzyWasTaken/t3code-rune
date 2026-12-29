@@ -145,6 +145,7 @@ fn menu_context(app: &App, thread: &ThreadRef) -> t3_composer_menus::Context {
         project: project.map(|project| project.id.to_string()),
         provider: (!provider.is_empty()).then(|| provider.to_string()),
         attached: t3_attachments::count(app, thread) > 0,
+        secret: t3_requests::pasted::available(app, thread),
         fork: started && send::fork_point(app, thread).is_some(),
         clear: started && capability(app, &thread.environment, "freshContext"),
         compact: started,
@@ -216,8 +217,7 @@ fn accepted(app: &mut App, tx: &mut Tx, Accepted { thread, edit }: &Accepted) {
         Some(Action::Wrapped) => {
             app.emit(tx, t3_core::intent::Navigate(t3_core::Route::Page("wrapped")))
         }
-        // Not offered: `Context::secret` is never set.
-        Some(Action::Secret) => {}
+        Some(Action::Secret) => crate::secrets::open(app, tx, thread),
     }
 }
 
