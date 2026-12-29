@@ -44,13 +44,21 @@ pub fn register(app: &mut App) {
     app.insert(Microphone { status: PermissionStatus::Unsupported, visit: 0 });
     app.on::<ModalChanged>(|app, _, ModalChanged(route)| {
         app.get_mut::<Bots>().0.clear();
+        if *route == Some(PAGE) || *route == Some(Route::Settings("drift")) {
+            check_microphone(app);
+        }
         if *route == Some(PAGE) {
-            let visit = app.get::<Microphone>().visit + 1;
-            app.get_mut::<Microphone>().visit = visit;
-            follow_microphone(app, None, visit);
             for environment in app.environments.keys().cloned().collect::<Vec<_>>() {
                 follow(app, environment);
             }
+        }
+    });
+    app.on::<client::ClientSettingsChanged>(|app, _, change| {
+        if app.shows(&Route::Settings("drift"))
+            && !change.before.drift_enabled
+            && client::settings(app).drift_enabled
+        {
+            check_microphone(app);
         }
     });
     bots::on_change(app, |app, tx, environment| {
@@ -91,10 +99,19 @@ fn follow(app: &mut App, environment: EnvironmentId) {
     app.get_mut::<Bots>().0.insert(environment, (Vec::new(), live));
 }
 
+fn check_microphone(app: &mut App) {
+    let visit = app.get::<Microphone>().visit + 1;
+    app.get_mut::<Microphone>().visit = visit;
+    follow_microphone(app, None, visit);
+}
+
 /// Asks again while the page is open, as the answer may be given in the system's own settings.
 fn follow_microphone(app: &mut App, tick: Option<&mut Tx>, visit: u32) {
     const EVERY: Duration = Duration::from_millis(1500);
-    if !app.shows(&PAGE) || app.get::<Microphone>().visit != visit {
+    let drift = app.shows(&Route::Settings("drift"))
+        && client::settings(app).drift_enabled
+        && crate::index::has_section(app, "drift");
+    if (!app.shows(&PAGE) && !drift) || app.get::<Microphone>().visit != visit {
         return;
     }
     let status = privacy::status(Permission::Microphone);
@@ -123,6 +140,10 @@ fn allow_microphone(app: &mut App, _: &mut Tx) {
 }
 
 fn permissions(app: &App) -> El {
+    microphone_section(app, "Lets you talk to it by holding it down.")
+}
+
+pub(super) fn microphone_section(app: &App, words: &'static str) -> El {
     let c = &app.colors;
     let status = app.get::<Microphone>().status;
     let control = if status.is_granted() || !status.is_supported() {
@@ -145,7 +166,7 @@ fn permissions(app: &App) -> El {
             .on_press(allow_microphone)
             .build(app)
     };
-    let words = t(app, "Lets you talk to it by holding it down.", &[]);
+    let words = t(app, words, &[]);
     let microphone = SettingsRow::new("pet-microphone", t(app, "Microphone", &[]))
         .description(words)
         .control(control);

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use rune::{Shortcut, ShortcutError, ShortcutId, Tx};
 use serde::Deserialize;
 use serde_json::json;
-use t3_core::intent::{Connected, Disconnected, Navigate};
+use t3_core::intent::{Connected, Disconnected, DriftShortcutTaken, Navigate};
 use t3_core::{App, EnvironmentId, Route, RpcError, StreamEvent, Subscription};
 use t3_prefs::client::{self, ClientSettingsChanged};
 use t3_prefs::server::{self, ServerConfigChanged};
@@ -85,7 +85,6 @@ struct Drift {
     /// The shortcut asked for, and the registration once the system gave it.
     wanted: Option<Shortcut>,
     held: Option<ShortcutId>,
-    taken: bool,
     pressed: Option<Instant>,
     agent: Agent,
     following: Option<(EnvironmentId, Option<Subscription>)>,
@@ -105,7 +104,10 @@ impl Drift {
 
 pub fn register(app: &mut App) {
     app.insert(Drift::default());
+    app.insert(DriftShortcutTaken(false));
     app.on::<ClientSettingsChanged>(|app, tx, _| follow(app, tx));
+    app.on::<server::ServerSettingsChanged>(|app, tx, _| follow(app, tx));
+    app.on::<t3_prefs::keys::KeybindingsChanged>(|app, tx, _| follow(app, tx));
     app.on::<ServerConfigChanged>(|app, tx, _| follow(app, tx));
     app.on::<Connected>(|app, tx, Connected(environment)| {
         // A new connection starts the stream over.
@@ -120,7 +122,7 @@ pub fn register(app: &mut App) {
 
 /// Whether another app holds Drift's shortcut, so pressing it does nothing here.
 pub fn shortcut_taken(app: &App) -> bool {
-    app.get::<Drift>().taken
+    app.try_get::<DriftShortcutTaken>().is_some_and(|taken| taken.0)
 }
 
 /// Holds the shortcut and follows the agent while Drift is on in Settings, and lets go of both,
@@ -181,21 +183,24 @@ fn hold(app: &mut App, shortcut: Option<Shortcut>) {
     if let Some(held) = drift.held.take() {
         _ = handle.unregister_shortcut(held);
     }
-    drift.taken = false;
     drift.wanted = shortcut.clone();
+    app.get_mut::<DriftShortcutTaken>().0 = false;
     let Some(shortcut) = shortcut else { return };
     // On Wayland the person is asked first, which can take minutes.
     std::thread::spawn(move || {
         let result = handle.register_shortcut_named(shortcut.clone(), "drift", "Drift", pressed);
         let updates = handle.clone();
         updates.update(move |app: &mut App, tx| {
-            tx.live_only();
             let drift = app.get_mut::<Drift>();
             match result {
                 Ok(id) if drift.wanted.as_ref() == Some(&shortcut) => drift.held = Some(id),
                 // Changed again while the system was deciding.
                 Ok(id) => _ = handle.unregister_shortcut(id),
-                Err(why) => drift.taken = matches!(why, ShortcutError::Conflict),
+                Err(ShortcutError::Conflict) if drift.wanted.as_ref() == Some(&shortcut) => {
+                    app.get_mut::<DriftShortcutTaken>().0 = true;
+                    tx.animated();
+                }
+                Err(_) => {}
             }
         });
     });

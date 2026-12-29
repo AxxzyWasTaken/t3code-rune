@@ -19,6 +19,9 @@ pub struct NewTab {
 /// Another page is open over the main one, or none is any more.
 pub struct ModalChanged(pub Option<Route>);
 
+/// Whether the system rejected Drift's shortcut because another app holds it.
+pub struct DriftShortcutTaken(pub bool);
+
 /// Shows something in the right panel, opening the panel if it is closed.
 pub struct OpenPanel {
     pub thread: ThreadRef,
