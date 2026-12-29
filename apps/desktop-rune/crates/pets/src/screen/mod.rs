@@ -467,8 +467,8 @@ impl Frame {
     }
 
     fn image(&self) -> Option<Value> {
-        let rgb: Vec<u8> =
-            self.rgba.chunks_exact(4).flat_map(|pixel| pixel[..3].iter().copied()).collect();
+        let (pixels, _) = self.rgba.as_chunks::<4>();
+        let rgb: Vec<u8> = pixels.iter().flat_map(|&[r, g, b, _]| [r, g, b]).collect();
         let bytes = rune::encode_jpeg_rgb8(self.width, self.height, &rgb, 72).ok()?;
         let data = BASE64_STANDARD.encode(&bytes);
         Some(json!({
