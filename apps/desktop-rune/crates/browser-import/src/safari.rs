@@ -118,6 +118,10 @@ pub(crate) fn parse_binary_cookies(buffer: &[u8]) -> Result<Vec<ImportedCookie>,
             }
             let path = if path.is_empty() { "/".to_owned() } else { path };
             let secure = flags & FLAG_SECURE != 0;
+            // Far beyond any real date, but still exact in an f64 and safe to add to.
+            if !expiry.is_finite() || expiry > 1e15 {
+                return Err(fail());
+            }
             let expiration =
                 (expiry > 0.0).then(|| expiry.floor() as i64 + APPLE_EPOCH_OFFSET_SECONDS);
             let (url, scope_domain) = cookie_scope(&domain, &path, secure);
@@ -254,6 +258,14 @@ mod tests {
         assert_eq!(plain.url, "http://host.test/");
         assert_eq!(plain.path, "/");
         assert_eq!(plain.expiration, None);
+    }
+
+    #[test]
+    fn rejects_an_impossible_expiry() {
+        for expiry in [f64::INFINITY, f64::NAN, f64::MAX] {
+            let bytes = file(&[page(&[record("a.test", "x", "/", "y", 0, expiry)])]);
+            assert!(matches!(parse_binary_cookies(&bytes), Err(ImportError::ReadFailed)));
+        }
     }
 
     #[test]

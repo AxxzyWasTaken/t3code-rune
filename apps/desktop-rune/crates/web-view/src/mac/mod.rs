@@ -455,6 +455,11 @@ fn configuration(
     }
 }
 
+/// Whether a named profile keeps a store of its own, which needs macOS 14.
+pub fn keeps_named_profiles() -> bool {
+    identifier(&Profile::Named("any".into())).is_some()
+}
+
 fn identifier(profile: &Profile) -> Option<Retained<NSUUID>> {
     let Profile::Named(id) = profile else { return None };
     let class = <WKWebsiteDataStore as objc2::ClassType>::class();
@@ -553,14 +558,22 @@ pub fn set_cookies(profile: &Profile, cookies: Vec<Cookie>, done: impl Fn(usize)
     if count == 0 {
         return done(0);
     }
-    let refs: Vec<&NSHTTPCookie> = built.iter().map(|cookie| &**cookie).collect();
-    let array = NSArray::from_slice(&refs);
-    let finished = RcBlock::new(move || done(count));
-    // SAFETY: a live cookie store and a live array, on the main thread.
-    unsafe { jar.setCookies_completionHandler(&array, Some(&finished)) };
+    // One by one: the call for a whole list only exists since macOS 26.
+    let left = Cell::new(count);
+    let finished = RcBlock::new(move || {
+        left.set(left.get() - 1);
+        if left.get() == 0 {
+            done(count);
+        }
+    });
+    for cookie in &built {
+        // SAFETY: a live cookie store and a live cookie, on the main thread.
+        unsafe { jar.setCookie_completionHandler(cookie, Some(&finished)) };
+    }
 }
 
-/// Builds an `NSHTTPCookie` from an imported one. `None` when the system rejects the properties.
+/// Builds an `NSHTTPCookie` from an imported one. `None` when the system rejects the properties, or
+/// would let a page's scripts read a cookie that its site keeps from them.
 fn make_cookie(cookie: &Cookie) -> Option<Retained<NSHTTPCookie>> {
     let name = NSString::from_str(&cookie.name);
     let value = NSString::from_str(&cookie.value);
@@ -587,6 +600,11 @@ fn make_cookie(cookie: &Cookie) -> Option<Retained<NSHTTPCookie>> {
             keys.push(NSHTTPCookieSecure);
             values.push(&*truth);
         }
+        if cookie.http_only {
+            // The system has no constant for it. WebKit writes the same name for its own cookies.
+            keys.push(ns_string!("HttpOnly"));
+            values.push(&*truth);
+        }
         if let Some(expires) = &expires {
             keys.push(NSHTTPCookieExpires);
             values.push(&**expires);
@@ -606,7 +624,8 @@ fn make_cookie(cookie: &Cookie) -> Option<Retained<NSHTTPCookie>> {
     let properties: Retained<NSDictionary<NSString, AnyObject>> =
         NSDictionary::from_slices(&keys, &values);
     // SAFETY: the dictionary holds only the property types the system expects.
-    unsafe { NSHTTPCookie::cookieWithProperties(&properties) }
+    let made = unsafe { NSHTTPCookie::cookieWithProperties(&properties) }?;
+    (made.isHTTPOnly() == cookie.http_only).then_some(made)
 }
 
 /// The bare host of a cookie's URL, used as a host-only cookie's domain.
@@ -681,4 +700,29 @@ fn png(image: &NSImage) -> Option<Vec<u8>> {
     let data =
         unsafe { bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &options)? };
     Some(data.to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_imported_cookie_keeps_its_protections() {
+        for on in [true, false] {
+            let cookie = Cookie {
+                url: "https://example.test/".into(),
+                name: "sid".into(),
+                value: "made-up".into(),
+                domain: None,
+                path: "/".into(),
+                secure: on,
+                http_only: on,
+                expiration: Some(4_000_000_000),
+                same_site: CookieSameSite::Lax,
+            };
+            let made = make_cookie(&cookie).unwrap();
+            assert_eq!((made.isHTTPOnly(), made.isSecure()), (on, on));
+            assert_eq!(made.domain().to_string(), "example.test");
+        }
+    }
 }

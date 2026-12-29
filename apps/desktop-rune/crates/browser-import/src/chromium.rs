@@ -144,15 +144,12 @@ pub(crate) fn read_chromium_cookies(
     let conn = snapshot(database)?;
 
     // Chromium razes a damaged jar to a file with no tables and rebuilds it on its next write.
-    let has_table: bool = conn
-        .query_row(
-            "select 1 from sqlite_master where type = 'table' and name = 'cookies'",
-            [],
-            |_| Ok(true),
-        )
-        .unwrap_or(false);
-    if !has_table {
-        return Ok(CookieReadResult::default());
+    let table = "select 1 from sqlite_master where type = 'table' and name = 'cookies'";
+    match conn.query_row(table, [], |_| Ok(())) {
+        Ok(()) => {}
+        Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(CookieReadResult::default()),
+        // Locked or damaged is not the same as empty.
+        Err(_) => return Err(ImportError::ReadFailed),
     }
 
     let schema_version: i64 = conn
@@ -361,6 +358,10 @@ mod tests {
             [],
         )
         .unwrap();
+        // One that is held is not reported as empty.
+        db.execute_batch("begin exclusive").unwrap();
+        let held = read_chromium_cookies(&path, &ChromiumKeys::default(), Platform::Linux);
+        assert_eq!(held.err(), Some(ImportError::ReadFailed));
         drop(db);
 
         let keys = ChromiumKeys { cbc_v10: Some(key), ..Default::default() };

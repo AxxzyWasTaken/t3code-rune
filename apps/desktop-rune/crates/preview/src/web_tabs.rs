@@ -228,7 +228,8 @@ fn named_destination(profiles: &[client::BrowserProfile], id: &str) -> bool {
 /// An unknown local policy or a missing profile must never fall back to the default store.
 #[cfg(any(target_os = "macos", windows))]
 pub fn can_import(app: &App, id: &str) -> bool {
-    if !named_destination(&client::settings(app).browser_profiles, id) || !t3_web_view::supported()
+    if !named_destination(&client::settings(app).browser_profiles, id)
+        || !t3_web_view::keeps_named_profiles()
     {
         return false;
     }
