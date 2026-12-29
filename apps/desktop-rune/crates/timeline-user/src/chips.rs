@@ -97,7 +97,13 @@ fn run(app: &mut App, tx: &mut Tx, key: &str, thread: &ThreadRef, press: &Press)
 /// Opens a link in a message: a file in the panel, anything else as a link in a reply.
 pub(crate) fn follow(app: &mut App, tx: &mut Tx, thread: &ThreadRef, url: &str) {
     match crate::text::file_link(url) {
-        Some((path, line)) => run(app, tx, "", thread, &Press::File(path, line)),
+        Some((path, line)) => {
+            let owner = thread.clone();
+            let press = Press::File(path.clone(), line);
+            t3_markdown::with_workspace_file(app, tx, thread, &path, move |app, tx| {
+                run(app, tx, "", &owner, &press);
+            });
+        }
         None => t3_markdown::open_address(app, tx, thread, url),
     }
 }
