@@ -111,9 +111,13 @@ pub fn forget(app: &mut App, environment: &str) {
 }
 
 fn listen(app: &mut App, environment: EnvironmentId) {
+    let generation = server::connection(app, &environment);
     let env = environment.clone();
     let changes =
         app.subscribe(&environment, "subscribeAuthAccess", json!({}), move |app, tx, event| {
+            if server::connection(app, &env) != generation {
+                return;
+            }
             match event {
                 StreamEvent::Values(events) => apply(app, tx, &env, events),
                 StreamEvent::End(result) => {
@@ -131,13 +135,19 @@ fn listen(app: &mut App, environment: EnvironmentId) {
 
 fn apply(app: &mut App, tx: &mut Tx, environment: &EnvironmentId, events: Vec<Value>) {
     let Some(followed) = app.get_mut::<Live>().by_id.get_mut(environment) else { return };
-    let read = events.into_iter().try_for_each(|event| Snapshot::apply(&mut followed.lists, event));
-    if let Err(error) = read {
-        return fail(app, tx, environment, error.to_string());
-    }
+    let baseline = match Snapshot::apply_batch(&mut followed.lists, events) {
+        Ok(baseline) => baseline,
+        Err(error) => return fail(app, tx, environment, error.to_string()),
+    };
     followed.failure = None;
     tx.animated();
+    if let Some(latest) = baseline
+        && followed.scopes.as_ref().is_some_and(|held| scopes::has(held, "access:write"))
+    {
+        super::notices::start(app, environment, latest);
+    }
     approvals::announce(app, tx, environment);
+    super::notices::refresh(app, tx);
 }
 
 /// The lists go too: with the stream over, they would only grow older.
@@ -145,6 +155,7 @@ fn fail(app: &mut App, tx: &mut Tx, environment: &str, reason: String) {
     if let Some(followed) = app.get_mut::<Live>().by_id.get_mut(environment) {
         followed.lists = None;
         followed.failure = Some(reason);
+        super::notices::refresh(app, tx);
         tx.animated();
     }
 }
