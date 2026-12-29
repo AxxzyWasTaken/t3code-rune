@@ -94,7 +94,7 @@ impl Look {
     }
 }
 
-fn hash(value: impl Hash) -> u64 {
+pub(crate) fn hash(value: impl Hash) -> u64 {
     use std::hash::{DefaultHasher, Hasher};
     let mut hasher = DefaultHasher::new();
     value.hash(&mut hasher);
@@ -180,7 +180,7 @@ pub fn draw(
     let doc = message.doc.borrow();
     // A signed picture is private to its page, even if a chat uses the same URL.
     let picture_prefix = match (page, thread) {
-        (Some(page), _) => format!("page {} ", hash(page)),
+        (Some(page), _) => page.picture_prefix(),
         (_, Some(thread)) => format!("{} {} ", thread.environment, thread.thread),
         _ => String::new(),
     };
