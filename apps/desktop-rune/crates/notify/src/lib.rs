@@ -98,12 +98,17 @@ pub fn register(app: &mut App) {
     app.on::<ClientSettingsChanged>(|app, tx, change| {
         let (before, now) = (&change.before, client::settings(app));
         let (was_on, is_on) = (is_on(before), is_on(now));
-        if before.notification_mode != now.notification_mode {
+        let toasts_off = before.in_app_notifications_enabled && !now.in_app_notifications_enabled;
+        if before.notification_mode != now.notification_mode
+            && matches!(now.notification_mode, NotificationMode::Off | NotificationMode::Sound)
+        {
             present::forget_all(app);
         }
-        if !is_on {
+        if toasts_off {
             present::close_toast(app, tx);
             notices::close_all(app, tx);
+        }
+        if !is_on {
             app.get_mut::<Notices>().environments.clear();
         } else if !was_on {
             let known: Vec<_> = app.get::<Store>().shells().map(|(id, _)| id.clone()).collect();
@@ -130,6 +135,7 @@ fn close_hidden(app: &mut App, tx: &mut Tx) {
     let hidden: HashSet<_> = notices
         .pending
         .keys()
+        .chain(notices.waiting.iter().map(|waiting| &waiting.banner.thread))
         .chain(notices.toast.iter())
         .chain(notices.badged.iter())
         .filter(|thread| !scope.contains_thread(app, thread))
@@ -392,15 +398,44 @@ mod tests {
             ThreadRef { environment: thread.environment.clone(), thread: "preparing".into() };
         let other = scope(&app).group_of(&kept.environment, "harbor").unwrap().key.clone();
         register(&mut app);
-        client::update(&mut app, tx, |settings| settings.in_app_notifications_enabled = true);
+        client::update(&mut app, tx, |settings| {
+            settings.in_app_notifications_enabled = true;
+            settings.notification_mode = NotificationMode::Notifications;
+        });
         tell(&mut app, tx, thread, Kind::Completion);
         assert_eq!(app.get::<Notices>().toast.as_ref(), Some(thread));
         assert!(t3_ui::is_toast_shown(&app, present::TOAST));
         app.get_mut::<Notices>().badged.extend([thread.clone(), kept.clone()]);
+        let queue = |app: &mut App, thread: &ThreadRef| {
+            let banner = answer::Banner {
+                thread: thread.clone(),
+                title: "Input needed".into(),
+                body: String::new(),
+                visited: None,
+                pet: None,
+            };
+            answer::post_when_known(
+                app,
+                answer::Waiting { banner, request: "same-id".into(), detail: None, ticket: 0 },
+            );
+        };
+        queue(&mut app, thread);
+        queue(&mut app, thread);
+        queue(&mut app, &kept);
+        assert_eq!(app.get::<Notices>().waiting.len(), 2);
         set_scope(&mut app, tx, vec![other]);
         assert!(app.get::<Notices>().toast.is_none());
         assert!(!t3_ui::is_toast_shown(&app, present::TOAST));
         assert_eq!(app.get::<Notices>().badged, HashSet::from([kept.clone()]));
+        let waiting = &app.get::<Notices>().waiting;
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(&waiting[0].banner.thread, &kept);
+        client::update(&mut app, tx, |settings| {
+            settings.notification_mode = NotificationMode::NotificationsAndSound;
+        });
+        assert_eq!(app.get::<Notices>().waiting.len(), 1);
+        client::update(&mut app, tx, |settings| settings.notification_mode = NotificationMode::Off);
+        assert!(app.get::<Notices>().waiting.is_empty());
         // This also covers a delayed delivery after switching projects.
         tell(&mut app, tx, thread, Kind::Input);
         assert!(app.get::<Notices>().toast.is_none());
@@ -434,6 +469,12 @@ mod tests {
         assert!(app.get::<Notices>().toast.is_none());
         tell(&mut app, tx, thread, Kind::Input);
         assert_eq!(app.get::<Notices>().toast.as_ref(), Some(thread));
+        client::update(&mut app, tx, |settings| {
+            settings.notification_mode = NotificationMode::Notifications;
+            settings.in_app_notifications_enabled = false;
+        });
+        assert!(app.get::<Notices>().toast.is_none());
+        assert!(!t3_ui::is_toast_shown(&app, present::TOAST));
         t3_prefs::flush(&app);
         let _ = std::fs::remove_dir_all(dir);
     }

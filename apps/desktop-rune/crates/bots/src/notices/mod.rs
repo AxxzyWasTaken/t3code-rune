@@ -554,9 +554,12 @@ pub fn close_all(app: &mut App, tx: &mut Tx) {
 }
 
 /// Whether a notice in the window asks this already.
-pub fn is_asking(app: &App, request: &str) -> bool {
+pub fn is_asking(app: &App, thread: &ThreadRef, request: &str) -> bool {
     let shown = app.try_get::<data::Bots>().into_iter().flat_map(|bots| &bots.shown);
-    let mut asking = shown.filter(|shown| shown.news.request.as_deref() == Some(request));
+    let mut asking = shown.filter(|shown| {
+        shown.news.asked_in.as_ref() == Some(thread)
+            && shown.news.request.as_deref() == Some(request)
+    });
     asking.any(|shown| is_toast_shown(app, &shown.toast))
 }
 
