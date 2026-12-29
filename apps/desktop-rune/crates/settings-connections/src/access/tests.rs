@@ -187,3 +187,27 @@ fn new_devices_start_quiet_and_count_once_across_managed_hosts() {
     assert_eq!(notice.devices.len(), 1);
     assert_eq!(notice.devices["phone"].ip_address, None);
 }
+
+#[test]
+fn first_sign_in_while_settings_load_is_not_part_of_the_baseline() {
+    let event = |devices: Value| {
+        json!({
+            "type":"snapshot",
+            "payload": {"clientSessions":[], "pairingLinks":[], "connectDevices":devices}
+        })
+    };
+    let joined = event(json!([{
+        "approvedAt":iso(NOW), "proofKeyThumbprint":"tablet",
+        "client":{"label":"iPad","os":"iPadOS"}
+    }]));
+    let mut lists = None;
+    let baseline =
+        Snapshot::apply_batch(&mut lists, vec![event(json!([])), joined.clone()]).unwrap();
+    assert_eq!(baseline, Some(0));
+    assert_eq!(Snapshot::apply_batch(&mut lists, vec![joined]).unwrap(), None);
+    let mut host = env("Studio", lists.as_ref());
+    host.approval_required = false;
+    let mut notice = super::notices::Notice::default();
+    notice.watch(&host, baseline);
+    assert_eq!(notice.devices["tablet"].label.as_deref(), Some("iPad"));
+}

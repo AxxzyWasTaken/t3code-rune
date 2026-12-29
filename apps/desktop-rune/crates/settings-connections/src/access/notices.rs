@@ -48,6 +48,13 @@ impl Notice {
     }
 }
 
+pub(super) fn start(app: &mut App, id: &EnvironmentId, latest: i64) {
+    let key = format!("access.seen.{id}");
+    if ui_state::get::<i64>(app, &key).is_none() {
+        ui_state::set(app, &key, &latest);
+    }
+}
+
 fn mark(app: &mut App, targets: &[(EnvironmentId, i64)]) {
     for (id, latest) in targets {
         let key = format!("access.seen.{id}");
