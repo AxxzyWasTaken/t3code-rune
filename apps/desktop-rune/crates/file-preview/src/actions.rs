@@ -131,8 +131,7 @@ pub fn buttons(app: &App, thread: &ThreadRef, key: &FileKey, file: Option<&OpenF
     let label = if file.saving_copy { "Preparing file…" } else { "Save file" };
     let of = key.clone();
     let save = tool("save", Icon::Download, t(app, label, &[])).busy(file.saving_copy);
-    let owner = thread.clone();
-    buttons.push(save.on_press(move |_, tx| save_copy(tx, &owner, &of)).build(app));
+    buttons.push(save.on_press(move |_, tx| save_copy(tx, &of)).build(app));
     if key.attachment.is_some() {
         buttons.push(attachment::add_button(app, thread, key, file));
     }
@@ -164,13 +163,12 @@ pub fn open_in_browser(app: &mut App, thread: &ThreadRef, key: &FileKey) {
 }
 
 /// Saves the file as it is on the server to a place the person picks.
-pub fn save_copy(tx: &mut Tx, thread: &ThreadRef, key: &FileKey) {
-    let thread = thread.clone();
+fn save_copy(tx: &mut Tx, key: &FileKey) {
     let of = key.clone();
     choose_save_path(tx, "Save file", key.name(), move |app, to, _| {
-        if let Some(file) = app.get_mut::<Files>().file_mut(&of) {
-            file.saving_copy = true;
-        }
+        let Some(file) = app.get_mut::<Files>().file_mut(&of) else { return };
+        file.saving_copy = true;
+        let thread = file.thread.clone();
         asset::create(app, &thread, &of.clone(), Purpose::Attachment, move |app, tx, asset| {
             match asset {
                 Ok(asset) => {

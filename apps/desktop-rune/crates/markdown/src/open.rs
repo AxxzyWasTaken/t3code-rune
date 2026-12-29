@@ -40,7 +40,12 @@ pub fn follow(app: &mut App, tx: &mut Tx, look: &Look, href: &str) {
         Target::File(file) | Target::NamedFile(file) => {
             let Some(thread) = thread else { return };
             let root = root(app, Some(thread));
-            let path = paths::relative_to(&file.path, root.as_deref()).to_owned();
+            let relative = paths::relative_to(&file.path, root.as_deref());
+            if !paths::in_workspace(relative) {
+                let title = t(app, "The requested path is outside the workspace.", &[]);
+                return t3_ui::toast(app, tx, Toast::error(title));
+            }
+            let path = relative.to_owned();
             show(app, tx, thread, Panel::File { path, line: file.line });
         }
         Target::Thread(thread) => app.emit(tx, Navigate(Route::Thread(thread))),
@@ -163,13 +168,13 @@ fn file_items(app: &App, thread: Option<ThreadRef>, file: FileLink, menu: Menu) 
         Some(root) if !paths::is_absolute(&file.path) => paths::join(root, &file.path),
         _ => file.path,
     };
-    let menu = match (thread.as_ref(), app.try_get::<FileMenu>()) {
-        (Some(thread), Some(actions)) => (actions.0)(app, thread, &relative, file.line, menu),
-        _ => menu,
-    };
     let reveal = full.clone();
-    let menu = match thread {
-        Some(thread) if paths::is_absolute(&full) => menu
+    let menu = match (thread, app.try_get::<FileMenu>()) {
+        (Some(_), _) if !paths::in_workspace(&relative) => {
+            menu.label(t(app, "The requested path is outside the workspace.", &[])).separator()
+        }
+        (Some(thread), Some(actions)) => (actions.0)(app, &thread, &relative, file.line, menu),
+        (Some(thread), None) if paths::is_absolute(&full) => menu
             .item(
                 MenuItem::new(t!(app, "Reveal in file manager"))
                     .icon(Icon::FolderOpen)

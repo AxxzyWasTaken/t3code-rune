@@ -77,6 +77,65 @@ pub fn download(app: &App, tx: &mut Tx, root: &Root, file: Path) {
     });
 }
 
+/// The OS pastes a file by path. Keep the last downloaded copy while the clipboard uses it.
+struct StagedFile(PathBuf);
+
+impl Drop for StagedFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+        if let Some(dir) = self.0.parent() {
+            let _ = std::fs::remove_dir(dir);
+        }
+    }
+}
+
+struct CopyRequest(t3_store::Id);
+
+pub fn copy_file(app: &mut App, tx: &mut Tx, root: &Root, path: &str) {
+    let request = t3_store::new_id();
+    app.insert(CopyRequest(request.clone()));
+    let publish = |tx: &mut Tx, file: PathBuf, staged: Option<StagedFile>| {
+        let content = rune::ClipboardContent::default().with_files([file]);
+        tx.copy_rich_then(content, move |app: &mut App, result, tx| match result {
+            Ok(()) => {
+                app.insert(staged);
+                toast(app, tx, Toast::success(t(app, "File copied", &[])));
+            }
+            Err(rune::CopyError::Superseded) => {}
+            Err(_) => toast(app, tx, Toast::error(t(app, "Could not copy file", &[]))),
+        });
+    };
+    if t3_prefs::server::is_local(&root.environment) {
+        return publish(tx, on_disk(root, path), None);
+    }
+    let name = path::name(path);
+    let dir = std::env::temp_dir().join(format!("rune-clipboard-{request}"));
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    if matches!(name, "" | "." | "..")
+        || name.contains([':', '\\'])
+        || builder.create(&dir).is_err()
+    {
+        return toast(app, tx, Toast::error(t(app, "Could not copy file", &[])));
+    }
+    let staged = StagedFile(dir.join(name));
+    save(app, root, path, staged.0.clone(), Destination::Drop, move |app, tx, saved| {
+        if app.get::<CopyRequest>().0 != request {
+            return;
+        }
+        match saved {
+            Ok(()) => publish(tx, staged.0.clone(), Some(staged)),
+            Err(error) => {
+                toast(app, tx, Toast::error(t(app, "Could not copy file", &[])).description(error))
+            }
+        }
+    });
+}
+
 enum Destination {
     SaveDialog,
     Drop,

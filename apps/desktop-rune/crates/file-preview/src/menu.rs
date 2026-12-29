@@ -1,5 +1,7 @@
 //! Actions on a file mentioned in chat, before a preview has ever been opened.
 
+use rune::Tx;
+use serde_json::json;
 use t3_core::{
     App, ThreadRef,
     intent::{OpenPanel, Panel},
@@ -7,70 +9,146 @@ use t3_core::{
 use t3_files::open_in;
 use t3_prefs::{t, t_in};
 use t3_store::{Store, ThreadDetail};
-use t3_ui::{Icon, Menu, MenuItem};
+use t3_ui::{Icon, Menu, MenuItem, Toast};
 
-use crate::{actions, kind::Kind, state::locate};
+use crate::{
+    actions,
+    kind::Kind,
+    state::{FileKey, locate},
+};
+
+#[derive(Clone, Copy)]
+enum Action {
+    Preview,
+    Editor(&'static open_in::Editor, Option<u32>),
+    Browser,
+    Reveal,
+    Download,
+    Copy,
+}
 
 pub fn items(app: &App, thread: &ThreadRef, path: &str, line: Option<u32>, mut menu: Menu) -> Menu {
-    let Some(key) = locate(app, thread, path) else { return menu };
+    let Some(key) = locate(app, thread, path) else {
+        return menu.label(t(app, "This thread is no longer available.", &[])).separator();
+    };
     let folder = path == "." || path.ends_with(['/', '\\']);
     let kind = Kind::of(path);
-    let panel = |label, icon, panel: Panel| {
-        let thread = thread.clone();
-        MenuItem::new(t(app, label, &[])).icon(icon).on_select(move |app, tx| {
-            app.emit(tx, OpenPanel { thread: thread.clone(), panel: panel.clone() });
+    let item = |label, icon, action: Option<Action>| {
+        let (thread, key) = (thread.clone(), key.clone());
+        MenuItem::new(label).icon(icon).disabled(action.is_none()).on_select(move |app, tx| {
+            if let Some(action) = action {
+                run(app, tx, &thread, &key, folder, action);
+            }
         })
     };
     if matches!(kind, Kind::Image | Kind::Video | Kind::Audio) {
-        menu = menu.item(panel(
-            "Preview media",
-            Icon::Eye,
-            Panel::File { path: path.to_owned(), line: None },
-        ));
+        menu = menu.item(item(t(app, "Preview media", &[]), Icon::Eye, Some(Action::Preview)));
     }
-    if !key.is_host()
-        && !folder
+    if !folder
+        && matches!(&app.route, t3_core::Route::Thread(current) if current == thread)
         && let Some(detail) = app.get::<Store>().detail(thread)
         && let Some(diff) = latest_diff(detail, &key.path)
     {
-        menu = menu.item(panel("Open diff", Icon::FileDiff, diff));
+        let thread = thread.clone();
+        menu = menu.item(MenuItem::new(t(app, "Open diff", &[])).icon(Icon::FileDiff).on_select(
+            move |app, tx| app.emit(tx, OpenPanel { thread: thread.clone(), panel: diff.clone() }),
+        ));
     }
-    let target = if folder {
-        open_in::Target::folder(&thread.environment, key.absolute())
-    } else {
-        open_in::Target::file(&thread.environment, key.absolute(), line)
-    };
     let editor = open_in::preferred_editor(app, &thread.environment);
     let label = match editor {
         Some(editor) => t3_prefs::t!(app, "Open in {editor}", editor = editor.name(app)),
         None => t(app, "Open in editor", &[]),
     };
-    menu = menu.item(
-        MenuItem::new(label).icon(Icon::ExternalLink).disabled(editor.is_none()).on_select(
-            move |app, tx| {
-                if let Some(editor) = editor {
-                    open_in::open(app, tx, &target, editor);
-                }
-            },
-        ),
-    );
+    menu = menu.item(item(label, Icon::ExternalLink, editor.map(|it| Action::Editor(it, line))));
     if kind == Kind::Html || path.to_ascii_lowercase().ends_with(".pdf") {
-        let (thread, of) = (thread.clone(), key.clone());
-        menu = menu.item(
-            MenuItem::new(t(app, "Open in integrated browser", &[]))
-                .icon(Icon::Globe)
-                .on_select(move |app, _| actions::open_in_browser(app, &thread, &of)),
-        );
+        menu = menu.item(item(
+            t(app, "Open in integrated browser", &[]),
+            Icon::Globe,
+            Some(Action::Browser),
+        ));
     }
+    menu = menu.item(item(
+        t(app, "Reveal in file manager", &[]),
+        Icon::FolderOpen,
+        Some(Action::Reveal),
+    ));
     if !folder {
-        let thread = thread.clone();
-        menu = menu.item(
-            MenuItem::new(t_in(app, "verb, saves a file", "Download", &[]))
-                .icon(Icon::Download)
-                .on_select(move |_, tx| actions::save_copy(tx, &thread, &key)),
+        menu = menu.item(item(
+            t_in(app, "verb, saves a file", "Download", &[]),
+            Icon::Download,
+            Some(Action::Download),
+        ));
+        menu = menu.item(item(t(app, "Copy file", &[]), Icon::Copy, Some(Action::Copy)));
+    }
+    menu.separator()
+}
+
+fn run(
+    app: &mut App,
+    tx: &mut Tx,
+    thread: &ThreadRef,
+    key: &FileKey,
+    folder: bool,
+    action: Action,
+) {
+    // The server can grant host files, including symlinks out of the project. Only
+    // the workspace read reports that case, and it caps the response at 1 MiB.
+    let (method, input) = if folder {
+        ("projects.listEntries", json!({"cwd": key.cwd, "directoryPath": key.path}))
+    } else {
+        (
+            "projects.readFile",
+            json!({"cwd": key.cwd, "relativePath": key.path, "encoding":"base64", "allowMissing":true}),
+        )
+    };
+    let (thread, key) = (thread.clone(), key.clone());
+    let environment = thread.environment.clone();
+    if !app.environments.contains_key(&environment) {
+        return t3_ui::toast(
+            app,
+            tx,
+            Toast::error(t(app, "This environment is not connected.", &[])),
         );
     }
-    menu
+    app.call(&environment, method, input, move |app, tx, reply| {
+        let failure = match reply {
+            Ok(value) if value["exists"] == false => {
+                Some(t3_prefs::t!(app, "'{path}' does not exist.", path = key.path.to_string()))
+            }
+            Ok(value) if value["readOnly"] == true => {
+                Some(t(app, "The path resolves to a location outside the workspace.", &[]))
+            }
+            Err(error) => Some(actions::reason(app, &error)),
+            _ if locate(app, &thread, &key.path).as_ref() != Some(&key) => {
+                Some(t(app, "This thread is no longer available.", &[]))
+            }
+            _ => None,
+        };
+        if let Some(reason) = failure {
+            let title = t(app, "Could not open file", &[]);
+            return t3_ui::toast(app, tx, Toast::error(title).description(reason));
+        }
+        let root = t3_files::Root { environment: key.environment.clone(), cwd: key.cwd.clone() };
+        let path = key.path.replace('\\', "/");
+        match action {
+            Action::Preview => {
+                let panel = Panel::File { path: key.path.to_string(), line: None };
+                app.emit(tx, OpenPanel { thread, panel });
+            }
+            Action::Editor(editor, line) => {
+                let target = if folder {
+                    open_in::Target::folder(&key.environment, key.absolute())
+                } else {
+                    open_in::Target::file(&key.environment, key.absolute(), line)
+                };
+                open_in::open(app, tx, &target, editor);
+            }
+            Action::Browser => actions::open_in_browser(app, &thread, &key),
+            Action::Download => t3_files::download(app, tx, &root, path.into()),
+            Action::Reveal => t3_files::reveal_in_file_manager(app, &root, &path),
+            Action::Copy => t3_files::copy_file(app, tx, &root, &path),
+        }
+    });
 }
 
 fn latest_diff(detail: &ThreadDetail, path: &str) -> Option<Panel> {
