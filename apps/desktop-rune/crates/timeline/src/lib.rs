@@ -8,6 +8,7 @@ mod derive;
 mod footer;
 mod minimap;
 mod place;
+mod reader;
 mod rows;
 mod state;
 mod view;

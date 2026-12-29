@@ -96,6 +96,9 @@ fn remember(app: &mut App, tx: &mut Tx, pane: ChatPane, thread: &ThreadRef) {
 /// Takes in what changed in the open thread.
 pub fn refresh(app: &mut App, tx: &mut Tx, pane: ChatPane) {
     let Some(thread) = pane.get::<Timeline>(app).open.as_ref().cloned() else { return };
+    if pane == ChatPane::Main {
+        crate::reader::refresh(app, tx, &thread);
+    }
     let before = pane.get::<Timeline>(app).last();
     let Some(after) = laid(app, &thread) else { return };
     // A pending first send can be on screen before the thread itself exists.

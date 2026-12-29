@@ -61,6 +61,7 @@ pub enum Goal {
 
 #[derive(Default)]
 pub struct Timeline {
+    pub reader: crate::reader::Reader,
     pub open: Option<ThreadRef>,
     pub memories: HashMap<ThreadRef, Memory>,
     pub goal: Option<Goal>,
@@ -108,6 +109,7 @@ impl Timeline {
     }
 
     pub fn forget_rows(&mut self) {
+        self.reader = crate::reader::Reader::default();
         *self.laid.borrow_mut() = None;
         self.visible = 0..0;
         self.whole = 0..0;
