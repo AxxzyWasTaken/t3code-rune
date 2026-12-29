@@ -29,8 +29,9 @@ pub fn shell(language: &str) -> bool {
 /// Rune removes a closed fence's final newline. Any remaining control character
 /// (including another newline) or invisible formatting could disguise the command.
 fn shell_command<'a>(language: &str, source: &'a str, open: bool) -> Option<&'a str> {
-    static HIDDEN: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]").unwrap());
+    static HIDDEN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\x{2800}]").unwrap()
+    });
     let command = source.trim();
     if open
         || !shell(language)
@@ -283,6 +284,7 @@ mod shell_tests {
         assert_eq!(shell_command("pwsh", "Get-Location `", false), None);
         assert_eq!(shell_command("sh", "pwd", true), None);
         assert_eq!(shell_command("rust", "pwd", false), None);
+        assert_eq!(shell_command("sh", "echo 你好", false), Some("echo 你好"));
         for source in [
             " ",
             "pwd\n",
@@ -294,6 +296,9 @@ mod shell_tests {
             "pwd\u{200b}",
             "pwd\u{2028}ls",
             "pwd\u{2029}ls",
+            "echo ok\u{3164}",
+            "echo ok\u{2800}",
+            "echo ok\u{fe0f}",
         ] {
             assert_eq!(shell_command("sh", source, false), None);
         }

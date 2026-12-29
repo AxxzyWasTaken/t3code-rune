@@ -5,7 +5,7 @@ pub mod model;
 mod run;
 mod save;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rune::{El, Tx, row};
 use serde_json::json;
@@ -26,6 +26,7 @@ pub struct Scripts {
     files: HashMap<ProjectKey, Vec<FileScript>>,
     /// The terminal each script was last run in.
     ran_in: HashMap<(ThreadRef, Id), Id>,
+    launching: HashSet<(ThreadRef, String)>,
     editor: Option<editor::Editor>,
 }
 

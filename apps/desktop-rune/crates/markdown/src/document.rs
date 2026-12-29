@@ -138,6 +138,7 @@ pub struct Doc {
     /// The column the text of the last list item starts in.
     item: usize,
     blank: bool,
+    indented_code: bool,
     note: bool,
     finished: bool,
     stamp: u64,
@@ -160,6 +161,7 @@ impl Default for Doc {
             list: false,
             item: 0,
             blank: true,
+            indented_code: false,
             note: false,
             finished: false,
             stamp: 0,
@@ -427,7 +429,16 @@ impl Doc {
             return;
         }
         if indented && was_blank && !self.list && !in_html {
+            // Rune numbers indented blocks alongside fences. Blank lines within
+            // an indented block do not start another one.
+            if !partial && !self.indented_code {
+                self.piece().fence_count += 1;
+                self.indented_code = true;
+            }
             return self.emit(line, partial);
+        }
+        if !partial {
+            self.indented_code = false;
         }
         // A page's references are links and its names emoji, but not in code in a list.
         let margin = margin(line);

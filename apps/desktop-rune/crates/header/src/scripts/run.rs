@@ -38,6 +38,13 @@ pub(super) fn launch(
     let (worktree, project) = (found.worktree_path.clone(), project.id.clone());
     let ends_with_thread = script.is_some_and(|script| script.stop_on_settle == Some(true));
 
+    // A second click while the terminal is opening must not submit the command twice.
+    let pending = script.is_none().then(|| (thread.clone(), command.to_owned()));
+    if let Some(key) = &pending
+        && !app.get_mut::<Header>().scripts.launching.insert(key.clone())
+    {
+        return;
+    }
     let terminal = if script.is_some() {
         t3_terminal::script_terminal(app, thread, ends_with_thread)
     } else {
@@ -70,29 +77,36 @@ pub(super) fn launch(
     };
     let write = json!({ "threadId": thread.thread, "terminalId": terminal, "data": typed });
     let thread = thread.clone();
-    let name =
-        script.map(|it| it.name.clone()).unwrap_or_else(|| t3_prefs::t!(app, "Chat code block"));
+    let name = script.map(|it| it.name.clone());
+    let finish = move |app: &mut App, tx: &mut Tx, error: Option<t3_core::RpcError>| {
+        if let Some(key) = pending {
+            app.get_mut::<Header>().scripts.launching.remove(&key);
+        }
+        if let Some(error) = error {
+            let title = match name {
+                Some(name) => t3_prefs::t!(app, "Failed to run script \"{name}\".", name = name),
+                None => t3_prefs::t!(app, "Failed to run command in terminal."),
+            };
+            toast(app, tx, Toast::error(title).description(error.to_string()));
+        }
+    };
     let preview = script
         .filter(|it| it.auto_open_preview == Some(true))
         .and_then(|it| it.preview_url.clone());
     app.call(&thread.environment.clone(), "terminal.open", open, move |app, tx, opened| {
         if let Err(error) = opened {
-            return failed(app, tx, &name, error.to_string());
+            return finish(app, tx, Some(error));
         }
         let panel = Panel::Terminal { terminal: Some(terminal) };
         app.emit(tx, OpenPanel { thread: thread.clone(), panel });
         app.call(&thread.environment.clone(), "terminal.write", write, move |app, tx, written| {
             if let Err(error) = written {
-                return failed(app, tx, &name, error.to_string());
+                return finish(app, tx, Some(error));
             }
+            finish(app, tx, None);
             if let Some(url) = preview {
                 app.emit(tx, OpenPanel { thread, panel: Panel::Browser { url: Some(url) } });
             }
         });
     });
-}
-
-fn failed(app: &mut App, tx: &mut Tx, name: &str, why: String) {
-    let title = t3_prefs::t!(app, "Failed to run script \"{name}\".", name = name);
-    toast(app, tx, Toast::error(title).description(why));
 }
