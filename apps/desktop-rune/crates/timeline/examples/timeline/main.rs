@@ -315,18 +315,20 @@ fn the_thread_status_action_targets_the_open_thread() {
         for _ in 0..30 {
             rt.frame(0.016);
         }
-        t3_settings_connections::set_demo_permissions(
-            &mut rt.state,
-            fixtures::ENVIRONMENT,
-            &["orchestration:read"],
-        );
+        let set_access = |scope: &'static str| {
+            handle.update(move |app, tx| {
+                t3_settings_connections::set_demo_permissions(app, fixtures::ENVIRONMENT, &[scope]);
+                app.emit(
+                    tx,
+                    t3_settings_connections::PermissionsChanged(fixtures::ENVIRONMENT.into()),
+                );
+                tx.instant();
+            });
+        };
+        set_access("orchestration:read");
         rt.frame(0.016);
-        assert!(rt.find("thread-status-action").is_none());
-        t3_settings_connections::set_demo_permissions(
-            &mut rt.state,
-            fixtures::ENVIRONMENT,
-            &["orchestration:operate"],
-        );
+        assert!(rt.find("thread-status-action").is_none(), "{show}");
+        set_access("orchestration:operate");
         rt.frame(0.016);
         rt.click("thread-status-action");
         rt.frame(0.016);
