@@ -24,16 +24,17 @@ pub fn decorate(look: &Look, ctx: &InlineTextCtx<'_>, text: &str) -> InlineDecor
         if start >= end {
             continue;
         }
-        let lead = match links::target(href) {
+        let target = links::target(href);
+        let lead = match &target {
             Target::File(file) | Target::NamedFile(file) => t3_ui::file_icon(&file.path, SIZE),
             Target::Thread(_) => mark(Icon::MessageSquare, look.colors.text_muted),
-            Target::Web(url) if look.references.contains(&url) => continue,
-            Target::Web(url) => match site(look, &url) {
+            Target::Web(url) if look.references.contains(url) => continue,
+            Target::Web(url) => match site(look, url) {
                 Some(lead) => lead,
                 None => continue,
             },
             Target::Image(source) => {
-                if let Some((slot, picture)) = thumbnail(look, &source) {
+                if let Some((slot, picture)) = thumbnail(look, source) {
                     let item = InlineBoxItem::replace(*start..*end, slot, picture);
                     out.push_inline_box(item.copy_replaced(false));
                 }
@@ -43,6 +44,16 @@ pub fn decorate(look: &Look, ctx: &InlineTextCtx<'_>, text: &str) -> InlineDecor
         };
         let slot = InlineBox::new(SIZE + SPACE, SIZE).align(InlineAlign::TextCenter);
         let mut icon = el().size(SIZE + SPACE, SIZE).child(lead);
+        if let (Some(thread), Target::File(file) | Target::NamedFile(file)) =
+            (look.thread.as_ref(), target)
+        {
+            let thread = thread.clone();
+            icon = icon.drag_preview_label(file.name()).drag_out(move |app: &App| {
+                let root = open::root(app, Some(&thread))?;
+                let path = crate::paths::join(&root, &file.path);
+                t3_files::drag_file(app, &thread, &path)
+            });
+        }
         if links::change(href).is_some() {
             icon = change_icon(icon, look, href);
         }

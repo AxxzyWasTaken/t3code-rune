@@ -69,6 +69,12 @@ fn for_rows(app: &App, browser: &Browser, menu: Menu, rows: &[&Row]) -> Menu {
             .icon(Icon::Download)
             .on_select(move |app, tx| actions::download(app, tx, &root, files.clone()))
     });
+    let copy_file = file.map(|row| {
+        let (thread, path) = (browser.thread.clone(), path::unambiguous(&row.path));
+        MenuItem::new(t!(app, "Copy file"))
+            .icon(Icon::Files)
+            .on_select(move |app, tx| actions::copy_file(app, tx, &thread, &path))
+    });
     let (at, to_copy) = (root.clone(), paths.clone());
     let copy_path = MenuItem::new(t!(app, "Copy path"))
         .icon(Icon::Copy)
@@ -81,7 +87,13 @@ fn for_rows(app: &App, browser: &Browser, menu: Menu, rows: &[&Row]) -> Menu {
     let add = MenuItem::new(t!(app, "Add to chat"))
         .icon(Icon::MessageSquarePlus)
         .on_select(move |app, tx| actions::add_to_chat(app, tx, &thread, &to_add));
-    menu = menu.maybe(download).item(copy_path).item(copy_mention).item(add).separator();
+    menu = menu
+        .maybe(download)
+        .maybe(copy_file)
+        .item(copy_path)
+        .item(copy_mention)
+        .item(add)
+        .separator();
     if let Some(row) = one {
         menu = new_items(app, browser, menu, row.folder().into()).separator();
     }
