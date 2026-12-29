@@ -3841,6 +3841,7 @@ dependencies = [
  "t3-rpc",
  "t3-server-updates",
  "t3-settings-appearance",
+ "t3-settings-connections",
  "t3-settings-system",
  "t3-store",
  "t3-thread-find",

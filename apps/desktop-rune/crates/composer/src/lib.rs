@@ -61,7 +61,7 @@ pub(crate) struct Composer {
     pub held: HashMap<ThreadRef, send::How>,
     /// New threads whose least busy machine is being looked for.
     pub checks: HashMap<ThreadRef, balance::Check>,
-    /// Sends that wait for that machine.
+    /// Sends waiting for a machine choice or its worktree commands. Edits cancel the wait.
     pub finding: HashMap<ThreadRef, t3_store::Id>,
     /// Threads being resumed.
     pub resuming: HashSet<ThreadRef>,
@@ -124,6 +124,7 @@ pub fn register(app: &mut App) {
         ..Composer::default()
     };
     app.insert(composer);
+    app.insert_per_window::<send::approval::Review>();
     app.insert_per_window::<EditorMotion>();
     app.fill(Slot::Composer, view::composer);
     t3_branch::keep_machine_while(app, keeps_machine);

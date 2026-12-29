@@ -56,6 +56,7 @@ pub fn drop_target(app: &App, thread: &ThreadRef, content: El) -> El {
 }
 
 fn for_thread(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, embedded: bool) -> El {
+    send::approval::dialog(app, thread);
     let width = match client::settings(app).chat_width {
         ChatWidth::Comfortable => 736.0,
         ChatWidth::Wide => 1152.0,
