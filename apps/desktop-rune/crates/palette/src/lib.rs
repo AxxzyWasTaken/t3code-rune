@@ -23,6 +23,7 @@ mod snoozes;
 mod state;
 mod themes;
 mod threads;
+mod triage;
 mod view;
 
 use rune::Tx;
