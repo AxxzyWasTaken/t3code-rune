@@ -142,7 +142,7 @@ impl Surface {
 impl From<&Panel> for Surface {
     fn from(panel: &Panel) -> Self {
         match panel {
-            Panel::Diff { .. } => Surface::Diff,
+            Panel::Diff { .. } | Panel::Commit(_) => Surface::Diff,
             Panel::Files => Surface::Files,
             Panel::File { path, .. } => Surface::File { path: path.clone() },
             Panel::Attachment(file) => Surface::Attachment {

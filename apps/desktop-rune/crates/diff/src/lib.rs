@@ -44,11 +44,20 @@ use crate::scope::Scope;
 pub fn register(app: &mut App) {
     app.insert(Diffs::default());
     app.on::<OpenPanel>(|app, tx, open| {
-        let Panel::Diff { turn, path } = &open.panel else { return };
+        let (scope, path) = match &open.panel {
+            Panel::Diff { turn, path } => {
+                (turn.clone().map_or(Scope::Branch, Scope::Turn), path.clone())
+            }
+            Panel::Commit(sha) => (Scope::Commit(sha.clone()), None),
+            _ => return,
+        };
         load::open(app, &open.thread);
         let panel = app.get_mut::<Diffs>().panel_mut(&open.thread);
-        panel.scope = Some(turn.clone().map_or(Scope::Branch, Scope::Turn));
-        panel.reveal = path.clone();
+        if matches!(scope, Scope::Commit(_)) && panel.repository.take().is_some() {
+            panel.base = None;
+        }
+        panel.scope = Some(scope);
+        panel.reveal = path;
         load::ensure(app, &open.thread);
         load::reveal(app, tx, &open.thread);
     });

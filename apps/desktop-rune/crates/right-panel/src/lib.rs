@@ -365,6 +365,9 @@ fn apply(app: &mut App, tx: &mut Tx, thread: &ThreadRef, change: impl FnOnce(&mu
     if after == before {
         return false;
     }
+    if before.active != after.active || before.open != after.open {
+        t3_core::intent::PanelRevision::advance(app);
+    }
     if current(app).as_ref() == Some(thread) {
         let shown = app.get_mut::<Shown>();
         if after.active != before.active || !after.open {

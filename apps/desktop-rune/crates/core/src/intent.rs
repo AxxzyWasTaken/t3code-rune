@@ -19,6 +19,22 @@ pub struct NewTab {
 /// Another page is open over the main one, or none is any more.
 pub struct ModalChanged(pub Option<Route>);
 
+/// A delayed link lookup must not replace a newer choice in this window.
+#[derive(Default)]
+pub struct PanelRevision(std::cell::Cell<u64>);
+
+impl PanelRevision {
+    pub fn current(app: &crate::App) -> u64 {
+        app.try_get::<Self>().map_or(0, |revision| revision.0.get())
+    }
+
+    pub fn advance(app: &crate::App) {
+        if let Some(revision) = app.try_get::<Self>() {
+            revision.0.set(revision.0.get() + 1);
+        }
+    }
+}
+
 /// Shows something in the right panel, opening the panel if it is closed.
 pub struct OpenPanel {
     pub thread: ThreadRef,
@@ -32,6 +48,7 @@ pub enum Panel {
         turn: Option<Arc<str>>,
         path: Option<String>,
     },
+    Commit(Arc<str>),
     Files,
     File {
         path: String,
