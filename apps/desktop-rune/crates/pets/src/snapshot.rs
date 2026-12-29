@@ -21,6 +21,7 @@ pub struct Snapshot {
     pub flourish: bool,
     pub celebrating: bool,
     pub unread: usize,
+    pub watching: bool,
     pub chat: Chat,
     /// The bot it talks to, whose pet comes over.
     pub visitor: Option<Visitor>,
@@ -134,6 +135,10 @@ pub enum Action {
         card: Id,
         approve: bool,
     },
+    Look(String),
+    Watch(String),
+    StopWatching,
+    ScreenSettings,
     DismissCall(String),
     BriefSeen,
     /// Starts recording what the person says.

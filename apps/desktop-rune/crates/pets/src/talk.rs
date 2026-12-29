@@ -9,10 +9,11 @@ use serde_json::{Map, json};
 use t3_core::{App, Route, RpcError, intent};
 use t3_prefs::{client, t, ui_state};
 use t3_settings_system::voice::{self as mic, Phase};
-use t3_store::{Answers, NewMessage, Timestamp, answer_questions, send_message};
+use t3_store::{Answers, NewMessage, Timestamp, answer_questions};
 
 use crate::bots::{self, Entry};
 use crate::publisher::{self, Publisher};
+use crate::screen;
 use crate::snapshot::{Action, Asked, Voice};
 use crate::wire::{Bot, Notice};
 
@@ -60,7 +61,10 @@ fn find(app: &App, key: &str) -> Option<Entry> {
 pub fn act(app: &mut App, tx: &mut Tx, action: Action) {
     match action {
         Action::Hide => hide(app, tx),
-        Action::Quit => tx.request_quit(),
+        Action::Quit => {
+            screen::stop(app);
+            tx.request_quit();
+        }
         Action::Switch(key) => {
             if mic::busy(app, OWNER) {
                 mic::cancel(app);
@@ -85,11 +89,21 @@ pub fn act(app: &mut App, tx: &mut Tx, action: Action) {
             clear(app);
             answer_card(app, &of, &card, approve);
         }
+        Action::Look(key) => screen::look(app, &key),
+        Action::Watch(key) => screen::start(app, &key),
+        Action::StopWatching => screen::stop(app),
+        Action::ScreenSettings => {
+            app.emit(tx, intent::Navigate(Route::Settings("pet")));
+            if let Some(handle) = &app.handle {
+                handle.open();
+            }
+        }
         Action::DismissCall(id) => app.get_mut::<Publisher>().dismissed_call = Some(id),
         Action::BriefSeen => publisher::brief_seen(app),
         Action::Talk => listen(app, tx),
         Action::StopTalking => stop(app, tx),
         Action::CancelTalking => {
+            screen::cancel_voice(app);
             if mic::busy(app, OWNER) {
                 mic::cancel(app);
             }
@@ -101,22 +115,19 @@ pub fn act(app: &mut App, tx: &mut Tx, action: Action) {
 
 /// A bot that watches the screen for a hidden pet would have nobody to tell.
 fn hide(app: &mut App, tx: &mut Tx) {
-    let shown = publisher::master(app, &bots::entries(app));
-    if let Some(entry) = shown.filter(|entry| entry.bot.screen_watch.is_some()) {
-        let payload = json!({ "botId": entry.bot.id, "on": false });
-        app.call(&entry.environment, "bots.setScreenWatch", payload, |_, _, _| {});
-    }
+    screen::stop(app);
     client::update(app, tx, |settings| settings.desktop_pets_enabled = false);
 }
 
 fn clear(app: &mut App) {
+    screen::cancel_voice(app);
     app.get_mut::<Talk>().error = None;
     if mic::error(app, OWNER).is_some() {
         mic::cancel(app);
     }
 }
 
-fn fail(app: &mut App, message: String) {
+pub fn fail(app: &mut App, message: String) {
     app.get_mut::<Talk>().error = Some(message);
 }
 
@@ -154,6 +165,9 @@ fn listen(app: &mut App, tx: &mut Tx) {
         app.emit(tx, intent::Navigate(Route::Settings("voice")));
         tx.focus_window("main");
         return;
+    }
+    if voice(app) == Voice::Listening {
+        screen::listen(app, &entry.key());
     }
     follow_recording(app, voice(app));
 }
@@ -195,6 +209,7 @@ fn stop(app: &mut App, tx: &mut Tx) {
 }
 
 fn missed(app: &mut App) {
+    screen::cancel_voice(app);
     let message = t(app, "I didn't catch that. Hold me and try again.", &[]);
     fail(app, message);
 }
@@ -221,13 +236,14 @@ fn send(app: &mut App, tx: &mut Tx, to: &str, text: String) {
         question(&entry.bot).and_then(|it| Some((it.request_id.clone()?, it.question_id.clone()?)));
     let thread = entry.thread();
     if let Some((request, question)) = ask {
+        screen::cancel_voice(app);
         let answers = Map::from_iter([(question.to_string(), text.into())]);
         let answers = Answers { answers, ..Answers::default() };
         answer_questions(app, tx, &thread, &request, answers, done);
     } else {
         let context = json!({ "version": 1, "records": [], "source": "desktop-pet" });
         let message = NewMessage { context: Some(context), ..NewMessage::text(text) };
-        send_message(app, tx, &thread, message, done);
+        screen::send(app, tx, &entry, message, done);
     }
 }
 

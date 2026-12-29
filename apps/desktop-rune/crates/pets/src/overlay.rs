@@ -96,6 +96,7 @@ pub fn open(app: &App, shown: Snapshot, words: Translator, colors: Colors) -> Op
             placement: Some(OverlayPlacement::FullScreen),
             display: target,
             input: OverlayInput::Regions,
+            exclude_from_capture: crate::screen::SUPPORTED,
             xwayland_input: xwayland,
             ..OverlayOptions::default()
         };
@@ -129,6 +130,28 @@ impl Handle {
     pub fn close(&self) {
         self.0.update(|pet, _| pet.close_reply());
         self.0.close();
+    }
+
+    pub fn can_watch(&self) -> bool {
+        self.0.availability() == Availability::Available
+            && self.0.capabilities().click_through == OverlaySupport::Supported
+    }
+
+    pub fn follow_window(&self, [x, y]: [i32; 2], right: i32) {
+        self.0.update(move |pet, tx| {
+            if !pet.mind.shown.watching {
+                return;
+            }
+            let Some(display) = &pet.display else { return };
+            let [left, top, width, height] = display.native_bounds();
+            if !(left..left + width).contains(&f64::from(x))
+                || !(top..top + height).contains(&f64::from(y))
+            {
+                return;
+            }
+            let x = (f64::from(right) - left) / width * f64::from(pet.mind.screen);
+            pet.turn(tx, |mind, now| mind.follow_window(x as f32, now));
+        });
     }
 }
 
@@ -222,6 +245,9 @@ impl Pet {
     /// A desktop that cannot let clicks through would have this window cover everything.
     fn stay_out_of_the_way(&mut self) {
         let Some(window) = &self.window else { return };
+        if self.mind.shown.watching && window.availability() != Availability::Available {
+            self.app.update(crate::publisher::refresh);
+        }
         if window.capabilities().click_through == OverlaySupport::Unsupported {
             window.hide();
         }
