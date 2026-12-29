@@ -1,7 +1,10 @@
 //! One device's live picture and its input, on worker threads.
 //!
 //! Simulators send video over HTTP and take input on a separate socket. Emulators use one socket
-//! for both. Either way a decoder thread owns the picture and the wait for its first frame.
+//! for both. WebRTC-only devices keep a separate input socket. A decoder thread owns the picture
+//! and the wait for its first frame.
+
+mod webrtc;
 
 use std::io::ErrorKind;
 use std::net::TcpStream;
@@ -61,6 +64,7 @@ struct Shared {
     /// serve-sim hosts that lend devices by lease have no helper to wake first.
     leased: bool,
     halt: Halt,
+    peer: webrtc::Controls,
     poller: Poller,
     video: Mutex<Option<Sender<Video>>>,
     waiting_frames: AtomicUsize,
@@ -94,6 +98,7 @@ impl Stream {
             hub,
             leased,
             halt: Halt::default(),
+            peer: webrtc::Controls::default(),
             poller: Poller::new()?,
             video: Mutex::new(Some(video)),
             waiting_frames: AtomicUsize::new(0),
@@ -159,6 +164,7 @@ impl Shared {
 
     fn stop(&self) {
         self.halt.stop();
+        self.peer.stop.notify_one();
         lock(&self.video).take();
         let _ = self.poller.notify();
     }
@@ -184,6 +190,10 @@ impl Shared {
     }
 
     fn ask_for_keyframe(&self) {
+        if self.peer.active.load(Ordering::Relaxed) {
+            self.peer.keyframe.notify_one();
+            return;
+        }
         match self.hub.wire {
             // A simulator may take minutes to send its next one; asking for the feed again brings
             // one at once.
@@ -251,8 +261,13 @@ impl Shared {
             }
             status => {
                 let body: Value = answer.body_mut().read_json().unwrap_or_default();
-                if status == 409 && body["error"] == "stream_transport_locked" {
-                    return End::Fail(WEBRTC_ONLY.into());
+                if status == 409
+                    && body["error"] == "stream_transport_locked"
+                    && body["transport"] == "webrtc"
+                {
+                    self.reconnecting(Some("Switching to WebRTC.".into()));
+                    self.webrtc(self.webrtc_settings().unwrap_or_default());
+                    return End::Stopped;
                 }
                 return End::Retry(Some(format!("stream {status}")));
             }
@@ -333,8 +348,11 @@ impl Shared {
     fn emulator(&self, inbox: &Receiver<Message>) {
         let url = self.hub.socket_url("/ws?device={device}&frame-meta=1");
         loop {
-            if self.needs_webrtc() {
-                return self.fail(Event::Failed(WEBRTC_ONLY.into()));
+            if let Some(settings) = self.webrtc_settings() {
+                return std::thread::scope(|scope| {
+                    scope.spawn(|| self.webrtc(settings));
+                    self.emulator_input(inbox);
+                });
             }
             let end = self.socket(&url, inbox, |message| match message {
                 None => {
@@ -369,13 +387,18 @@ impl Shared {
         }
     }
 
-    fn needs_webrtc(&self) -> bool {
-        let agent = net::agent(Duration::from_secs(5));
-        self.halt.guard(&agent);
-        let Some(api) = self.hub.get_json(&agent, "/api?device={device}") else { return false };
-        let settings =
-            if api["streamSettings"].is_null() { &api["stream"] } else { &api["streamSettings"] };
-        settings["transport"] == "webrtc"
+    fn emulator_input(&self, inbox: &Receiver<Message>) {
+        let url = self.hub.socket_url("/ws?device={device}&video=0");
+        while !self.halt.stopped() {
+            let end = self.socket(&url, inbox, |message| {
+                if message.is_none() {
+                    self.input(true, None);
+                }
+            });
+            if !self.settle(end, |detail| self.input(false, detail)) {
+                return;
+            }
+        }
     }
 
     /// Runs one socket to its end, sending what arrives in `inbox`. `on` hears `None` when it
@@ -543,6 +566,9 @@ impl Shared {
                                 continue;
                             }
                             spare = pixels.replace(width, height, std::mem::take(&mut spare));
+                            if self.peer.active.load(Ordering::Relaxed) {
+                                self.peer.presented.notify_one();
+                            }
                             if self.hub.wire == Wire::Emu && size != (width, height) {
                                 size = (width, height);
                                 self.emulator_screen(width as f32, height as f32);
@@ -575,7 +601,6 @@ impl Shared {
 }
 
 const SILENT: &str = "Device stream stopped receiving video. Reconnecting…";
-const WEBRTC_ONLY: &str = "This app cannot play this device's WebRTC stream.";
 
 fn tcp(socket: &WebSocket<MaybeTlsStream<TcpStream>>) -> std::io::Result<&TcpStream> {
     match socket.get_ref() {
@@ -681,11 +706,55 @@ mod tests {
         let (_stream, events, _) = open(&fake, Wire::Sim, "wrong");
         wait(&events, |event| *event == Event::Unauthorized);
 
+        *fake.refuse.lock().unwrap() = Some((404, String::new()));
+        let (_stream, events, _) = open(&fake, Wire::Sim, "token");
+        wait(
+            &events,
+            |event| matches!(event, Event::Failed(text) if text.contains("no longer available")),
+        );
+    }
+
+    #[test]
+    fn a_locked_simulator_tries_an_offer_even_without_settings_and_handles_auth_failure() {
+        let fake = server::start(Value::Null, 1);
         let locked = r#"{"error":"stream_transport_locked","transport":"webrtc"}"#;
-        for (status, body, why) in [(409, locked, "WebRTC"), (404, "", "no longer available")] {
-            *fake.refuse.lock().unwrap() = Some((status, body.into()));
-            let (_stream, events, _) = open(&fake, Wire::Sim, "token");
-            wait(&events, |event| matches!(event, Event::Failed(text) if text.contains(why)));
+        *fake.refuse.lock().unwrap() = Some((409, locked.into()));
+        let (_stream, events, _) = open(&fake, Wire::Sim, "token");
+        wait(&events, |event| *event == Event::Unauthorized);
+        heard(&fake, "/helper/one%20two/webrtc/offer?hostId=local");
+    }
+
+    #[test]
+    fn webrtc_streams_video_keeps_input_and_releases_the_viewer_on_drop() {
+        for (wire, height, path) in [
+            (Wire::Sim, 780, "/helper/one%20two/webrtc/offer?hostId=local"),
+            (Wire::Emu, 800, "/serve-emu/webrtc/offer?device=one%20two&hostId=local"),
+        ] {
+            let fake = server::start(Value::Null, 40);
+            *fake.webrtc.lock().unwrap() = Some(json!({"transport":"webrtc"}));
+            let (stream, events, pixels) = open(&fake, wire, "token");
+            wait(&events, |event| *event == Event::Streaming);
+            heard(&fake, path);
+            assert_eq!(pixels.size(), (360, height));
+            let first = pixels.to_png().unwrap();
+            let until = Instant::now() + Duration::from_secs(5);
+            while first == pixels.to_png().unwrap() {
+                assert!(Instant::now() < until, "the picture stopped moving");
+                std::thread::sleep(Duration::from_millis(30));
+            }
+            if wire == Wire::Emu {
+                heard(&fake, "/ws?device=one%20two&video=0&hostId=local");
+                stream.send(&Input::Button(HardwareButton::Recents));
+                heard(&fake, r#"emu {"type":"recents"}"#);
+            } else {
+                stream.send(&Input::Touch(Touch::Down, 0.5, 0.25));
+                heard(&fake, r#"sim 3 {"type":"begin","x":0.5,"y":0.25}"#);
+            }
+            drop(stream);
+            heard(&fake, &path.replace("/offer", "/close"));
+            heard(&fake, "released viewer");
+            while events.recv_timeout(Duration::from_secs(5)).is_ok() {}
+            assert_eq!(events.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected));
         }
     }
 
