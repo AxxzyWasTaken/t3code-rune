@@ -196,6 +196,41 @@ mod tests {
     }
 
     #[test]
+    fn discarded_turns_do_not_trigger_compaction() {
+        use t3_store::{Attempt, ProviderTurn, Run};
+
+        let mut detail = ThreadDetail::default();
+        detail.thread.active_provider_thread_id = Some("p".into());
+        detail.provider_threads.push(ProviderThread { id: "p".into(), ..Default::default() });
+        detail.runs.push(Run { id: "r".into(), status: Status::Completed, ..Default::default() });
+        detail.attempts.push(Attempt { id: "a".into(), run_id: "r".into(), ..Default::default() });
+        detail.provider_turns.push(ProviderTurn {
+            provider_thread_id: "p".into(),
+            run_attempt_id: Some("a".into()),
+            token_usage: Some(ContextUsage {
+                used_tokens: MIN_TOKENS,
+                updated_at: Some(Timestamp(10)),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        // A higher ordinal can still carry an older usage report.
+        detail.provider_turns.push(ProviderTurn {
+            provider_thread_id: "p".into(),
+            ordinal: 2,
+            token_usage: Some(ContextUsage {
+                used_tokens: 100,
+                updated_at: Some(Timestamp(5)),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert!(candidate(&detail).is_some());
+        detail.runs[0].status = Status::RolledBack;
+        assert_eq!(candidate(&detail), None);
+    }
+
+    #[test]
     fn never_prefix_an_explicit_compaction() {
         assert!(manual("  /COMPACT\nkeep the migration plan"));
         assert!(!manual("/compactness"));
