@@ -37,8 +37,6 @@ pub struct Panels {
     prs: HashMap<Key, Pr>,
     refreshes: HashMap<EnvironmentId, Subscription>,
     clock: u64,
-    /// The merge method picked last, offered first wherever the project names none.
-    pub method: Option<MergeMethod>,
     /// A checkout is being prepared for a new thread. One at a time.
     pub handing_off: bool,
 }

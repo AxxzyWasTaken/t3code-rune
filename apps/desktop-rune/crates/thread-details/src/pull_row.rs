@@ -3,7 +3,7 @@
 use rune::{El, Side, Tx, col, row, text};
 use serde_json::json;
 use t3_core::{App, ThreadRef, intent};
-use t3_prefs::{server, t, t_in};
+use t3_prefs::{server, t, t_in, ui_state};
 use t3_store::{PullRequestLink, Store, watch_pull_request};
 use t3_ui::{
     Button, ButtonKind, ButtonSize, Confirm, Icon, Toast, confirm, font, icon, pull_request_mark,
@@ -62,15 +62,19 @@ fn next_action(detail: &PullDetail) -> Option<Action> {
     }
 }
 
-/// The project's method when the host allows it here, else the first it allows.
-fn merge_method(detail: &PullDetail, preferred: Option<&str>) -> String {
+/// Skip preferences the host refuses, falling back to its first available method.
+fn merge_method(detail: &PullDetail, preferred: impl IntoIterator<Item = &'static str>) -> String {
     let refused = |method: &str| {
         detail.merge_capabilities.as_ref().is_some_and(|it| it.get(method) == Some(&false))
     };
     let allowed = detail.capabilities.merge_methods.iter().filter(|method| !refused(method));
-    let allowed: Vec<&String> = allowed.collect();
-    let preferred = allowed.iter().find(|method| Some(method.as_str()) == preferred);
-    preferred.or(allowed.first()).map_or_else(|| "merge".to_owned(), |method| (*method).clone())
+    let allowed: Vec<_> = allowed.map(String::as_str).collect();
+    preferred
+        .into_iter()
+        .find(|method| allowed.contains(method))
+        .or_else(|| allowed.first().copied())
+        .unwrap_or("merge")
+        .to_owned()
 }
 
 fn is_gitlab(app: &App, thread: &ThreadRef, pull: &Pull) -> bool {
@@ -248,7 +252,7 @@ fn action_button(
     let is_waiting = is_busy(app, &what);
     let term = if gitlab { "merge request" } else { "pull request" };
     let settings = server::project_settings(app, &thread.environment, &pull.at.project);
-    let preferred = settings.pull_request_merge_method.map(|method| method.as_str());
+    let preferred = ui_state::merge_methods(app, settings.pull_request_merge_method);
     let method = merge_method(detail, preferred);
     let (label, tip) = match next {
         Action::Resolve => (
@@ -413,9 +417,10 @@ mod tests {
     #[test]
     fn a_merge_uses_the_projects_method_only_where_it_is_allowed() {
         let mut detail = open();
-        assert_eq!(merge_method(&detail, Some("squash")), "squash");
-        assert_eq!(merge_method(&detail, Some("rebase")), "merge");
+        assert_eq!(merge_method(&detail, ["squash", "merge"]), "squash");
+        assert_eq!(merge_method(&detail, ["rebase", "squash"]), "squash");
+        assert_eq!(merge_method(&detail, ["rebase"]), "merge");
         detail.merge_capabilities = Some([("merge".to_owned(), false)].into());
-        assert_eq!(merge_method(&detail, None), "squash");
+        assert_eq!(merge_method(&detail, []), "squash");
     }
 }

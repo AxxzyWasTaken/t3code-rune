@@ -15,6 +15,20 @@ use t3_core::App;
 
 use crate::file::{Change, JsonFile};
 
+use crate::types::MergeMethod;
+
+pub const PULL_REQUEST_MERGE_METHOD: &str = "pullRequest.mergeMethod";
+
+/// Prefer the project's setting, then the last explicit selection on this device.
+/// Callers skip methods the host doesn't allow on this pull request.
+pub fn merge_methods(
+    app: &App,
+    project: Option<MergeMethod>,
+) -> impl Iterator<Item = &'static str> {
+    let last = get::<MergeMethod>(app, PULL_REQUEST_MERGE_METHOD).unwrap_or_default();
+    project.into_iter().chain([last]).map(MergeMethod::as_str)
+}
+
 struct UiState {
     values: Map<String, Value>,
     file: JsonFile,

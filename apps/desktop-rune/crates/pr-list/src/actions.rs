@@ -4,7 +4,7 @@ use rune::Tx;
 use serde_json::{Value, json};
 use t3_core::intent::Navigate;
 use t3_core::{App, EnvironmentId, Route, ThreadRef};
-use t3_prefs::{now_ms, server, t};
+use t3_prefs::{now_ms, server, t, ui_state};
 use t3_store::{
     InteractionMode, ModelSelection, NewThread, Project, RuntimeMode, Store, Workspace,
     create_thread, new_id,
@@ -113,7 +113,10 @@ fn names<'a>(value: &'a Value, at: &str) -> Vec<&'a str> {
 }
 
 /// How this can be merged right now, or why it cannot.
-fn merge_method(detail: &Value, preferred: Option<&str>) -> Result<String, &'static str> {
+fn merge_method(
+    detail: &Value,
+    preferred: impl IntoIterator<Item = &'static str>,
+) -> Result<String, &'static str> {
     let refused = "This pull request cannot be merged.";
     let field = |name: &str| detail.get(name).and_then(Value::as_str);
     let can = |at| names(detail, at).contains(&"merge");
@@ -128,8 +131,7 @@ fn merge_method(detail: &Value, preferred: Option<&str>) -> Result<String, &'sta
     let allowed = |method: &&str| detail["mergeCapabilities"].get(*method) != Some(&json!(false));
     let methods = names(detail, "/capabilities/mergeMethods").into_iter().filter(allowed);
     let methods: Vec<&str> = methods.collect();
-    let wanted = [preferred, Some("merge")].into_iter().flatten();
-    let method = wanted.into_iter().find(|method| methods.contains(method));
+    let method = preferred.into_iter().find(|method| methods.contains(method));
     method.or(methods.first().copied()).map(str::to_owned).ok_or(refused)
 }
 
@@ -155,8 +157,8 @@ fn merge(app: &mut App, tx: &mut Tx, row: &Row) {
             }
         };
         let settings = server::project_settings(app, &row.environment, &row.project_id);
-        let preferred = settings.pull_request_merge_method.map(|method| json!(method));
-        let method = match merge_method(&detail, preferred.as_ref().and_then(Value::as_str)) {
+        let preferred = ui_state::merge_methods(app, settings.pull_request_merge_method);
+        let method = match merge_method(&detail, preferred) {
             Ok(method) => method,
             Err(reason) => {
                 let reason = t(app, reason, &[]);
@@ -375,11 +377,11 @@ mod tests {
             "viewerPermissions": { "actions": ["merge"] },
             "mergeCapabilities": { "merge": false, "squash": true, "rebase": true },
         });
-        assert_eq!(merge_method(&detail, Some("rebase")).as_deref(), Ok("rebase"));
-        assert_eq!(merge_method(&detail, Some("merge")).as_deref(), Ok("squash"));
+        assert_eq!(merge_method(&detail, ["merge", "rebase"]).as_deref(), Ok("rebase"));
+        assert_eq!(merge_method(&detail, ["merge"]).as_deref(), Ok("squash"));
         let draft = with(detail.clone(), &json!({ "isDraft": true }));
-        assert!(merge_method(&draft, None).is_err());
+        assert!(merge_method(&draft, []).is_err());
         let refused = with(detail, &json!({ "viewerPermissions": { "actions": [] } }));
-        assert!(merge_method(&refused, None).is_err());
+        assert!(merge_method(&refused, []).is_err());
     }
 }
