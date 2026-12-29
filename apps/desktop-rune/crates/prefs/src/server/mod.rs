@@ -58,6 +58,12 @@ pub struct ServerConfigChanged {
     pub environment: EnvironmentId,
 }
 
+/// A keybindings file snapshot or reload, including issues even if the bindings did not change.
+pub struct KeybindingsConfig {
+    pub environment: EnvironmentId,
+    pub reload: bool,
+}
+
 #[derive(Default)]
 struct Servers {
     by_id: HashMap<EnvironmentId, Server>,
@@ -641,6 +647,7 @@ fn receive(app: &mut App, tx: &mut Tx, environment: &EnvironmentId, update: Upda
     let Some(server) = app.get_mut::<Servers>().by_id.get_mut(environment) else {
         return;
     };
+    let reload = matches!(update, Update::Keybindings { .. });
     let (mut settings, mut providers, mut config, mut bindings) = (false, false, false, false);
     match update {
         Update::Snapshot { config: new, settings: confirmed, providers: all, bindings: rules } => {
@@ -685,6 +692,7 @@ fn receive(app: &mut App, tx: &mut Tx, environment: &EnvironmentId, update: Upda
         app.emit(tx, ProvidersChanged { environment: environment() });
     }
     if bindings {
+        app.emit(tx, KeybindingsConfig { environment: environment(), reload });
         app.emit(tx, crate::keys::KeybindingsChanged);
     }
     if config {

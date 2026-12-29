@@ -3,6 +3,7 @@
 mod labels;
 mod row;
 mod rows;
+mod warning;
 mod when_editor;
 
 use std::collections::{HashMap, HashSet};
@@ -36,6 +37,7 @@ struct Draft {
 
 #[derive(Default)]
 struct Keybindings {
+    warning: Option<warning::Warning>,
     query: TextEdit,
     rows: Rc<[Row]>,
     drafts: HashMap<String, Draft>,
@@ -69,6 +71,7 @@ fn state(app: &mut App) -> &mut Keybindings {
 
 pub fn register(app: &mut App) {
     app.insert(Keybindings::default());
+    warning::register(app);
     app.fill(Slot::Settings(PAGE), view);
     keys::suspend(app, |app, tx| {
         let shown = app.shows(&Route::Settings(PAGE));
