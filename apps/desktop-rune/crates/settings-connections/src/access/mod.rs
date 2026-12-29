@@ -9,6 +9,7 @@ mod environment;
 mod host;
 mod link;
 pub mod live;
+pub mod mcp;
 mod model;
 mod notices;
 mod revoke;
@@ -57,6 +58,7 @@ pub fn register(app: &mut App) {
     app.insert(live::Live::default());
     connect::register(app);
     app.on::<t3_prefs::server::ServerSettingsChanged>(|app, tx, _| notices::refresh(app, tx));
+    mcp::register(app);
 }
 
 pub use environment::granted_word;

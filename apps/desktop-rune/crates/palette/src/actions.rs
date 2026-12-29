@@ -566,9 +566,12 @@ fn places(app: &App, items: &mut Vec<Item>) {
     let terms = ["mcp", "connector", "another app", "outside agents", "server address"];
     let title = t("Use T3 Code Rune in another app (MCP)");
     items.push(act("use-in-another-app", title, Icon::Plug, &terms, |app, tx| {
-        if let Some(home) = crate::search::home_machine(app) {
-            t3_settings_connections::show_access(app, tx, &home);
-            t3_settings_general::open_setting(app, tx, "mcp-url");
+        // Never grant access to a different machine when the current one is offline.
+        let target = t3_composer::current(app)
+            .map(|thread| thread.environment)
+            .or_else(|| server::primary_environment(app));
+        if let Some(machine) = target {
+            t3_settings_connections::use_in_another_app(app, tx, &machine);
         } else {
             app.emit(tx, Navigate(Route::Settings("connections")));
         }
