@@ -35,6 +35,8 @@ pub struct Refreshed(pub ThreadRef);
 #[derive(Clone, Debug, PartialEq)]
 pub struct FileDrag {
     pub thread: ThreadRef,
+    /// Folder at drag start, before a branch or worktree change.
+    pub cwd: std::sync::Arc<str>,
     /// Relative to the thread's folder.
     pub paths: Vec<std::sync::Arc<str>>,
 }

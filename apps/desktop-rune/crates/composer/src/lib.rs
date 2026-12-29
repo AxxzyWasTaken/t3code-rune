@@ -11,6 +11,8 @@ mod clones;
 mod commands;
 mod dictation;
 mod draft;
+mod drops;
+pub use drops::{drop_thread, hold_thread};
 mod folders;
 mod goal;
 mod history;
@@ -90,6 +92,7 @@ pub struct NewThreadShown;
 
 #[derive(Default)]
 struct EditorMotion {
+    over: Option<ThreadRef>,
     /// How tall each thread's text is, moving while it gets or loses a line.
     pub rooms: RefCell<HashMap<ThreadRef, Live<f32>>>,
     pub places: RefCell<HashMap<ThreadRef, EditorPlace>>,
@@ -97,6 +100,7 @@ struct EditorMotion {
 
 /// Where the editor stands in the box, which a question takes over until it is answered.
 pub(crate) struct EditorPlace {
+    pub bounds: Live<[f32; 4]>,
     /// Moves only while the editor comes back.
     pub height: Live<f32>,
     /// How tall the editor was when the question took over.
@@ -322,15 +326,6 @@ pub fn add_thread(app: &mut App, tx: &mut Tx, parent: &ThreadRef, child: &Thread
     if it.latest_user_message_at.is_none() || read_only(app, parent) {
         return;
     }
-    let (link, t3_composer_menus::Pill::Context { record }) =
-        t3_composer_menus::thread_link(&child.environment, it)
-    else {
-        return;
-    };
-    let draft = app.get_mut::<Composer>().draft_mut(parent);
-    let at = draft.edit.text.len();
-    let gap = if at == 0 || draft.edit.text.ends_with(char::is_whitespace) { "" } else { " " };
-    draft.add_context(record);
-    input::replace(app, tx, parent, at..at, &format!("{gap}{link}"));
-    focus(app, tx, parent);
+    let link = t3_composer_menus::thread_link(&child.environment, it);
+    drops::context(app, tx, parent, link);
 }

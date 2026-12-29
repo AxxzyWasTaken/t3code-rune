@@ -118,6 +118,31 @@ pub(crate) fn row_of(app: &App, thread: &ThreadRef, pull: &Pull) -> El {
     if let Some(title) = &title {
         label = format!("{label}: {title}");
     }
+    let snapshot = pull.link.as_ref().and_then(|link| link.snapshot.as_ref());
+    let branches = detail
+        .map(|d| (&d.head_branch, &d.base_branch))
+        .or_else(|| snapshot.map(|s| (&s.head_branch, &s.base_branch)));
+    let drag = t3_composer_menus::PullRequest {
+        host: pull.at.host.to_string(),
+        repository: pull.at.repository.to_string(),
+        number,
+        title: title.clone().unwrap_or_else(|| format!("#{number}")),
+        url: pull.url.clone(),
+        head: branches.map(|(h, _)| h.clone()).unwrap_or_default(),
+        base: branches.map(|(_, b)| b.clone()).unwrap_or_default(),
+        draft: now == Some("draft"),
+        state: match now {
+            Some("merged") => "merged",
+            Some("closed") => "closed",
+            _ => "open",
+        }
+        .into(),
+        ..Default::default()
+    };
+    let draggable = move |line: El| {
+        line.drag_preview_label(format!("#{number} {}", drag.title))
+            .on_drag_payload(move |_: &App| Some(rune::DragPayload::new(drag.clone())))
+    };
     let open = {
         let (reference, url) = (thread.clone(), pull.url.clone());
         move |app: &mut App, tx: &mut Tx| {
@@ -137,7 +162,7 @@ pub(crate) fn row_of(app: &App, thread: &ThreadRef, pull: &Pull) -> El {
     let Some(detail) = detail else {
         let words = title.map_or_else(|| format!("#{number}"), |it| format!("#{number}: {it}"));
         let row = line(key).help_when_truncated(words.clone()).child(mark).child(name(app, words));
-        return pressable(app, row, label, open).children(watch);
+        return draggable(pressable(app, row, label, open)).children(watch);
     };
 
     let title = text(detail.title.clone())
@@ -161,7 +186,7 @@ pub(crate) fn row_of(app: &App, thread: &ThreadRef, pull: &Pull) -> El {
         .help_side(Side::Left)
         .child(mark)
         .child(title);
-    let head = pressable(app, head, label, open);
+    let head = draggable(pressable(app, head, label, open));
     let action =
         next_action(detail).map(|next| action_button(app, thread, pull, detail, next, gitlab));
     let shows_checks = !is_conflicting(detail) && !detail.is_draft;

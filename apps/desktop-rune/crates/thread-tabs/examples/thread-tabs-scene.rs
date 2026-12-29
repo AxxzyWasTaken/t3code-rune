@@ -672,6 +672,25 @@ mod tests {
     const RIGHT: [f32; 2] = [1200.0, 400.0];
 
     #[test]
+    fn dragging_from_the_page_onto_the_editor_gives_the_thread_to_the_draft() {
+        let mut rt = start();
+        frames(&mut rt);
+        let first = open(&rt);
+        let second = others(&rt)[0].clone();
+        let [x, y, w, h] = place(&rt, "composer");
+        let editor = [x + w / 2.0, y + h / 2.0];
+        carry(&mut rt, &second, &[RIGHT, editor]);
+        assert!(rt.find("split-target").is_none());
+        assert!(rt.find("drop-context").is_some());
+        let_go(&mut rt, editor);
+        assert!(rt.find("drop-context").is_none());
+        assert_eq!(open(&rt), first);
+        assert!(Split::thread(&rt.state).is_none());
+        let draft = t3_composer::text(&rt.state, &first);
+        assert!(draft.contains("t3-context://v1/thread/"), "{draft}");
+    }
+
+    #[test]
     fn a_thread_dragged_from_the_sidebar_opens_in_the_half_it_is_dropped_on() {
         let mut rt = start();
         frames(&mut rt);

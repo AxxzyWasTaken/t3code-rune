@@ -185,6 +185,10 @@ pub(crate) fn send(app: &mut App, tx: &mut Tx, thread: &ThreadRef, how: How) {
     if waits || t3_requests::waiting(app, thread) {
         return;
     }
+    if composer.drafts.get(thread).is_some_and(|draft| !draft.pending_threads.is_empty()) {
+        let title = t(app, "Loading thread context…", &[]);
+        return toast(app, tx, Toast::info(title).key("loading-thread-context"));
+    }
     if dictation::is_busy(app, thread) {
         let to = thread.clone();
         let send = move |app: &mut App, tx: &mut Tx| send(app, tx, &to, how);

@@ -114,6 +114,15 @@ pub fn page(app: &App, cx: &mut Cx<App>, main: El) -> El {
         let Some(right) = over else {
             return around(page.child(own.grow(1.0).child(body(main))));
         };
+        // Keep the editor under the pointer while a sidebar thread crosses the page.
+        if halves.strip.beside.is_some() {
+            let x = if right { room / 2.0 + 2.0 * GAP } else { GAP };
+            let slot = target(app)
+                .key("split-target")
+                .absolute(x, GAP)
+                .size(room / 2.0, height - 2.0 * GAP);
+            return around(page.child(own.grow(1.0).child(body(main))).child(slot));
+        }
         // The page makes room for the tab held over it.
         let own = card(app, own.w(room / 2.0).shrink_by(0.0), false).child(body(main));
         let slot = target(app).key("split-target").grow(1.0).h_full();

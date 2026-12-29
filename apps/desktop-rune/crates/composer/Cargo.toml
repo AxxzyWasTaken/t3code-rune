@@ -19,6 +19,7 @@ t3-composer-menus = { path = "../composer-menus" }
 t3-model-picker = { path = "../model-picker" }
 t3-branch = { path = "../branch" }
 t3-attachments = { path = "../attachments" }
+t3-files = { path = "../files" }
 t3-queue = { path = "../queue" }
 t3-requests = { path = "../requests" }
 t3-server-updates = { path = "../server-updates" }
