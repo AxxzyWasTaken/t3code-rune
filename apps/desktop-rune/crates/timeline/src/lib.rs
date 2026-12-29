@@ -11,6 +11,7 @@ mod place;
 mod reader;
 mod rows;
 mod state;
+mod sync;
 mod view;
 
 use rune::{Cx, El, Tx};

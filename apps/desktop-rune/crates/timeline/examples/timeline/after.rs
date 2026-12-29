@@ -34,6 +34,16 @@ pub fn connect(app: &mut App, thread: &ThreadRef) -> mpsc::Receiver<Value> {
         while let Ok(message) = socket.read() {
             let tungstenite::Message::Text(frame) = message else { continue };
             let mut request: Value = serde_json::from_str(&frame).unwrap();
+            if request["tag"] == "orchestration.subscribeThread"
+                && std::env::var("SHOW").as_deref() == Ok("sync-error")
+            {
+                let reply = json!({ "_tag": "Exit", "requestId": request["id"],
+                    "exit": { "_tag": "Failure", "cause": [
+                        { "_tag": "Fail", "error": { "message": "Sync failed" } }
+                    ] }
+                });
+                socket.send(tungstenite::Message::text(reply.to_string())).unwrap();
+            }
             if request["tag"] == "orchestration.dispatchCommand" {
                 if request["payload"]["type"] == "thread.pull-request.watch" {
                     let exit = json!({ "_tag": "Success", "value": {} });

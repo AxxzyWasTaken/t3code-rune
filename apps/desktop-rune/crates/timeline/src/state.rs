@@ -1,6 +1,6 @@
 //! What the timeline keeps between frames, and the rows it last worked out.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
@@ -69,6 +69,7 @@ pub struct Timeline {
     pub catching_up: bool,
     /// A catch-up commit lands even an answer that is still streaming.
     pub snap_revision: Option<u64>,
+    pub sync: Cell<crate::sync::Status>,
     /// The end is out of sight.
     pub far: bool,
     pub near_top: bool,
@@ -116,6 +117,7 @@ impl Timeline {
         self.arrived.clear();
         self.catching_up = false;
         self.snap_revision = None;
+        self.sync.set(crate::sync::Status::Idle);
         self.marked = None;
         self.citation = None;
         self.passage = None;
