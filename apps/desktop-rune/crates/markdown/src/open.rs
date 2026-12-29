@@ -63,7 +63,7 @@ fn dispatch(app: &mut App, tx: &mut Tx, look: &Look, target: Target) {
                 show(app, tx, thread, Panel::File { path, line: file.line });
             }
         }
-        Target::Thread(thread) => app.emit(tx, Navigate(Route::Thread(thread))),
+        Target::Thread(target) => open_thread(app, tx, thread, target),
         Target::Image(source) => enlarge(app, tx, look, &source, ""),
         Target::Fragment(name) => tx.scroll_into_view(place(&look.key, &name)),
         Target::Web(url) => web(app, tx, thread, &url),
@@ -72,6 +72,16 @@ fn dispatch(app: &mut App, tx: &mut Tx, look: &Look, target: Target) {
 
 fn external_click(tx: &Tx) -> bool {
     tx.mods() != Mods::NONE || tx.button() == PointerButton::Middle
+}
+
+pub fn open_thread(app: &mut App, tx: &mut Tx, source: Option<&ThreadRef>, target: ThreadRef) {
+    if let Some(request) = source.and_then(|parent| {
+        t3_prefs::server::LinkedThreadRequest::new(app, &parent.environment, &target)
+    }) {
+        app.emit(tx, request);
+    } else {
+        app.emit(tx, Navigate(Route::Thread(target)));
+    }
 }
 
 pub fn web(app: &mut App, tx: &mut Tx, thread: Option<&ThreadRef>, url: &str) {

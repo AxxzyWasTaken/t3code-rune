@@ -4,6 +4,7 @@ mod access;
 pub mod bots;
 mod connections;
 mod http;
+mod linked_thread;
 mod machine;
 mod share;
 
@@ -13,6 +14,7 @@ use t3_ui::font;
 
 pub fn register(app: &mut App) {
     machine::register(app);
+    linked_thread::register(app);
     access::register(app);
     connections::register(app);
     app.fill(Slot::Settings("access"), access::view);

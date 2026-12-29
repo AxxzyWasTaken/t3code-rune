@@ -130,6 +130,11 @@ pub(crate) fn connected(app: &mut App, environment: &EnvironmentId) {
 pub(crate) fn disconnected(app: &mut App, environment: &EnvironmentId) {
     let store = app.get_mut::<Store>();
     store.streams.remove(environment);
+    if let Some(view) = store.linked.as_mut().filter(|view| view.via == *environment) {
+        view.stream = None;
+        view.detail.state = DetailState::Stale;
+        view.detail.loading_older = false;
+    }
     if let Some(shell) = store.environments.get_mut(environment) {
         shell.set_stale();
     }
@@ -447,20 +452,24 @@ fn fetch_history(
         .query("compactItemBodies", "1")
         .header("x-t3-orchestration-protocol", "2");
     let request = headers.into_iter().fold(request, |it, (name, value)| it.header(name, value));
-    let mut page: Value = request.call()?.body_mut().with_config().limit(256 << 20).read_json()?;
+    let page: Value = request.call()?.body_mut().with_config().limit(256 << 20).read_json()?;
+    Ok(history_page(page))
+}
+
+fn history_page(mut page: Value) -> HistoryPage {
     let rows = match page.get_mut("items").map(Value::take) {
         Some(Value::Array(rows)) => rows,
         _ => Vec::new(),
     };
     let (rows, items) = read_rows(rows);
-    Ok(HistoryPage {
+    HistoryPage {
         rows,
         items,
         messages: read_messages(&mut page),
         subagents: take_list(&mut page, "subagents"),
         cursor: page.get("nextCursor").and_then(Value::as_str).map(Id::from),
         has_more: page.get("hasMoreHistory") == Some(&true.into()),
-    })
+    }
 }
 
 /// A snapshot for a machine that cannot follow a thread reference.
@@ -593,6 +602,151 @@ pub fn load_archived(app: &mut App, environment: &EnvironmentId) {
             app.emit(tx, ShellChanged(id));
         },
     );
+}
+
+/// Kept separate from directly connected threads. Each read is authorized by a specific
+/// machine's link, and none of its contents belong in the saved thread cache.
+pub struct LinkedThread {
+    pub via: EnvironmentId,
+    pub target: ThreadRef,
+    pub detail: ThreadDetail,
+    stream: Option<Stream>,
+}
+
+pub fn linked_thread(app: &App) -> Option<&LinkedThread> {
+    app.try_get::<Store>()?.linked.as_ref()
+}
+
+pub fn close_linked(app: &mut App) {
+    app.get_mut::<Store>().linked = None;
+}
+
+pub fn open_linked(app: &mut App, via: EnvironmentId, target: ThreadRef) {
+    let payload = json!({
+        "environmentId": target.environment, "threadId": target.thread,
+        "acceptCompactTurnItems": true, "acceptTextDeltas": true,
+    });
+    let stream = follow(
+        app,
+        &via,
+        "peerLinks.subscribeThread",
+        payload,
+        DetailEvent::read,
+        move |app, tx, generation, update| {
+            let Some(view) = current_link(app, generation) else { return };
+            match update {
+                Ok(events) => {
+                    for event in events {
+                        if !view.apply(event) {
+                            view.detail.state = DetailState::Stale;
+                            view.detail.loading_older = false;
+                            view.stream = None;
+                            break;
+                        }
+                    }
+                }
+                Err(result) => {
+                    view.detail.state = match result {
+                        Ok(()) => DetailState::Stale,
+                        Err(error) => DetailState::Failed(error.to_string()),
+                    };
+                    view.detail.loading_older = false;
+                    view.stream = None;
+                }
+            }
+            tx.animated();
+        },
+    );
+    // Keep the last readable snapshot during a retry, only for the exact same link.
+    let store = app.get_mut::<Store>();
+    let mut detail = store
+        .linked
+        .take()
+        .filter(|old| old.via == via && old.target == target)
+        .map(|old| old.detail)
+        .unwrap_or_default();
+    detail.state = if stream.is_some() { DetailState::Loading } else { DetailState::Stale };
+    detail.loading_older = false;
+    detail.older_error = None;
+    store.linked = Some(LinkedThread { via, target, detail, stream });
+}
+
+fn current_link(app: &mut App, generation: u64) -> Option<&mut LinkedThread> {
+    let view = app.get_mut::<Store>().linked.as_mut()?;
+    (view.stream.as_ref()?.generation == generation).then_some(view)
+}
+
+impl LinkedThread {
+    fn apply(&mut self, event: DetailEvent) -> bool {
+        if let DetailEvent::Snapshot(snapshot) = &event
+            && snapshot.detail.thread.id != self.target.thread
+        {
+            return false;
+        }
+        self.detail.apply(event) != Applied::Resync
+    }
+}
+
+pub fn older_linked(app: &mut App, tx: &mut Tx) {
+    let Some(view) = app.get_mut::<Store>().linked.as_mut() else { return };
+    let Some(stream) = &view.stream else { return };
+    let generation = stream.generation;
+    let detail = &mut view.detail;
+    let Some(cursor) = detail.cursor().cloned().filter(|_| !detail.loading_older) else { return };
+    let payload = json!({
+        "environmentId": view.target.environment, "threadId": view.target.thread, "cursor": cursor,
+    });
+    let via = view.via.clone();
+    detail.loading_older = true;
+    detail.older_error = None;
+    tx.animated();
+    app.call(&via, "peerLinks.threadHistoryPage", payload, move |app, tx, result| {
+        let Some(view) = current_link(app, generation) else { return };
+        let detail = &mut view.detail;
+        detail.loading_older = false;
+        if detail.cursor() == Some(&cursor) {
+            match result {
+                Ok(page) => detail.add_older(history_page(page)),
+                Err(error) => detail.older_error = Some(error.to_string()),
+            }
+        }
+        tx.animated();
+    });
+}
+
+#[test]
+fn linked_reads_do_not_mix_threads_or_populate_the_direct_cache() {
+    let mut app = App::default();
+    crate::register(&mut app);
+    let target = ThreadRef { environment: "workshop".into(), thread: "requested".into() };
+    open_linked(&mut app, "office".into(), target.clone());
+    let event = |id: &str| {
+        DetailEvent::read(json!({
+            "kind": "snapshot", "snapshotSequence": 1,
+            "projection": {
+                "thread": {"id": id, "title": "Build"},
+                "visibleTurnItems": [{"item": {
+                    "id": "reply", "threadId": id, "type": "assistant_message", "text": "Ready"
+                }}]
+            }
+        }))
+        .unwrap()
+    };
+    let view = app.get_mut::<Store>().linked.as_mut().unwrap();
+    assert!(!view.apply(event("wrong")));
+    assert!(!view.detail.is_loaded());
+    assert!(view.apply(event("requested")));
+    assert_eq!(view.detail.item("reply").unwrap().text(), Some("Ready"));
+    assert!(app.get::<Store>().detail(&target).is_none());
+    disconnected(&mut app, &"office".into());
+    open_linked(&mut app, "office".into(), target.clone());
+    let view = linked_thread(&app).unwrap();
+    assert_eq!(view.detail.state, DetailState::Stale);
+    assert_eq!(view.detail.item("reply").unwrap().text(), Some("Ready"));
+    open_linked(&mut app, "other".into(), target);
+    assert!(!linked_thread(&app).unwrap().detail.is_loaded());
+    close_linked(&mut app);
+    assert!(linked_thread(&app).is_none());
 }
 
 #[cfg(test)]
