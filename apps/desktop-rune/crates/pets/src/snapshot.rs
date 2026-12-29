@@ -11,6 +11,7 @@ use crate::speech::CallPhase;
 pub struct Snapshot {
     /// The bot, as `desktopPetKey` names it.
     pub key: String,
+    pub thread: Id,
     pub name: String,
     pub art: Art,
     /// The state to draw.
@@ -136,6 +137,7 @@ pub enum Action {
     },
     DismissCall(String),
     BriefSeen,
+    Click,
     /// Starts recording what the person says.
     Talk,
     /// Sends it.
@@ -160,5 +162,6 @@ pub struct Asked {
     pub key: String,
     /// The reply that was already there.
     pub after: Option<Timestamp>,
+    pub spoken: bool,
     pub at: Timestamp,
 }

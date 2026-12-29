@@ -9,6 +9,8 @@ publish = false
 jiff = "0.2"
 rune = { workspace = true }
 rune-kit = { workspace = true }
+# System voice for the morning brief when Read Aloud is off.
+rune-speech = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 t3-core = { path = "../core" }

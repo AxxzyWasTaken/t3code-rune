@@ -126,6 +126,10 @@ impl Handle {
         });
     }
 
+    pub fn click(&self) {
+        self.0.update(|pet, tx| pet.turn(tx, |mind, _| mind.clicked()));
+    }
+
     pub fn close(&self) {
         self.0.update(|pet, _| pet.close_reply());
         self.0.close();
@@ -173,7 +177,12 @@ impl Pet {
     fn follow(&mut self, tx: &mut Tx) {
         let actions = self.mind.take_actions();
         if !actions.is_empty() {
+            let key = self.mind.shown.key.clone();
+            let thread = self.mind.shown.thread.clone();
             self.app.update(move |app, tx| {
+                if !crate::publisher::current(app, &key, &thread) {
+                    return;
+                }
                 for action in actions {
                     talk::act(app, tx, action);
                 }

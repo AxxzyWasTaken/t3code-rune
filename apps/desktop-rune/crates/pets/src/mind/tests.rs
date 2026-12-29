@@ -6,6 +6,7 @@ const AREA: Area = Area { left: 0.0, top: 0.0, right: 1920.0, bottom: 1040.0 };
 fn quiet() -> Snapshot {
     Snapshot {
         key: "mochi".into(),
+        thread: "chat".into(),
         name: "Mochi".into(),
         art: Art::blank("cat"),
         state: "idle".into(),
@@ -149,4 +150,14 @@ fn a_visitor_comes_once_a_call_and_leaves_when_it_ends() {
     assert_eq!(phase(&pet), None);
     pet.show(talking, 19.0);
     assert_eq!(phase(&pet), None);
+}
+
+#[test]
+fn changing_the_chat_discards_its_bubbles_and_pending_hold() {
+    let mut pet = mind(Snapshot { bubbles: vec![message("old", true)], ..quiet() });
+    pet.start(Timer::Hold, 0.4);
+    pet.show(Snapshot { thread: "other".into(), ..quiet() }, 0.1);
+    run(&mut pet, 1.0);
+    assert_eq!(says(&pet), None);
+    assert!(!pet.take_actions().contains(&Action::Talk));
 }
