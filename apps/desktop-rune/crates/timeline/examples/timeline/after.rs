@@ -9,7 +9,7 @@ use t3_core::{App, Environment, ThreadRef};
 use t3_store::{ItemBody, Status, Store, fixtures};
 
 pub fn shows(show: &str) -> bool {
-    matches!(show, "command" | "works" | "you" | "asked")
+    matches!(show, "command" | "works" | "you" | "asked" | "snoozed" | "settled" | "woke")
 }
 
 pub fn register(app: &mut App) {
@@ -98,6 +98,18 @@ pub fn leave(app: &mut App, tx: &mut Tx, thread: &ThreadRef, show: &str) {
             "pendingBackgroundTasks": tasks,
         }),
     );
+    let now = t3_store::Timestamp::now();
+    match show {
+        "snoozed" => patch("long", json!({"snoozedAt": now, "snoozedUntil": now.plus(7_200_000)})),
+        "settled" => {
+            patch("long", json!({"settledOverride": "settled", "settledAt": now.plus(-180_000)}))
+        }
+        "woke" => patch(
+            "long",
+            json!({"snoozedAt": now.plus(-120_000), "snoozedUntil": now.plus(-60_000), "lastVisitedAt": null, "latestRunCompletedAt": null}),
+        ),
+        _ => {}
+    }
     if matches!(show, "works" | "asked") {
         patch("agent", json!({ "pendingRuntimeRequest": request("command") }));
     }

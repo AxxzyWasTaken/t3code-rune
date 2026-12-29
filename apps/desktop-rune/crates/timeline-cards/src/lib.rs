@@ -23,6 +23,7 @@ mod setup;
 mod state;
 mod subagent;
 mod text;
+mod thread_status;
 mod tool_sign_in;
 mod workflow;
 
@@ -37,6 +38,7 @@ pub use problem::limit_recovery;
 pub use setup::{
     SetupChanged, SetupPhase, SetupSnapshot, follow_setup, setup, setup_card, setup_chip,
 };
+pub use thread_status::thread_status;
 
 pub fn register(app: &mut App) {
     app.insert(state::Cards::default());
