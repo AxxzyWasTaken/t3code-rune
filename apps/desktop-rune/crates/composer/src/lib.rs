@@ -8,6 +8,7 @@ mod anywhere;
 mod balance;
 mod clones;
 mod commands;
+mod compact;
 mod dictation;
 mod draft;
 mod folders;
@@ -65,6 +66,8 @@ pub(crate) struct Composer {
     pub finding: HashMap<ThreadRef, t3_store::Id>,
     /// Threads being resumed.
     pub resuming: HashSet<ThreadRef>,
+    /// Waiting for the server to accept /compact before queuing the prompt.
+    pub compacting: HashSet<ThreadRef>,
     pub dictation: dictation::Dictation,
     pub suggestion: suggestion::Suggestion,
     /// The thread that shows its usage limits.

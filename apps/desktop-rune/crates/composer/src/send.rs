@@ -21,7 +21,7 @@ use t3_ui::{Toast, after, toast};
 pub use apart::send_apart;
 
 use crate::draft::Draft;
-use crate::{Composer, balance, dictation, home, input, limits, queued, reply, stop};
+use crate::{Composer, balance, compact, dictation, home, input, limits, queued, reply, stop};
 
 pub(crate) const ATTACHMENTS_ONLY: &str = "[User attached one or more files without additional text. Respond using the conversation context and the attached files.]";
 const LIMIT: usize = 120_000;
@@ -101,6 +101,9 @@ pub(crate) fn blocked(app: &App, thread: &ThreadRef) -> Option<String> {
     }
     if is_offline(app, thread) {
         return Some(t(app, "Environment disconnected", &[]));
+    }
+    if app.get::<Composer>().compacting.contains(thread) {
+        return Some(t(app, "Compacting context", &[]));
     }
     crate::clones::blocks(app, thread)
         .or_else(|| crate::secrets::blocks(app, thread))
@@ -296,6 +299,7 @@ struct Sent {
     reply: Option<Value>,
     attachments: Vec<Attachment>,
     fresh: bool,
+    keep_history: bool,
 }
 
 impl Sent {
@@ -311,7 +315,7 @@ impl Sent {
         tx.animated();
         let (prompt, context) = (draft.prompt().trim().to_owned(), draft.context());
         let (reply, fresh, keys) = (draft.reply, draft.fresh, draft.keys);
-        Self { prompt, context, reply, attachments, fresh, keys }
+        Self { prompt, context, reply, attachments, fresh, keys, keep_history: draft.keep_history }
     }
 
     fn message(&self) -> NewMessage {
@@ -356,6 +360,7 @@ impl Sent {
         }
         let draft = app.get_mut::<Composer>().draft_mut(thread);
         draft.fresh |= self.fresh;
+        draft.keep_history |= self.keep_history;
         draft.reply = draft.reply.take().or(self.reply);
         fail(app, tx, thread, reason);
     }
@@ -380,6 +385,10 @@ fn words(error: &RpcError) -> String {
 
 fn dispatch(app: &mut App, tx: &mut Tx, thread: &ThreadRef, sent: Sent, how: How) {
     let choice = t3_model_picker::prepare_send(app, tx, thread);
+    let compact = !sent.fresh
+        && !sent.keep_history
+        && !compact::manual(&sent.prompt)
+        && compact::tokens(app, thread, None).is_some();
     let message = NewMessage {
         mode: mode(app, thread, how == How::Alternate),
         model_selection: Some(choice.model.clone()),
@@ -387,7 +396,7 @@ fn dispatch(app: &mut App, tx: &mut Tx, thread: &ThreadRef, sent: Sent, how: How
         ..sent.message()
     };
     let place = thread.clone();
-    t3_store::send_message(app, tx, thread, message, move |app, tx, result| match result {
+    compact::send(app, tx, thread, message, compact, move |app, tx, result| match result {
         Ok(()) => t3_model_picker::sent(app, &place, &choice),
         Err(error) => {
             sent.give_back(app, tx, &place, words(&error));
