@@ -34,18 +34,26 @@ pub fn root(app: &App, thread: Option<&ThreadRef>) -> Option<String> {
     })
 }
 
-pub fn follow(app: &mut App, tx: &mut Tx, look: &Look, href: &str) {
+pub fn follow(app: &mut App, tx: &mut Tx, look: &std::rc::Rc<Look>, href: &str) {
+    let target = links::target(href);
+    if let Target::File(file) | Target::NamedFile(file) = &target {
+        let Some(thread) = look.thread.as_ref() else { return };
+        let look = look.clone();
+        let path = file.path.clone();
+        return crate::with_workspace_file(app, tx, thread, &path, move |app, tx| {
+            dispatch(app, tx, &look, target);
+        });
+    }
+    dispatch(app, tx, look, target);
+}
+
+fn dispatch(app: &mut App, tx: &mut Tx, look: &Look, target: Target) {
     let thread = look.thread.as_ref();
-    match links::target(href) {
+    match target {
         Target::File(file) | Target::NamedFile(file) => {
             let Some(thread) = thread else { return };
             let root = root(app, Some(thread));
-            let relative = paths::relative_to(&file.path, root.as_deref());
-            if !paths::in_workspace(relative) {
-                let title = t(app, "The requested path is outside the workspace.", &[]);
-                return t3_ui::toast(app, tx, Toast::error(title));
-            }
-            let path = relative.to_owned();
+            let path = paths::relative_to(&file.path, root.as_deref()).to_owned();
             show(app, tx, thread, Panel::File { path, line: file.line });
         }
         Target::Thread(thread) => app.emit(tx, Navigate(Route::Thread(thread))),

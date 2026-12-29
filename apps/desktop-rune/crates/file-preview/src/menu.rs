@@ -1,7 +1,6 @@
 //! Actions on a file mentioned in chat, before a preview has ever been opened.
 
 use rune::Tx;
-use serde_json::json;
 use t3_core::{
     App, ThreadRef,
     intent::{OpenPanel, Panel},
@@ -91,42 +90,15 @@ fn run(
     folder: bool,
     action: Action,
 ) {
-    // The server can grant host files, including symlinks out of the project. Only
-    // the workspace read reports that case, and it caps the response at 1 MiB.
-    let (method, input) = if folder {
-        ("projects.listEntries", json!({"cwd": key.cwd, "directoryPath": key.path}))
-    } else {
-        (
-            "projects.readFile",
-            json!({"cwd": key.cwd, "relativePath": key.path, "encoding":"base64", "allowMissing":true}),
-        )
-    };
-    let (thread, key) = (thread.clone(), key.clone());
-    let environment = thread.environment.clone();
-    if !app.environments.contains_key(&environment) {
-        return t3_ui::toast(
-            app,
-            tx,
-            Toast::error(t(app, "This environment is not connected.", &[])),
-        );
-    }
-    app.call(&environment, method, input, move |app, tx, reply| {
-        let failure = match reply {
-            Ok(value) if value["exists"] == false => {
-                Some(t3_prefs::t!(app, "'{path}' does not exist.", path = key.path.to_string()))
-            }
-            Ok(value) if value["readOnly"] == true => {
-                Some(t(app, "The path resolves to a location outside the workspace.", &[]))
-            }
-            Err(error) => Some(actions::reason(app, &error)),
-            _ if locate(app, &thread, &key.path).as_ref() != Some(&key) => {
-                Some(t(app, "This thread is no longer available.", &[]))
-            }
-            _ => None,
-        };
-        if let Some(reason) = failure {
-            let title = t(app, "Could not open file", &[]);
-            return t3_ui::toast(app, tx, Toast::error(title).description(reason));
+    let (owner, file) = (thread.clone(), key.clone());
+    t3_markdown::with_workspace_file(app, tx, thread, &key.path, move |app, tx| {
+        let (thread, key) = (owner, file);
+        if locate(app, &thread, &key.path).as_ref() != Some(&key) {
+            return t3_ui::toast(
+                app,
+                tx,
+                Toast::error(t(app, "This thread is no longer available.", &[])),
+            );
         }
         let root = t3_files::Root { environment: key.environment.clone(), cwd: key.cwd.clone() };
         let path = key.path.replace('\\', "/");

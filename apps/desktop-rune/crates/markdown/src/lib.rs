@@ -20,8 +20,10 @@ mod state;
 mod style;
 mod table;
 mod view;
+mod workspace;
 
 pub use open::FileMenu;
+pub use workspace::with_workspace_file;
 
 pub use attached::{Video, VideoPlayer};
 pub use links::push_address;
@@ -39,9 +41,11 @@ use view::Source;
 pub fn register(app: &mut App) {
     let state = State::new(app);
     app.insert(state);
+    app.insert_per_window::<workspace::Pending>();
     app.on::<Connected>(|app, _, _| media::reconnected(app));
     app.on::<Navigate>(|app, _, Navigate(route)| {
         if !route.is_modal() {
+            app.get_mut::<workspace::Pending>().0.clear();
             app.get::<State>().media.trim();
         }
     });
