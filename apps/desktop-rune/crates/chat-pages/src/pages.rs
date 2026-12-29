@@ -436,6 +436,8 @@ fn hear(app: &mut App, tx: &mut Tx, key: &str, event: Event) {
             }
         },
         // Only pages in the browser panel say these.
+        #[cfg(target_os = "macos")]
+        Event::Untrusted { .. } => {}
         Event::State(_)
         | Event::OpenElsewhere(_)
         | Event::Popup(_)

@@ -1,5 +1,6 @@
 //! WKWebView, held in the empty view Rune keeps in place.
 
+mod certificate;
 mod delegate;
 mod panels;
 mod proxy;
@@ -36,7 +37,7 @@ use rune::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use rune::{El, NativeView};
 
 use crate::{
-    Browser, Content, Emit, Event, Framed, Popup, Profile, Stored, WantsKey, origin, picked, rules,
+    Content, Emit, Event, Framed, Popup, Profile, Stored, WantsKey, origin, picked, rules,
 };
 use delegate::Delegate;
 use view::PageView;
@@ -123,9 +124,7 @@ fn open_popup(
     url: &str,
 ) -> (Popup, Retained<WKWebView>) {
     let shared = Shared::new(false);
-    let content =
-        Content::Browser(Browser { url: url.to_owned(), profile: Profile::default(), proxy: None });
-    let delegate = Delegate::new(mtm, Rc::clone(&shared), &content);
+    let delegate = Delegate::new(mtm, Rc::clone(&shared), None);
     delegate.opening(url);
     let page = Page::build(mtm, NSRect::ZERO, config, delegate, shared);
     let view = page.view.clone().into_super();
@@ -161,7 +160,7 @@ impl Page {
         let host = host(slot)?;
         let shared = Shared::new(matches!(content, Content::Framed(_)));
         shared.listen(emit);
-        let delegate = Delegate::new(mtm, Rc::clone(&shared), &content);
+        let delegate = Delegate::new(mtm, Rc::clone(&shared), Some(&content));
         let config = configuration(mtm, &content, &delegate)?;
         let page = Self::build(mtm, host.bounds(), &config, delegate, shared);
         if page.shared.framed {
@@ -269,6 +268,11 @@ impl Page {
                 Some(&done),
             );
         }
+    }
+
+    pub fn retry(&self, url: &str, certificate: crate::Certificate) {
+        self.delegate.retry(certificate);
+        self.open(url);
     }
 
     pub fn open(&self, url: &str) {
