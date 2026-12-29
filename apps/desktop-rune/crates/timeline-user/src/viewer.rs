@@ -343,10 +343,24 @@ fn add_to_chat(app: &mut App, item: &Media, thread: &ThreadRef) {
     if !showing_chat(app, thread) || !app.get_mut::<Viewer>().adding.insert(request.clone()) {
         return;
     }
+    let window = app.window().cloned();
     local_file(app, item, move |app, tx, result| {
         app.get_mut::<Viewer>().adding.remove(&request);
         let (thread, _) = request;
-        if !showing_chat(app, &thread) {
+        finish_add(app, tx, window, thread, result);
+    });
+}
+
+// Background file work returns to the main window, even when a pop-out requested it.
+fn finish_add(
+    app: &mut App,
+    tx: &mut Tx,
+    window: Option<t3_core::WindowKey>,
+    thread: ThreadRef,
+    result: Result<std::path::PathBuf, String>,
+) {
+    app.within(window.as_ref(), |app| {
+        if app.window() != window.as_ref() || !showing_chat(app, &thread) {
             return;
         }
         match result {
@@ -675,5 +689,27 @@ mod attachment_tests {
         assert!(!showing_chat(&app, &target));
         app.insert(SideThread(Some(target.clone())));
         assert!(showing_chat(&app, &target));
+    }
+
+    #[test]
+    fn a_pop_out_receives_its_download_only_while_open() {
+        let mut app = App::default();
+        let mut tx = Tx::default();
+        let target = ThreadRef { environment: "one".into(), thread: "chat".into() };
+        let key: t3_core::WindowKey = "extra".into();
+        app.add_window(&mut tx, key.clone(), Route::Thread(target.clone()));
+        app.insert(Vec::<ThreadRef>::new());
+        app.on::<AttachFiles>(|app, _, files| {
+            app.get_mut::<Vec<ThreadRef>>().push(files.thread.clone())
+        });
+        let attach = |app: &mut App, tx: &mut Tx| {
+            finish_add(app, tx, Some(key.clone()), target.clone(), Ok("image.png".into()))
+        };
+        attach(&mut app, &mut tx);
+        assert_eq!(app.get::<Vec<ThreadRef>>().len(), 1);
+        app.remove_window(&mut tx, &key);
+        app.route = Route::Thread(target.clone());
+        attach(&mut app, &mut tx);
+        assert_eq!(app.get::<Vec<ThreadRef>>(), &[target]);
     }
 }
