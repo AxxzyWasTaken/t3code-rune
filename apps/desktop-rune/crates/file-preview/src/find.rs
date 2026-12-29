@@ -281,4 +281,50 @@ mod tests {
         assert_eq!(&text[hits[0].clone()], "Needle");
         assert_eq!(find_all(&text, "filler").len(), 20_000);
     }
+
+    #[test]
+    fn a_focused_text_file_takes_find_from_the_thread() {
+        use crate::state::{Content, OpenFile, TextFile};
+        use rune::{Env, Key, KeyEvent, Mods, Runtime, el};
+
+        let mut app = App::default();
+        let dir = std::env::temp_dir().join(t3_store::new_id().as_ref());
+        t3_prefs::register_in(&mut app, &dir);
+        t3_store::register(&mut app);
+        crate::register(&mut app);
+        let thread = t3_core::ThreadRef { environment: "local".into(), thread: "chat".into() };
+        let key = FileKey {
+            environment: thread.environment.clone(),
+            cwd: "/".into(),
+            path: "README.md".into(),
+            attachment: None,
+        };
+        let mut file = OpenFile::new(thread, crate::Kind::Markdown);
+        file.content = Content::Text(Box::new(TextFile::new("# Demo".into(), 0)));
+        let files = app.get_mut::<Files>();
+        files.open.insert(key.clone(), file);
+        files.mounted.insert(key.clone(), 1);
+        let id = key.id();
+        fn scene(app: &App, _: &mut rune::Cx<App>) -> El {
+            let part = |name: String| el().key(name).w(50.0).h(50.0).focusable(true);
+            let file = app.get::<Files>().mounted.keys().next().unwrap().id();
+            el().child(part(file)).child(part("chat".into()))
+        }
+        let mut rt = Runtime::new(app, scene, (200.0, 200.0), Env::default());
+        rt.frame(0.0);
+        let press = KeyEvent {
+            key: Key::Command('f'),
+            mods: Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), ..Mods::NONE },
+        };
+        for (focus, command) in [(id.as_str(), None), ("chat", Some("chat.find"))] {
+            rt.update(|_, tx| tx.focus(focus, false));
+            rt.frame(0.016);
+            rt.update(|app, tx| {
+                assert!(tx.focus_within(focus));
+                let found = t3_prefs::keys::command_for(app, &press, tx);
+                assert_eq!(found.as_deref(), command, "{focus}");
+            });
+        }
+        _ = std::fs::remove_dir_all(dir);
+    }
 }
