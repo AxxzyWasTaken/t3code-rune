@@ -34,7 +34,7 @@ pub(crate) enum Platform {
 
 /// The keys OSCrypt may have used, by record prefix. Each source resolves only what its platform
 /// needs.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct ChromiumKeys {
     pub cbc_v10: Option<[u8; 16]>,
     pub cbc_v11: Option<[u8; 16]>,
@@ -141,8 +141,7 @@ pub(crate) fn read_chromium_cookies(
     keys: &ChromiumKeys,
     platform: Platform,
 ) -> Result<CookieReadResult, ImportError> {
-    let snapshot = snapshot(database)?;
-    let conn = snapshot.open()?;
+    let conn = snapshot(database)?;
 
     // Chromium razes a damaged jar to a file with no tables and rebuilds it on its next write.
     let has_table: bool = conn

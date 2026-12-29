@@ -27,6 +27,8 @@ fn servers(app: &App) -> Vec<EnvironmentId> {
 }
 
 pub fn section_row(app: &App) -> El {
+    #[cfg(any(target_os = "macos", windows))]
+    import_dialog(app);
     let own = &client::settings(app).browser_profiles;
     let own = own.iter().filter(|profile| profile.id != DEFAULT && profile.id != INCOGNITO);
     let builtin = BrowserProfile {
@@ -126,6 +128,7 @@ fn options(app: &App, profile: &BrowserProfile, is_default: bool) -> El {
         .build(app);
     menu(app, &format!("browser-profile-menu:{}", profile.id), trigger, |menu| {
         let offline = !available(app, &servers(app));
+        let busy = profile_busy(app, &profile.id);
         let id = profile.id.clone();
         let menu = menu.placement(Placement::BottomEnd).item(
             MenuItem::new(t(app, "Set as default", &[]))
@@ -138,18 +141,23 @@ fn options(app: &App, profile: &BrowserProfile, is_default: bool) -> El {
         let own = profile.clone();
         let menu = menu.item(
             MenuItem::new(t(app, "Clear cookies and cache", &[]))
-                .disabled(offline)
+                .disabled(offline || busy)
                 .on_select(move |app, tx| ask_to_clear(app, tx, &own)),
         );
         let own = profile.clone();
         let menu = menu.maybe((profile.id != DEFAULT).then(|| {
             MenuItem::new(t(app, "Remove profile and data", &[]))
                 .danger()
-                .disabled(offline)
+                .disabled(offline || busy)
                 .on_select(move |app, tx| ask_to_remove(app, tx, &own))
         }));
         #[cfg(any(target_os = "macos", windows))]
-        let menu = import_menu(app, menu, &profile.id);
+        let menu = menu.maybe(t3_preview::can_import(app, &profile.id).then(|| {
+            let id = profile.id.clone();
+            MenuItem::new(t(app, "Import sign-ins", &[]))
+                .disabled(busy)
+                .on_select(move |app, tx| choose_source(app, tx, &id))
+        }));
         if !offline {
             return menu;
         }
@@ -165,6 +173,14 @@ fn available(app: &App, servers: &[EnvironmentId]) -> bool {
     !servers.is_empty() || (HAS_PAGES && !app.environments.is_empty())
 }
 
+// Clearing and importing can each outlive the settings window, including a native store callback.
+#[derive(Default)]
+struct BusyProfiles(std::collections::HashSet<String>);
+
+fn profile_busy(app: &App, id: &str) -> bool {
+    app.try_get::<BusyProfiles>().is_some_and(|busy| busy.0.contains(id))
+}
+
 fn clear(
     app: &mut App,
     tx: &mut Tx,
@@ -173,9 +189,17 @@ fn clear(
     done: impl Fn(&mut App, &mut Tx, bool) + Send + Sync + 'static,
 ) {
     let servers = servers(app);
-    if !available(app, &servers) {
+    if !available(app, &servers) || profile_busy(app, profile) {
         return done(app, tx, false);
     }
+    #[cfg(any(target_os = "macos", windows))]
+    let pending = {
+        if app.handle.is_none() {
+            return done(app, tx, false);
+        }
+        app.get_mut::<BusyProfiles>().0.insert(profile.to_owned());
+        profile.to_owned()
+    };
     let left = Mutex::new((servers.len() + usize::from(HAS_PAGES), true));
     let finish = Arc::new(move |app: &mut App, tx: &mut Tx, success| {
         let ended = {
@@ -185,6 +209,8 @@ fn clear(
             (left.0 == 0).then_some(left.1)
         };
         if let Some(ok) = ended {
+            #[cfg(any(target_os = "macos", windows))]
+            app.get_mut::<BusyProfiles>().0.remove(&pending);
             done(app, tx, ok);
         }
     });
@@ -259,69 +285,127 @@ fn ask_to_remove(app: &mut App, tx: &mut Tx, profile: &BrowserProfile) {
     confirm(app, tx, question);
 }
 
-/// Adds "Import sign-ins" to a profile's menu, with a submenu of the browsers found on this computer.
-/// Hidden when none is installed. Shown only where a profile keeps a cookie jar (macOS and Windows).
 #[cfg(any(target_os = "macos", windows))]
-fn import_menu(app: &App, menu: t3_ui::Menu, profile_id: &str) -> t3_ui::Menu {
-    let sources = t3_preview::import_sources();
-    if sources.is_empty() {
-        return menu;
-    }
-    let profile_id = profile_id.to_owned();
-    menu.separator().item(MenuItem::new(t(app, "Import sign-ins", &[])).submenu(move |sub| {
-        sources.into_iter().fold(sub, |sub, source| import_source(app, sub, &profile_id, source))
-    }))
-}
-
-/// One browser in the import submenu. A browser with several profiles opens a submenu of its own.
-#[cfg(any(target_os = "macos", windows))]
-fn import_source(
-    app: &App,
-    sub: t3_ui::Menu,
-    profile_id: &str,
-    source: t3_preview::ImportSource,
-) -> t3_ui::Menu {
-    let t3_preview::ImportSource { id, name, mut profiles } = source;
-    if profiles.len() <= 1 {
-        let Some(first) = profiles.pop() else { return sub };
-        let action = import_action(profile_id, &id, &name, &first.directory);
-        return sub.item(MenuItem::new(name).on_select(action));
-    }
-    let _ = app;
-    let profile_id = profile_id.to_owned();
-    sub.item(MenuItem::new(name.clone()).submenu(move |inner| {
-        profiles.into_iter().fold(inner, |inner, from| {
-            let action = import_action(&profile_id, &id, &name, &from.directory);
-            inner.item(MenuItem::new(from.name).on_select(action))
-        })
-    }))
+pub(super) fn register(app: &mut App) {
+    app.insert(BusyProfiles::default());
+    app.insert_per_window::<ImportPicker>();
 }
 
 #[cfg(any(target_os = "macos", windows))]
-fn import_action(
-    profile_id: &str,
-    source_id: &str,
-    source_name: &str,
-    source_dir: &str,
-) -> impl Fn(&mut App, &mut Tx) + 'static {
-    let profile_id = profile_id.to_owned();
-    let source_id = source_id.to_owned();
-    let source_name = source_name.to_owned();
-    let source_dir = source_dir.to_owned();
-    move |app: &mut App, _tx: &mut Tx| {
-        let (profile_id, source_id, source_dir) =
-            (profile_id.clone(), source_id.clone(), source_dir.clone());
-        let source_name = source_name.clone();
-        t3_preview::import_cookies(
-            app,
-            &profile_id,
-            &source_id,
-            &source_dir,
-            move |app, tx, result| {
-                toast(app, tx, import_toast(app, &source_name, result));
-            },
+const IMPORT: &str = "browser-import";
+
+#[cfg(any(target_os = "macos", windows))]
+#[derive(Default)]
+struct ImportPicker {
+    request: t3_store::Id,
+    target: String,
+    choices: Option<Vec<(String, String, t3_preview::ImportSourceProfile)>>,
+    selected: Option<usize>,
+}
+
+#[cfg(any(target_os = "macos", windows))]
+fn choose_source(app: &mut App, tx: &mut Tx, id: &str) {
+    let Some(handle) = app.handle.clone() else { return };
+    if profile_busy(app, id) || !t3_preview::can_import(app, id) {
+        return;
+    }
+    let request = t3_store::new_id();
+    *app.get_mut::<ImportPicker>() =
+        ImportPicker { request: request.clone(), target: id.to_owned(), ..Default::default() };
+    t3_ui::open(app, tx, IMPORT);
+    let window = app.window().cloned();
+    std::thread::spawn(move || {
+        let mut choices = Vec::new();
+        for source in t3_preview::import_sources() {
+            for profile in source.profiles {
+                choices.push((source.id.clone(), source.name.clone(), profile));
+            }
+        }
+        handle.update(move |app: &mut App, _| {
+            app.within(window.as_ref(), |app| {
+                if app.window() == window.as_ref()
+                    && t3_ui::is_open(app, IMPORT)
+                    && app.get::<ImportPicker>().request == request
+                {
+                    app.get_mut::<ImportPicker>().choices = Some(choices);
+                }
+            });
+        });
+    });
+}
+
+#[cfg(any(target_os = "macos", windows))]
+fn import_dialog(app: &App) {
+    use t3_ui::{Dialog, Select};
+    Dialog::new(IMPORT, t(app, "Import sign-ins", &[])).build(app, |dialog| {
+        let picker = app.get::<ImportPicker>();
+        let dismiss = |app: &mut App, _: &mut Tx| *app.get_mut::<ImportPicker>() = ImportPicker::default();
+        let cancel = Button::new(t(app, "Cancel", &[])).key("browser-import-cancel")
+            .on_press(move |app, tx| {
+                dismiss(app, tx);
+                t3_ui::close(app, tx, IMPORT);
+            });
+        let dialog = dialog.action(cancel).on_close(dismiss);
+        let Some(target) = client::settings(app).browser_profiles.iter().find(|p| p.id == picker.target)
+            .filter(|_| t3_preview::can_import(app, &picker.target)) else {
+            return dialog.description(t(app, "This profile is no longer available for import.", &[]));
+        };
+        let Some(choices) = &picker.choices else {
+            return dialog.description(t(app, "Looking for browser profiles…", &[]));
+        };
+        if choices.is_empty() {
+            return dialog.description(t(app, "No browser profiles found on this computer.", &[]));
+        }
+        let label = t(app, "Choose a browser profile", &[]);
+        let mut select = Select::new("browser-import-source", &label).placeholder(label).fill_width();
+        for (index, (_, browser, profile)) in choices.iter().enumerate() {
+            select = select.option(index.to_string(), format!("{browser} ({})", profile.name));
+        }
+        if let Some(index) = picker.selected {
+            select = select.current(index.to_string());
+        }
+        let select = select.on_change(|app, id, _| {
+            app.get_mut::<ImportPicker>().selected = id.parse().ok();
+        });
+        let about = t3_prefs::t!(app,
+            "This copies cookies for all sites from the selected browser profile into “{name}” on this computer. Existing sign-ins can be replaced.",
+            name = target.name.clone()
         );
+        dialog.description(about).child(select.build(app)).action(
+            Button::new(t(app, "Import", &[])).key("browser-import-confirm").primary()
+                .disabled(picker.selected.is_none() || profile_busy(app, &picker.target))
+                .on_press(confirm_import)
+        )
+    });
+}
+
+#[cfg(any(target_os = "macos", windows))]
+fn confirm_import(app: &mut App, tx: &mut Tx) {
+    let picker = std::mem::take(app.get_mut::<ImportPicker>());
+    t3_ui::close(app, tx, IMPORT);
+    let (Some(choices), Some(index)) = (picker.choices, picker.selected) else { return };
+    let Some((id, name, profile)) = choices.get(index) else { return };
+    let pending = picker.target.clone();
+    if !app.get_mut::<BusyProfiles>().0.insert(pending.clone()) {
+        return;
     }
+    let name = name.clone();
+    let window = app.window().cloned();
+    t3_preview::import_cookies(
+        app,
+        tx,
+        &picker.target,
+        id,
+        &profile.directory,
+        move |app, tx, result| {
+            app.get_mut::<BusyProfiles>().0.remove(&pending);
+            app.within(window.as_ref(), |app| {
+                if app.window() == window.as_ref() {
+                    toast(app, tx, import_toast(app, &name, result));
+                }
+            });
+        },
+    );
 }
 
 #[cfg(any(target_os = "macos", windows))]
@@ -334,6 +418,11 @@ fn import_toast(
         Ok(summary) if summary.imported > 0 => Toast::success(t3_prefs::t!(
             app,
             "Imported sign-ins from {name}",
+            name = source_name.to_owned()
+        )),
+        Ok(summary) if summary.skipped > 0 => Toast::error(t3_prefs::t!(
+            app,
+            "Could not import sign-ins from {name}.",
             name = source_name.to_owned()
         )),
         Ok(_) => Toast::error(t3_prefs::t!(
@@ -349,6 +438,9 @@ fn import_toast(
 fn import_error(app: &App, source_name: &str, error: t3_preview::ImportError) -> String {
     use t3_preview::ImportError;
     match error {
+        ImportError::DestinationUnavailable => {
+            t(app, "This profile is no longer available for import.", &[])
+        }
         ImportError::NeedsFullDiskAccess => t(
             app,
             "Give T3 Code Full Disk Access in System Settings → Privacy & Security, then retry.",

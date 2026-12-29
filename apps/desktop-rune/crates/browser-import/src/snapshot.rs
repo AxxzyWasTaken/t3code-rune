@@ -1,56 +1,17 @@
-//! Copy a cookie database before reading it. The source browser may hold a live WAL, and we never
-//! open its file for writing, so `VACUUM INTO` a throwaway copy and read that.
+//! Keep a consistent SQLite view without copying private data into the system temp directory.
 
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 
 use rusqlite::{Connection, OpenFlags};
 
 use crate::ImportError;
 
-/// A snapshot file that deletes itself when dropped.
-pub(crate) struct Snapshot {
-    path: PathBuf,
-}
-
-impl Snapshot {
-    /// Opens the snapshot read-only.
-    pub(crate) fn open(&self) -> Result<Connection, ImportError> {
-        Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(|_| ImportError::ReadFailed)
-    }
-}
-
-impl Drop for Snapshot {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-        // The -wal and -shm files VACUUM INTO never creates are removed for good measure.
-        for suffix in ["-wal", "-shm"] {
-            let mut sidecar = self.path.clone().into_os_string();
-            sidecar.push(suffix);
-            let _ = std::fs::remove_file(PathBuf::from(sidecar));
-        }
-    }
-}
-
-pub(crate) fn snapshot(source: &Path) -> Result<Snapshot, ImportError> {
-    static COUNT: AtomicU64 = AtomicU64::new(0);
-    let unique = COUNT.fetch_add(1, Ordering::Relaxed);
-    let name = format!("t3code-cookie-import-{}-{unique}.sqlite", std::process::id());
-    let target = std::env::temp_dir().join(name);
-    let _ = std::fs::remove_file(&target);
-
-    let source_db = Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(read_failed)?;
-    // VACUUM INTO reads the source and writes a consistent copy, even over a live WAL.
-    source_db
-        .execute("VACUUM INTO ?1", [target.to_string_lossy().as_ref()])
-        .map_err(read_failed)?;
-    Ok(Snapshot { path: target })
-}
-
-fn read_failed(_: rusqlite::Error) -> ImportError {
-    ImportError::ReadFailed
+pub(crate) fn snapshot(source: &Path) -> Result<Connection, ImportError> {
+    let db = Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|_| ImportError::ReadFailed)?;
+    // The first read pins the snapshot until the connection drops.
+    db.execute_batch("PRAGMA temp_store = MEMORY; BEGIN;").map_err(|_| ImportError::ReadFailed)?;
+    Ok(db)
 }
 
 #[cfg(test)]
@@ -58,27 +19,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn snapshot_copies_a_live_database_and_cleans_up() {
-        let source = std::env::temp_dir().join(format!("t3code-src-{}.sqlite", std::process::id()));
-        let _ = std::fs::remove_file(&source);
+    fn snapshot_is_read_only_and_stable_across_wal_commits() {
+        let dir = std::env::temp_dir().join(format!("t3-snapshot-test-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let source = dir.join("sample.sqlite");
         let db = Connection::open(&source).unwrap();
-        db.execute_batch(
-            "create table t (a); insert into t values (1), (2); pragma journal_mode=wal;",
-        )
-        .unwrap();
-
+        db.execute_batch("pragma journal_mode=wal; create table t (a); insert into t values (1);")
+            .unwrap();
         let snap = snapshot(&source).unwrap();
-        let path = snap.path.clone();
-        let copy = snap.open().unwrap();
-        let count: i64 = copy.query_row("select count(*) from t", [], |row| row.get(0)).unwrap();
-        assert_eq!(count, 2);
-        drop(copy);
+        let count =
+            || snap.query_row("select count(*) from t", [], |row| row.get::<_, i64>(0)).unwrap();
+        assert_eq!(count(), 1);
+        db.execute_batch("insert into t values (2);").unwrap();
+        assert_eq!(count(), 1);
+        assert!(snap.execute_batch("delete from t;").is_err());
         drop(snap);
-        assert!(!path.exists());
-
         drop(db);
-        let _ = std::fs::remove_file(&source);
-        let _ = std::fs::remove_file(source.with_extension("sqlite-wal"));
-        let _ = std::fs::remove_file(source.with_extension("sqlite-shm"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
