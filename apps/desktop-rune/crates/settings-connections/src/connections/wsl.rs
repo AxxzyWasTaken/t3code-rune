@@ -20,11 +20,12 @@ pub fn rows(app: &App) -> Vec<El> {
         distros.iter().find(|distro| distro.is_default).map(|distro| distro.name.as_str());
     let selected =
         if enabled { settings.wsl_distro.as_deref().or(default).unwrap_or(DEFAULT) } else { OFF };
+    let installed = distros.iter().any(|d| d.name == selected);
     let title = t(app, "WSL backend", &[]);
     let mut select = Select::new("wsl-distro", title.clone())
         .width(180.0)
         .current(selected)
-        .disabled(!enabled && !matches!(loaded, Some(Ok(_))))
+        .disabled(!enabled && distros.is_empty())
         .option(OFF, t(app, "Off", &[]))
         .on_change(|app, choice, tx| {
             let mode = match choice {
@@ -34,7 +35,7 @@ pub fn rows(app: &App) -> Vec<El> {
             };
             ask(app, tx, mode);
         });
-    if distros.is_empty() || selected == DEFAULT {
+    if selected == DEFAULT {
         select = select.option(DEFAULT, t(app, "Default distro", &[]));
     }
     for distro in distros {
@@ -46,11 +47,17 @@ pub fn rows(app: &App) -> Vec<El> {
         select = select.option(&distro.name, label);
     }
     // Preserve the way out even after the configured distro is uninstalled.
-    if selected != OFF && selected != DEFAULT && !distros.iter().any(|d| d.name == selected) {
+    if selected != OFF && selected != DEFAULT && !installed {
         select = select.option(selected, selected);
     }
     let description = match loaded {
         Some(Err(error)) => error.show(app),
+        Some(Ok(_)) if distros.is_empty() => t(app, "WSL has no installed distributions.", &[]),
+        Some(Ok(_)) if enabled && !installed => t(
+            app,
+            "The selected WSL distro is unavailable. Choose an installed distro or turn WSL off.",
+            &[],
+        ),
         _ => t(
             app,
             "Run the selected WSL distro alongside Windows. Projects remain on their current filesystem.",
@@ -70,6 +77,12 @@ pub fn rows(app: &App) -> Vec<El> {
     let mut rows = vec![row];
     if enabled {
         let toggle = Toggle::new("wsl-only-toggle", t(app, "Run WSL only", &[]), settings.wsl_only)
+            .disabled(
+                !settings.wsl_only
+                    && (!installed
+                        || !backend::connection(app, WSL)
+                            .is_some_and(|info| info.status.phase == backend::Phase::Connected)),
+            )
             .on_change(|app, only, tx| ask(app, tx, Mode::Only(only)))
             .switch(app);
         let description = "Run only the WSL backend. T3 Code restarts when this changes.";

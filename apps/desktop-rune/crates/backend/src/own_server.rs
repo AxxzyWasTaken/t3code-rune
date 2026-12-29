@@ -50,7 +50,7 @@ pub fn start_server(app: &mut App, id: &str) {
     let shared = Arc::clone(&backend.server_settings);
     let read = move || shared.lock().unwrap_or_else(PoisonError::into_inner).clone();
     let spec = if id == WSL {
-        let mut server = Wsl { home: home.clone(), bundle, distro: None, secret, port: 0 };
+        let mut server = Wsl { home: home.clone(), bundle, distro: None, secret };
         let distro = read().wsl_distro;
         Spec {
             instance: format!("wsl-{}", distro.as_deref().unwrap_or("default")),
