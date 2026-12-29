@@ -33,7 +33,12 @@ pub fn button(scene: &Scene) -> El {
             .icon(Icon::RefreshCw)
             .disabled(scene.pr.detail.loading)
             .on_select(scene.on(state::refresh));
-        menu = menu.item(refresh).separator().items(agent(scene)).separator();
+        menu = menu.item(refresh).separator().items(agent(scene));
+        let machines = machines(scene);
+        if !machines.is_empty() {
+            menu = menu.separator().items(machines);
+        }
+        menu = menu.separator();
         if let Some(edits) = maintainers(scene) {
             let words = "Maintainers can push to this branch. If your fork has workflows, this can also give access to its secrets.";
             menu = menu.item(edits).custom(note(scene, words)).separator();
@@ -75,6 +80,29 @@ fn threads(scene: &Scene) -> Vec<MenuItem> {
                 .on_select(move |app, tx| app.emit(tx, Navigate(Route::Thread(target.clone()))))
         })
         .collect()
+}
+
+fn machines(scene: &Scene) -> Vec<MenuItem> {
+    // Beside a thread, Ask and Fix stay with the open composer.
+    if !matches!(scene.app.route, Route::Page(_)) {
+        return Vec::new();
+    }
+    let key = scene.key.clone();
+    let busy = scene.app.get::<Panels>().handing_off;
+    crate::machines::picker(
+        scene.app,
+        &scene.key.environment,
+        &scene.detail.project_id,
+        scene.pr.acting.as_ref(),
+        move |app, selected| {
+            if let Some(pr) = state::pr_mut(app, &key) {
+                pr.acting = selected;
+            }
+        },
+    )
+    .into_iter()
+    .map(|item| item.disabled(busy))
+    .collect()
 }
 
 /// Items that put the pull request in front of an agent.

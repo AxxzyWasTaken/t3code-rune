@@ -85,6 +85,7 @@ pub struct PrList {
     pub detail_width: f32,
     /// The row the context menu was opened on.
     pub menu_row: Option<Row>,
+    pub checkout: Option<t3_pr_detail::machines::Target>,
     pub picking: Picking,
     pub naming: Naming,
     /// Rows with an action on its way.
@@ -129,6 +130,7 @@ impl PrList {
             detail_width: ui_state::get(app, prefs::WIDTH).unwrap_or(DETAIL_WIDTH),
             refreshing: false,
             menu_row: None,
+            checkout: None,
             picking: Picking::default(),
             naming: Naming::default(),
             working: HashSet::new(),
