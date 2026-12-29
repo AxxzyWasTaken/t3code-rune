@@ -166,6 +166,12 @@ pub fn shown(app: &App) -> Option<&WebView> {
     (view.window == web.window).then_some(&view.page)
 }
 
+pub fn stop_recording_input(app: &App, tab: &TabId, request: TabId) {
+    if let Some(view) = browser(app).web.views.get(tab) {
+        view.page.stop_recording_input(request);
+    }
+}
+
 /// Starts the page of the tab on screen, unless it runs already.
 pub fn settle(app: &mut App) {
     let tab = browser(app).tab().filter(|tab| tab.is_own());
@@ -300,6 +306,18 @@ fn hear(app: &mut App, tx: &mut Tx, thread: &ThreadRef, tab: &TabId, event: Even
         Event::Downloaded(path) => capture::downloaded(app, tx, thread.clone(), path),
         Event::DownloadFailed(name) => {
             state::failed(app, tx, "Could not download file", &name);
+        }
+        Event::Picture(request, png) if request.starts_with("recording-") => {
+            if let Some(recording) = &mut browser.recording {
+                recording.picture(&request, png);
+            }
+            tx.live_only();
+        }
+        Event::Picked(request, input) if request.starts_with("recording-") => {
+            if let (Some(recording), Some(input)) = (&browser.recording, input) {
+                recording.input(&request, &input);
+            }
+            tx.live_only();
         }
         Event::Found(found) => {
             let find = &mut browser.web.find;

@@ -385,6 +385,7 @@ pub fn sync(app: &mut App, tx: &mut Tx) {
             live::open(app, tx, thread, tab);
         }
     }
+    crate::capture::settle(app, tx);
     web_tabs::settle(app);
     crate::annotate::settle(app);
     if !browser(app).address.focused {

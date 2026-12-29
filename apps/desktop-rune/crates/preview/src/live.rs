@@ -161,6 +161,7 @@ fn hear(app: &mut App, tx: &mut Tx, id: u64, event: Event) {
             (live.chooser, live.menu, live.pointer) = (None, None, None);
             (live.control, live.settled, live.asked_size) = (Control::default(), false, None);
             (live.held, live.overdue) = (Held::default(), false);
+            crate::capture::finish_recording(app, tx);
         }
         Event::Viewport(size) => live.viewport = Some(size),
         Event::Control(control) => {
@@ -180,7 +181,15 @@ fn hear(app: &mut App, tx: &mut Tx, id: u64, event: Event) {
         }
         Event::Pointer(pointer) => {
             let sequence = pointer.sequence;
+            let click = (pointer.phase == crate::stream::PointerPhase::Click)
+                .then_some((pointer.x, pointer.y))
+                .zip(live.viewport);
             (live.pointer, live.pointer_rests) = (Some(pointer), false);
+            if let Some(((x, y), size)) = click
+                && let Some(recording) = &browser(app).recording
+            {
+                recording.presses.click(x / size.width, y / size.height);
+            }
             after(app, POINTER_REST, move |app, _| {
                 if let Some(live) = current(app, id)
                     && live.pointer.as_ref().is_some_and(|now| now.sequence == sequence)
