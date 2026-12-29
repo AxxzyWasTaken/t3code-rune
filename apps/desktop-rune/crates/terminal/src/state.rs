@@ -1,7 +1,7 @@
 //! What the window remembers: open sessions, how each thread arranges them, and what the servers
 //! say is running.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -81,6 +81,8 @@ struct Feed {
     fresh: bool,
     manager: Option<String>,
     terminals: HashMap<Key, Summary>,
+    // Shared by all visible rows until terminal metadata changes.
+    running: OnceCell<HashMap<Arc<str>, usize>>,
 }
 
 struct Summary {
@@ -217,6 +219,7 @@ fn summary(environment: &EnvironmentId, value: &Value) -> Option<(Key, Summary)>
 fn heard(app: &mut App, environment: &EnvironmentId, event: &Value) {
     let terminals = app.get_mut::<Terminals>();
     let Some(feed) = terminals.feeds.get_mut(environment) else { return };
+    feed.running.take();
     let before;
     let mut threads: HashSet<ThreadRef> = HashSet::new();
     match event.get("type").and_then(Value::as_str) {
@@ -271,6 +274,7 @@ pub fn closed(app: &mut App, key: &Key, done: bool) {
     terminals.closing.remove(key);
     if done && let Some(feed) = terminals.feeds.get_mut(&key.thread.environment) {
         feed.terminals.remove(key);
+        feed.running.take();
     }
 }
 
@@ -301,7 +305,16 @@ fn current_feed<'a>(app: &'a App, thread: &ThreadRef) -> Option<&'a Feed> {
 /// Only shells with a running subprocess count, across the drawer and panel.
 pub fn running_count(app: &App, thread: &ThreadRef) -> usize {
     let Some(feed) = current_feed(app, thread) else { return 0 };
-    feed.terminals.iter().filter(|(key, summary)| key.thread == *thread && summary.busy).count()
+    let counts = feed.running.get_or_init(|| {
+        let mut counts = HashMap::new();
+        for (key, summary) in &feed.terminals {
+            if summary.busy {
+                *counts.entry(key.thread.thread.clone()).or_default() += 1;
+            }
+        }
+        counts
+    });
+    counts.get(&thread.thread).copied().unwrap_or_default()
 }
 
 /// Whether a terminal is running a subprocess according to the latest metadata.
@@ -420,6 +433,7 @@ mod tests {
         assert_eq!(&*script_terminal(&app, &thread, false), "terminal-2-0af3");
         assert_eq!(&*script_terminal(&app, &thread, true), "term-3");
         heard(&mut app, env, &json!({ "type": "remove", "threadId": "a", "terminalId": "term-1" }));
+        assert_eq!(running_count(&app, &thread), 0);
         assert_eq!(&*script_terminal(&app, &thread, true), "term-1");
 
         heard(
@@ -433,7 +447,18 @@ mod tests {
         assert_eq!(&*script_terminal(&app, &thread, false), "term-1");
 
         assert_eq!(running_count(&app, &thread), 1);
+        heard(
+            &mut app,
+            env,
+            &json!({ "type": "upsert", "terminal": {
+                "threadId": "a", "terminalId": "terminal-2-0af3", "hasRunningSubprocess": false
+            }}),
+        );
+        assert_eq!(running_count(&app, &thread), 0);
+        let other = ThreadRef { environment: env.clone(), thread: "b".into() };
+        assert_eq!(running_count(&app, &other), 1);
         disconnect(&mut app, env);
+        assert_eq!(running_count(&app, &other), 0);
         assert_eq!(running_count(&app, &thread), 0);
         assert!(script_terminal(&app, &thread, false).starts_with("term-1-"));
         connect(&mut app, env);
