@@ -24,13 +24,13 @@ const DIAGRAM_EDGE: f32 = 24.0;
 const VIEWER_BAND: f32 = 44.0;
 
 /// The folder a thread works in.
-pub fn root(app: &App, thread: Option<&ThreadRef>) -> Option<String> {
+pub fn root<'a>(app: &'a App, thread: Option<&ThreadRef>) -> Option<&'a str> {
     let thread = thread?;
     let store = app.try_get::<t3_store::Store>()?;
     let shown = store.thread(thread)?;
-    shown.worktree_path.as_ref().map(|path| path.to_string()).or_else(|| {
+    shown.worktree_path.as_deref().or_else(|| {
         let project = store.project(&thread.environment, &shown.project_id)?;
-        Some(project.workspace_root.to_string())
+        Some(project.workspace_root.as_str())
     })
 }
 
@@ -39,8 +39,7 @@ pub fn follow(app: &mut App, tx: &mut Tx, look: &Look, href: &str) {
     match links::target(href) {
         Target::File(file) | Target::NamedFile(file) => {
             let Some(thread) = thread else { return };
-            let root = root(app, Some(thread));
-            let path = paths::relative_to(&file.path, root.as_deref()).to_owned();
+            let path = paths::relative_to(&file.path, root(app, Some(thread))).to_owned();
             show(app, tx, thread, Panel::File { path, line: file.line });
         }
         Target::Thread(thread) => app.emit(tx, Navigate(Route::Thread(thread))),
@@ -115,7 +114,7 @@ pub fn enlarge(app: &mut App, tx: &mut Tx, look: &Look, source: &str, alt: &str)
     let Some(image) = look.media.get(&key) else {
         return;
     };
-    let Some(from) = links::image_source(source, root(app, thread).as_deref()) else { return };
+    let Some(from) = links::image_source(source, root(app, thread)) else { return };
     let file = from.file_name();
     let name = if file.is_empty() { alt.to_owned() } else { file };
     let picture = OpenPicture { thread: thread.cloned(), name, from, image };
@@ -155,8 +154,8 @@ fn fill(app: &App, open: &LinkMenu, menu: Menu) -> Menu {
 
 fn file_items(app: &App, thread: Option<ThreadRef>, file: FileLink, menu: Menu) -> Menu {
     let root = root(app, thread.as_ref());
-    let relative = paths::relative_to(&file.path, root.as_deref()).to_owned();
-    let full = match &root {
+    let relative = paths::relative_to(&file.path, root).to_owned();
+    let full = match root {
         Some(root) if !paths::is_absolute(&file.path) => paths::join(root, &file.path),
         _ => file.path,
     };

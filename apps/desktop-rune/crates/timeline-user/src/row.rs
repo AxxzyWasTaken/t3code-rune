@@ -1,5 +1,7 @@
 //! The rows: the person's own messages, and those that came from agents, guests and automations.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use rune::{El, ScrollSpec, TextStyle, Tx, col, el, row, text};
 use rune_kit::markdown::Dialect;
 use rune_kit::{Markdown, MarkdownStyle};
@@ -101,29 +103,86 @@ pub fn words(
     draw_words(&note, &note.split(), None)
 }
 
+/// Whether Markdown rendered with the default dialect may invoke the async math renderer.
+fn may_have_math(text: &str) -> bool {
+    if text.contains('$') || text.contains("\\(") || text.contains("\\[") {
+        return true;
+    }
+    if !(text.contains("```") || text.contains("~~~")) {
+        return false;
+    }
+    let lower = text.to_ascii_lowercase();
+    lower.contains("math") || lower.contains("latex")
+}
+
+fn user_words_version(
+    app: &App,
+    thread: &ThreadRef,
+    markdown: &str,
+    highlights: &[(Vec<std::ops::Range<usize>>, rune_kit::markdown::Highlight)],
+    formulas: u64,
+) -> u64 {
+    let c = &app.colors;
+    let mut hasher = DefaultHasher::new();
+    markdown.hash(&mut hasher);
+    thread.hash(&mut hasher);
+    highlights.hash(&mut hasher);
+    if may_have_math(markdown) {
+        formulas.hash(&mut hasher);
+    }
+    for color in [c.text, c.text_strong, c.link, c.link_hover, c.inline_code, c.selection, c.canvas]
+    {
+        color.premul_srgb(1.0).map(f32::to_bits).hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
 /// The text itself, with its chips and quotes.
 fn draw_words(note: &Note, files: &Files, marks: Option<Marks>) -> El {
     let c = &note.app.colors;
     let (markdown, chips, quotes) = prepare(note, &files.gallery);
-    let (thread, opened) = (note.thread.clone(), note.thread.clone());
     let words = (!markdown.trim().is_empty()).then(|| {
         let markdown = markdown.trim();
         let dialect = Dialect::new().hard_breaks(true).html_as_text(true);
-        let marks = marks.map(|marks| marks.markdown(markdown, dialect));
-        Markdown::new(markdown)
-            .key(format!("markdown-{}", note.key))
-            .dialect(dialect)
-            .highlights(marks.unwrap_or_default())
-            .selectable(true)
-            // A long address would run out of the bubble.
-            .wrap_anywhere(true)
-            .on_link_tx(move |app: &mut App, url: &str, tx: &mut Tx| {
-                if !url.starts_with(SCHEME) {
-                    follow(app, tx, &opened, url);
-                }
+        let highlights = marks.map(|marks| marks.markdown(markdown, dialect)).unwrap_or_default();
+        if chips.is_empty() {
+            let formulas = t3_markdown::formulas_revision(note.app);
+            let version =
+                user_words_version(note.app, note.thread, markdown, &highlights, formulas);
+            let key = format!("markdown-{}", note.key);
+            let opened = note.thread.clone();
+            rune::memo(key.as_str(), version, || {
+                Markdown::new(markdown)
+                    .key(key.clone())
+                    .dialect(dialect)
+                    .highlights(highlights)
+                    .selectable(true)
+                    // A long address would run out of the bubble.
+                    .wrap_anywhere(true)
+                    .on_link_tx(move |app: &mut App, url: &str, tx: &mut Tx| {
+                        if !url.starts_with(SCHEME) {
+                            follow(app, tx, &opened, url);
+                        }
+                    })
+                    .render(&style(note.app))
             })
-            .on_inline_text(move |ctx, _| decorate(&chips, &thread, ctx))
-            .render(&style(note.app))
+        } else {
+            let (thread, opened) = (note.thread.clone(), note.thread.clone());
+            Markdown::new(markdown)
+                .key(format!("markdown-{}", note.key))
+                .dialect(dialect)
+                .highlights(highlights)
+                .selectable(true)
+                // A long address would run out of the bubble.
+                .wrap_anywhere(true)
+                .on_link_tx(move |app: &mut App, url: &str, tx: &mut Tx| {
+                    if !url.starts_with(SCHEME) {
+                        follow(app, tx, &opened, url);
+                    }
+                })
+                .on_inline_text(move |ctx, _| decorate(&chips, &thread, ctx))
+                .render(&style(note.app))
+        }
     });
     col()
         .gap(8.0)
@@ -543,4 +602,35 @@ fn delivered(app: &App, message: &UserMessage, marker: Delivery) -> El {
 /// Changes with anything outside the item that a row draws, for the key of a memoised row.
 pub fn revision(app: &App) -> u64 {
     media::revision(app) + app.try_get::<Folds>().map_or(0, Folds::revision)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn user_words_memo_tracks_formulas_only_when_math_is_present() {
+        let app = App::default();
+        let thread = ThreadRef { environment: "local".into(), thread: "t1".into() };
+
+        assert_eq!(
+            user_words_version(&app, &thread, "Plain message", &[], 0),
+            user_words_version(&app, &thread, "Plain message", &[], 5),
+        );
+        for math in [
+            "Inline $\\frac{a}{b}$",
+            "Paren \\(x + 1\\)",
+            "Display \\[x^2\\]",
+            "```math\ny = mx + b\n```",
+            "~~~LATEX\n\\alpha\n~~~",
+            "> ```math\n> x^2\n> ```",
+            "- ```latex\n  \\beta\n  ```",
+        ] {
+            assert_ne!(
+                user_words_version(&app, &thread, math, &[], 0),
+                user_words_version(&app, &thread, math, &[], 1),
+                "expected formula arrival to invalidate memo for: {math}"
+            );
+        }
+    }
 }
