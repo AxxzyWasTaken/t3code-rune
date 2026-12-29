@@ -2,7 +2,6 @@
 //! what is inside a tab. Open one with [`t3_core::intent::OpenPanel`].
 
 mod add;
-mod drag;
 mod frame;
 mod linked;
 mod page_notes;
@@ -40,7 +39,7 @@ struct Shown {
     deleting: std::collections::HashSet<ThreadRef>,
     /// Tabs picked with a shift click, to close or move together.
     selected: Vec<String>,
-    dragging: Option<tabs::Dragging>,
+    dragging: Option<t3_ui::tab_strip::Dragging>,
     rename: Option<rune::TextEdit>,
     strip: tabs::Strip,
     widths: frame::Widths,

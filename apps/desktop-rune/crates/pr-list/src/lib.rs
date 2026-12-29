@@ -20,6 +20,7 @@ mod read;
 mod row;
 mod state;
 mod states;
+mod tabs;
 mod views;
 
 use rune::Tx;

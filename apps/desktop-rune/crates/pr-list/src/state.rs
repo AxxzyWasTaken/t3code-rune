@@ -78,7 +78,7 @@ pub struct PrList {
     pub revision: u64,
     pub shown: usize,
 
-    pub selected: Option<Selection>,
+    pub tabs: crate::tabs::Tabs,
     /// The row the arrow keys are on.
     pub at: Option<String>,
     pub maximized: bool,
@@ -124,7 +124,7 @@ impl PrList {
             lines: Vec::new(),
             revision: 0,
             shown: 0,
-            selected: None,
+            tabs: crate::tabs::Tabs::default(),
             at: None,
             maximized: false,
             detail_width: ui_state::get(app, prefs::WIDTH).unwrap_or(DETAIL_WIDTH),
@@ -186,8 +186,8 @@ impl PrList {
     }
 
     pub fn is_selected(&self, row: &Entry) -> bool {
-        self.selected
-            .as_ref()
+        self.tabs
+            .active()
             .is_some_and(|held| held.url == row.url && held.environment == row.environment)
     }
 

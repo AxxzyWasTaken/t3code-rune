@@ -327,6 +327,20 @@ impl Tabs {
 mod tests {
     use super::*;
 
+    #[test]
+    fn saved_review_tabs_restore_without_newer_panel_fields() {
+        let saved = r#"{
+            "open":true,
+            "active":"pull:remote:https://github.com/acme/repo/pull/1",
+            "surfaces":[{"kind":"pull-request","environment":"remote","url":"https://github.com/acme/repo/pull/1"}]
+        }"#;
+        let tabs: Tabs = serde_json::from_str(saved).unwrap();
+        assert!(tabs.is_showing(&Surface::PullRequest {
+            environment: "remote".into(),
+            url: "https://github.com/acme/repo/pull/1".into(),
+        }));
+    }
+
     fn tabs(active: &str) -> Tabs {
         let file = |path: &str| Surface::File { path: path.into() };
         Tabs {
