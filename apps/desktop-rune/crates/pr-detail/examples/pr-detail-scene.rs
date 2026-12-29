@@ -45,6 +45,14 @@ fn setup(app: &mut App) {
     if state != "missing" {
         let layers = if state == "stack" { stack() } else { Value::Null };
         let threads = json!({ "threads": [] });
+        t3_pr_code::feed(
+            app,
+            &mut Tx::default(),
+            &environment,
+            url,
+            "pullRequests.detail",
+            detail(&state, url),
+        );
         let parts = [detail(&state, url), activity(), layers, threads];
         t3_pr_detail::seed(app, &environment, url, parts);
         if state != "no-artifacts" {

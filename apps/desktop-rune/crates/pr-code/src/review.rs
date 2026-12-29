@@ -18,7 +18,7 @@ use crate::suggest;
 
 pub const POPUP: &str = "pr-review";
 
-pub fn button(app: &App, cx: &mut Cx<App>, key: &Key) -> El {
+pub fn button(app: &App, cx: &mut Cx<App>, key: &Key, follow_up: Option<Button>) -> El {
     let (opened, closed) = (key.clone(), key.clone());
     let place = el()
         .key(format!("pr-review-{}-{}", key.environment, key.url))
@@ -81,10 +81,18 @@ pub fn button(app: &App, cx: &mut Cx<App>, key: &Key) -> El {
         .placement(Placement::TopEnd)
         .padding(12.0)
         .width(width);
-    place.child(popover.build(app, trigger, || form(app, key, review, comments, reviews)))
+    place
+        .child(popover.build(app, trigger, || form(app, key, review, comments, reviews, follow_up)))
 }
 
-fn form(app: &App, key: &Key, review: &Review, comments: bool, reviews: bool) -> El {
+fn form(
+    app: &App,
+    key: &Key,
+    review: &Review,
+    comments: bool,
+    reviews: bool,
+    follow_up: Option<Button>,
+) -> El {
     let reviewing = reviews && (review.reviewing || !comments);
     let count = review.drafts.pending.len();
     let modes = (comments && reviews).then(|| {
@@ -123,7 +131,11 @@ fn form(app: &App, key: &Key, review: &Review, comments: bool, reviews: bool) ->
         .child(el().grow(1.0))
         .children(discard)
         .child(close.build(app));
-    let body = if reviewing { review_form(app, key, review) } else { comment(app, key, review) };
+    let body = if reviewing {
+        review_form(app, key, review)
+    } else {
+        comment(app, key, review, follow_up)
+    };
     col().w_full().gap(10.0).child(head).child(body)
 }
 
@@ -166,7 +178,7 @@ fn field(app: &App, key: &Key, field: Field, disabled: bool) -> El {
     )
 }
 
-fn comment(app: &App, key: &Key, review: &Review) -> El {
+fn comment(app: &App, key: &Key, review: &Review, follow_up: Option<Button>) -> El {
     let label = t(app, "Leave a comment", &[]);
     let area = Field {
         name: "pr-review-comment",
@@ -174,22 +186,36 @@ fn comment(app: &App, key: &Key, review: &Review) -> El {
         placeholder: label,
         edit: &review.drafts.comment,
         get: |review| &mut review.drafts.comment,
-        send: act::post_comment,
+        send: |app, key, _| {
+            act::post_comment(app, key, |_, _, _| {});
+        },
     };
     let owner = key.clone();
+    let empty = review.drafts.comment.text.trim().is_empty();
+    let follow_up = follow_up.map(|button| button.disabled(empty || review.sending).build(app));
     let send = Button::new(t(app, "Comment", &[]))
         .key("pr-review-post")
         .primary()
         .size(ButtonSize::Xs)
         .busy(review.sending)
-        .disabled(review.drafts.comment.text.trim().is_empty())
-        .on_press(move |app, _| act::post_comment(app, &owner, POPUP.to_owned()));
+        .disabled(empty)
+        .on_press(move |app, _| {
+            act::post_comment(app, &owner, |_, _, _| {});
+        });
     col()
         .key("pr-review-comment-form")
         .w_full()
         .gap(8.0)
         .child(field(app, key, area, review.sending))
-        .child(row().w_full().justify_end().child(send.build(app)))
+        .child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .gap(8.0)
+                .justify_end()
+                .children(follow_up)
+                .child(send.build(app)),
+        )
 }
 
 fn name(verdict: Verdict) -> (&'static str, &'static str) {

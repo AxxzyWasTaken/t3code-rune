@@ -34,7 +34,10 @@ pub fn open(app: &mut App, tx: &mut Tx, key: &Key, part: Part) {
     let all = &mut app.get_mut::<PrCode>().reviews;
     if !all.contains_key(key) && all.len() >= KEEP {
         all.retain(|_, review| {
-            review.mounts > 0 || review.guide.is_running() || !review.notes.replies.is_empty()
+            review.mounts > 0
+                || review.sending
+                || review.guide.is_running()
+                || !review.notes.replies.is_empty()
         });
     }
     let review = all.entry(key.clone()).or_default();

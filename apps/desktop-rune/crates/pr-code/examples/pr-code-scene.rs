@@ -125,7 +125,7 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
         "guide" => t3_pr_code::guide_tab(app, cx, environment, url),
         _ => t3_pr_code::tab(app, cx, environment, url),
     };
-    let review = t3_pr_code::review_button(app, cx, environment, url);
+    let review = t3_pr_code::review_button(app, cx, environment, url, None);
     el().w_full()
         .h_full()
         .on_mount(arrive)

@@ -180,7 +180,8 @@ fn content(app: &App, cx: &mut Cx<App>, key: &Key, width: f32) -> El {
         // Keeping the outgoing tab alive can break layout rollback when the dock becomes a sheet.
         .transition(motion::swap().springs(SpringPair::new(motion::CONTROL, Spring::NONE)))
         .child(body);
-    let review = t3_pr_code::review_button(app, cx, &key.environment, &key.url);
+    let review =
+        t3_pr_code::review_button(app, cx, &key.environment, &key.url, comments::follow_up(&scene));
     col()
         .w_full()
         .grow(1.0)
