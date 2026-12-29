@@ -144,6 +144,7 @@ fn surface(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> El {
         ))
         .child(part(app, cx, thread, "limits", limits::banner(app, thread)))
         .child(part(app, cx, thread, "clone", clones::banner(app, thread)))
+        .child(part(app, cx, thread, "workspace", crate::workspace::banner(app, thread)))
         .child(part(app, cx, thread, "read-aloud", read_aloud::bar(app, thread)))
         .child(part(app, cx, thread, "queued", queued))
         .child(part(app, cx, thread, "notice", notice(app, thread)))

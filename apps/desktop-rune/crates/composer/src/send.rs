@@ -102,6 +102,9 @@ pub(crate) fn blocked(app: &App, thread: &ThreadRef) -> Option<String> {
     if is_offline(app, thread) {
         return Some(t(app, "Environment disconnected", &[]));
     }
+    if crate::workspace::blocked(app, thread) {
+        return Some(t(app, "Workspace folder missing", &[]));
+    }
     crate::clones::blocks(app, thread)
         .or_else(|| crate::secrets::blocks(app, thread))
         .or_else(|| t3_model_picker::choice(app, thread).blocked)
@@ -126,7 +129,10 @@ fn can_resume(app: &App, thread: &ThreadRef) -> bool {
 pub(crate) fn resume(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     let composer = app.get::<Composer>();
     // The second half of a double click on Stop is not a wish to go on.
-    if composer.stops.contains_key(thread) || composer.resuming.contains(thread) {
+    if composer.stops.contains_key(thread)
+        || composer.resuming.contains(thread)
+        || crate::workspace::blocked(app, thread)
+    {
         return;
     }
     let is_held = t3_queue::is_held(app, thread);
@@ -167,7 +173,7 @@ pub(crate) fn resume(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
 /// Sends what is written, or says why it cannot. The composer is empty at once; a failure brings
 /// everything back.
 pub(crate) fn send(app: &mut App, tx: &mut Tx, thread: &ThreadRef, how: How) {
-    if crate::read_only(app, thread) {
+    if crate::read_only(app, thread) || crate::workspace::blocked(app, thread) {
         return;
     }
     let prompt = crate::text(app, thread).trim().to_owned();

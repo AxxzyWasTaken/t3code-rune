@@ -183,6 +183,10 @@ pub fn use_folder(
     match purpose {
         Purpose::AddProject => add(app, tx, environment, folder),
         Purpose::Clone(clone) => clone::start(app, tx, environment, clone, folder),
+        Purpose::Recover(request) => {
+            close(app, tx);
+            request.choose(app, tx, Some(folder));
+        }
         Purpose::Thread(thread) => {
             let branch = app.get::<Store>().thread(thread).and_then(|row| row.branch.clone());
             set_workspace(

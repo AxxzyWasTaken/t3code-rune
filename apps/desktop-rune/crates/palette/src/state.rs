@@ -28,6 +28,7 @@ pub enum Purpose {
     Thread(ThreadRef),
     /// The folder a project is.
     Project(Id),
+    Recover(t3_composer::MissingWorkspace),
 }
 
 #[derive(Clone, Debug, PartialEq)]
