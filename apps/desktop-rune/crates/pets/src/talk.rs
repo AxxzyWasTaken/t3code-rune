@@ -74,7 +74,9 @@ pub fn act(app: &mut App, tx: &mut Tx, action: Action) {
         Action::Open(key) => {
             if let Some(entry) = find(app, &key) {
                 app.emit(tx, intent::Navigate(Route::Thread(entry.thread())));
-                tx.focus_window("main");
+                if let Some(handle) = &app.handle {
+                    handle.open();
+                }
             }
         }
         Action::Reply { to, text } => {
@@ -152,7 +154,9 @@ fn listen(app: &mut App, tx: &mut Tx) {
         let message = t(app, "Set up voice input in Settings first.", &[]);
         fail(app, message);
         app.emit(tx, intent::Navigate(Route::Settings("voice")));
-        tx.focus_window("main");
+        if let Some(handle) = &app.handle {
+            handle.open();
+        }
         return;
     }
     follow_recording(app, voice(app));
