@@ -297,7 +297,7 @@ fn unavailable(app: &App, kind: Kind, error: RpcError) -> String {
 
 /// What a download became on its own thread.
 enum Fetched {
-    Image(crate::picture::Source),
+    Image(rune::Image),
     Document(Vec<u8>),
     Font(Vec<u8>),
     Text(String, u64),
@@ -336,7 +336,14 @@ fn fetch(app: &mut App, key: &FileKey, request: u64, kind: Kind, url: String, an
     let name = key.name().to_owned();
     let editor_limit = if key.attachment.is_some() { MB as usize } else { EDITOR_LIMIT };
     let key = key.clone();
-    let work = move |bytes: Vec<u8>| read_bytes(kind, &name, bytes, editor_limit);
+    let cache = (kind == Kind::Image).then(|| images(app));
+    let work = move |bytes: Vec<u8>| match cache {
+        Some(cache) => match crate::picture::load(&cache, bytes) {
+            Some(image) => Fetched::Image(image),
+            None => Fetched::Failed("Unable to load image."),
+        },
+        None => read_bytes(kind, &name, bytes, editor_limit),
+    };
     asset::download(app, url, limit, work, move |app, tx, result| match result {
         Ok(fetched) => show_fetched(app, tx, &key, request, kind, fetched),
         Err(Failure::TooLarge(size)) => {
@@ -364,12 +371,6 @@ fn fetch(app: &mut App, key: &FileKey, request: u64, kind: Kind, url: String, an
 fn read_bytes(kind: Kind, name: &str, bytes: Vec<u8>, editor_limit: usize) -> Fetched {
     let size = bytes.len() as u64;
     match kind {
-        Kind::Image => {
-            return match crate::picture::Source::read(bytes) {
-                Some(image) => Fetched::Image(image),
-                None => Fetched::Failed("Unable to load image."),
-            };
-        }
         Kind::Document => return Fetched::Document(bytes),
         Kind::Font => return Fetched::Font(bytes),
         _ => {}
@@ -430,10 +431,7 @@ fn show_fetched(
             let fixed = kind == Kind::Binary;
             return fail(app, key, request, Failed { message, fixed, ..Failed::default() });
         }
-        Fetched::Image(source) => {
-            let image = source.load(images(app));
-            Content::Image { image, zoom: ImageZoom::new() }
-        }
+        Fetched::Image(image) => Content::Image { image, zoom: ImageZoom::new() },
         Fetched::Document(bytes) => Content::Document(bytes.into()),
         Fetched::Font(bytes) => Content::Font(tx.add_font(bytes)),
         Fetched::Text(full, bytes) => {
@@ -490,7 +488,7 @@ fn show_fetched(
     crate::find::refresh(app, tx, key);
 }
 
-pub fn images(app: &mut App) -> &mut ImageCache {
+pub fn images(app: &mut App) -> Arc<ImageCache> {
     let waker = waker(app);
     app.get_mut::<Files>().images(move || waker)
 }

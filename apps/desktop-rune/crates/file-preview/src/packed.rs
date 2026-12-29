@@ -23,7 +23,7 @@ const SHOWN: usize = 1024 * 1024;
 /// What a member turned out to be, worked out away from the UI thread.
 enum Opened {
     Text(String, bool),
-    Image(picture::Source),
+    Image(rune::Image),
     Failed(Error),
 }
 
@@ -33,10 +33,10 @@ fn open(app: &mut App, key: &FileKey, entry: usize) {
     let Some(path) = archive.entries.get(entry).map(|entry| entry.path.clone()) else { return };
     let password = view.unlocked.clone();
     view.member = Some(Member { entry, path: path.clone(), content: MemberContent::Loading });
-    let is_image = Kind::of(&path) == Kind::Image;
+    let cache = (Kind::of(&path) == Kind::Image).then(|| images(app));
     let work = move || match archive.read(entry, password.as_deref()) {
         Err(error) => Opened::Failed(error),
-        Ok(bytes) if is_image => match picture::Source::read(bytes) {
+        Ok(bytes) if let Some(cache) = &cache => match picture::load(cache, bytes) {
             Some(image) => Opened::Image(image),
             None => Opened::Failed(Error::Message("Unable to load image.")),
         },
@@ -59,10 +59,7 @@ fn open(app: &mut App, key: &FileKey, entry: usize) {
             Opened::Text(text, truncated) => {
                 MemberContent::Text { edit: Box::new(TextEdit::new(text)), truncated }
             }
-            Opened::Image(source) => {
-                let image = source.load(images(app));
-                MemberContent::Image { image, zoom: Box::default() }
-            }
+            Opened::Image(image) => MemberContent::Image { image, zoom: Box::default() },
             Opened::Failed(Error::Password(wrong)) => {
                 tx.focus_when_shown(password_key(&key), false);
                 MemberContent::Password(wrong)

@@ -213,7 +213,7 @@ pub struct Files {
     pub folders: crate::header::Folders,
     pub explorer: crate::explorer::Explorer,
     pub spare_zoom: ImageZoom,
-    images: Option<ImageCache>,
+    images: Option<Arc<ImageCache>>,
     // The same path can be visible in several windows before its first read finishes.
     pub mounted: HashMap<FileKey, usize>,
     /// Files the view asked for this frame, so that each is opened once.
@@ -329,11 +329,13 @@ impl Files {
         }
     }
 
-    pub fn images(&mut self, app_waker: impl FnOnce() -> rune::Waker) -> &mut ImageCache {
-        self.images.get_or_insert_with(|| {
-            let limits = ImageLimits::new().with_stream_animations_over(4 << 20);
-            ImageCache::new(app_waker()).with_default_limits(limits)
-        })
+    pub fn images(&mut self, app_waker: impl FnOnce() -> rune::Waker) -> Arc<ImageCache> {
+        self.images
+            .get_or_insert_with(|| {
+                let limits = ImageLimits::new().with_stream_animations_over(4 << 20);
+                Arc::new(ImageCache::new(app_waker()).with_default_limits(limits))
+            })
+            .clone()
     }
 }
 

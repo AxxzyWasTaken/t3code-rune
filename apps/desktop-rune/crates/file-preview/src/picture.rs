@@ -36,7 +36,15 @@ pub fn image(
     zoom: &ImageZoom,
 ) -> El {
     if image.error().is_some() {
-        return states::failure(app, key, t(app, "Unable to load image.", &[]), true);
+        let heic = name.rsplit_once('.').is_some_and(|(_, ext)| {
+            ext.eq_ignore_ascii_case("heic") || ext.eq_ignore_ascii_case("heif")
+        });
+        let message = if heic && !rune::heif_available() {
+            "This device needs an HEIC decoder to open this image."
+        } else {
+            "Unable to load image."
+        };
+        return states::failure(app, key, t(app, message, &[]), true);
     }
     if zoom.gliding()
         && let Some(handle) = &app.handle
@@ -148,46 +156,54 @@ pub fn typeface(app: &App, key: &FileKey, families: &[String]) -> El {
     scroll.scroll(ScrollSpec::default()).child(page)
 }
 
-/// Rune decodes the other formats itself. Read TIFF on the same worker that got the bytes.
-pub enum Source {
-    Encoded(Vec<u8>),
-    Tiff(image::RgbaImage),
+/// Submit on the download or archive worker. Rune hashes the entire buffer synchronously.
+pub fn load(cache: &rune::ImageCache, bytes: Vec<u8>) -> Option<Image> {
+    if !matches!(image::guess_format(&bytes), Ok(image::ImageFormat::Tiff)) {
+        return Some(cache.load(bytes));
+    }
+    let image = read_tiff(bytes)?;
+    Some(cache.rgba(image.width(), image.height(), image.into_raw()))
 }
 
-impl Source {
-    pub fn read(bytes: Vec<u8>) -> Option<Self> {
-        use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
-        if !matches!(image::guess_format(&bytes), Ok(ImageFormat::Tiff)) {
-            return Some(Self::Encoded(bytes));
-        }
-        let reader = ImageReader::with_format(std::io::Cursor::new(bytes), ImageFormat::Tiff);
-        let mut decoder = reader.into_decoder().ok()?;
-        let (width, height) = decoder.dimensions();
-        // A small compressed file can expand to a much larger buffer, especially at 16 bits.
-        if width.max(height) > rune::ImageLimits::new().max_side()
-            || u64::from(width) * u64::from(height) > 32_000_000
-            || decoder.total_bytes() > 128 * 1024 * 1024
-        {
-            return None;
-        }
-        let orientation = decoder.orientation().ok()?;
-        let mut picture = DynamicImage::from_decoder(decoder).ok()?;
-        picture.apply_orientation(orientation);
-        Some(Self::Tiff(picture.into_rgba8()))
+fn read_tiff(bytes: Vec<u8>) -> Option<image::RgbaImage> {
+    use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
+    let mut reader = ImageReader::with_format(std::io::Cursor::new(bytes), ImageFormat::Tiff);
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    limits.max_image_width = Some(rune::ImageLimits::new().max_side());
+    limits.max_image_height = limits.max_image_width;
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder().ok()?;
+    let (width, height) = decoder.dimensions();
+    // Check both the native samples and the converted RGBA buffer before allocating.
+    if u64::from(width) * u64::from(height) > 32_000_000
+        || decoder.total_bytes() > 128 * 1024 * 1024
+    {
+        return None;
     }
-
-    pub fn load(self, cache: &rune::ImageCache) -> Image {
-        match self {
-            Self::Encoded(bytes) => cache.load(std::sync::Arc::<[u8]>::from(bytes)),
-            Self::Tiff(image) => cache.rgba(image.width(), image.height(), image.into_raw()),
-        }
-    }
+    let orientation = decoder.orientation().ok()?;
+    let mut picture = DynamicImage::from_decoder(decoder).ok()?;
+    picture.apply_orientation(orientation);
+    Some(picture.into_rgba8())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Source;
+    use super::read_tiff;
     use image::ImageEncoder;
+
+    #[test]
+    fn truncated_avif_and_heic_finish_with_an_error() {
+        let cache = rune::ImageCache::new(std::sync::Arc::new(|| {}));
+        for brand in [b"avif", b"heic"] {
+            let mut bytes = b"\0\0\0\x18ftyp".to_vec();
+            bytes.extend_from_slice(brand);
+            bytes.extend_from_slice(b"\0\0\0\0mif1");
+            bytes.extend_from_slice(brand);
+            let image = super::load(&cache, bytes).unwrap();
+            assert!(image.wait().is_err());
+        }
+    }
 
     #[test]
     fn a_tiff_preserves_transparency_and_a_truncated_one_fails() {
@@ -197,8 +213,8 @@ mod tests {
             .write_image(&pixel, 1, 1, image::ExtendedColorType::Rgba8)
             .unwrap();
         let bytes = stream.into_inner();
-        assert!(Source::read(bytes[..8].to_vec()).is_none());
-        let Some(Source::Tiff(image)) = Source::read(bytes) else { panic!("expected TIFF pixels") };
+        assert!(read_tiff(bytes[..8].to_vec()).is_none());
+        let image = read_tiff(bytes).expect("expected TIFF pixels");
         assert_eq!(image.into_raw(), pixel);
     }
 }
