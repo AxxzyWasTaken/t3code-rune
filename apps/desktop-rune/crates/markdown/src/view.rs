@@ -46,6 +46,7 @@ pub struct Look {
     pub colors: Colors,
     pub thread: Option<ThreadRef>,
     pub can_run: bool,
+    pub message: bool,
     pub choices: Rc<Choices>,
     pub media: Rc<Media>,
     picture_prefix: String,
@@ -134,7 +135,7 @@ fn find_thread(
 pub enum Source<'a> {
     Message,
     Reply,
-    File(&'a str, Option<crate::TaskChange>),
+    File { folder: &'a str, dialog: bool, tasks: Option<crate::TaskChange> },
     Page(&'a Page<'a>),
     Preview(&'a Page<'a>, Option<crate::TaskChange>),
 }
@@ -149,7 +150,7 @@ pub fn draw(
     marks: Option<&Marks>,
 ) -> El {
     let folder = match origin {
-        Source::File(folder, _) => Some(folder),
+        Source::File { folder, .. } => Some(folder),
         _ => None,
     };
     let page = match origin {
@@ -212,6 +213,7 @@ pub fn draw(
         colors: app.colors,
         thread: thread.cloned(),
         can_run,
+        message: matches!(origin, Source::Message | Source::Reply | Source::File { dialog: true, .. }),
         choices,
         media: state.media.clone(),
         picture_prefix,

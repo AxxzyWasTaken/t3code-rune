@@ -17,6 +17,7 @@ mod asset;
 mod attachment;
 mod comments;
 mod database;
+mod dialog;
 mod editor;
 mod explorer;
 mod find;
@@ -51,6 +52,7 @@ pub fn register(app: &mut App) {
     app.on::<t3_composer::notes::Restored>(|app, _, restored| comments::restored(app, &restored.0));
     app.insert(t3_markdown::FileMenu(menu::items));
     app.get_mut::<Files>().explorer = explorer::Explorer::saved(app);
+    dialog::register(app);
     app.on::<Connected>(|app, tx, Connected(environment)| {
         let files = app.get_mut::<Files>();
         files.grants.remove(environment);
@@ -122,21 +124,21 @@ pub fn flush(app: &mut App, thread: &ThreadRef, path: &str) {
 
 pub fn panel(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, path: &str) -> El {
     match locate(app, thread, path) {
-        Some(key) => page(app, cx, thread, key),
+        Some(key) => page(app, cx, thread, key, false),
         None => blank(app).child(states::loading(app)),
     }
 }
 
 /// A file on one of the thread's messages.
 pub fn attachment(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, file: AttachedFile) -> El {
-    page(app, cx, thread, FileKey::attachment(thread, file))
+    page(app, cx, thread, FileKey::attachment(thread, file), false)
 }
 
 fn blank(app: &App) -> El {
     col().w_full().h_full().min_h(0.0).fill(app.colors.canvas)
 }
 
-fn page(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: FileKey) -> El {
+fn page(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: FileKey, dialog: bool) -> El {
     let page = blank(app);
     let files = app.get::<Files>();
     if files.touch(&key)
@@ -163,7 +165,7 @@ fn page(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: FileKey) -> El {
     let content = match file {
         Some(file) => {
             editor::settle_reveal(app, cx, &key, file);
-            body(app, cx, thread, &key, file)
+            body(app, cx, thread, &key, file, dialog)
         }
         None => states::loading(app),
     };
@@ -183,7 +185,7 @@ fn page(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: FileKey) -> El {
             if let Some(file) = file.filter(|file| !file.loading) {
                 file.outdate(&shown);
             }
-            if !shown.is_host() {
+            if !dialog && !shown.is_host() {
                 t3_files::follow(app, tx, &of, &shown.path);
             }
         })
@@ -192,14 +194,14 @@ fn page(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: FileKey) -> El {
     if is_folder {
         return page.child(content.w_full().min_h(0.0));
     }
-    let header = header::view(app, cx, thread, &key, file);
+    let header = (!dialog).then(|| header::view(app, cx, thread, &key, file));
     let strips = file.map(|file| states::strips(app, &key, file)).unwrap_or_default();
     // Outside the file's own key, so it holds still from one file to the next.
-    let tree = explorer::beside(app, cx, thread, &key);
+    let tree = if dialog { None } else { explorer::beside(app, cx, thread, &key) };
     let main = row().key(explorer::ROW).w_full().grow(1.0).min_h(0.0);
     let main = main.child(content).children(tree);
     let keys = key.clone();
-    page.child(header).children(strips).child(main).on_key(
+    page.children(header).children(strips).child(main).on_key(
         move |app: &mut App, event, tx: &mut Tx| {
             let has_text = app.get::<Files>().file(&keys).is_some_and(|file| {
                 matches!(file.content, Content::Large(_))
@@ -211,7 +213,14 @@ fn page(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: FileKey) -> El {
     )
 }
 
-fn body(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: &FileKey, file: &OpenFile) -> El {
+fn body(
+    app: &App,
+    cx: &mut Cx<App>,
+    thread: &ThreadRef,
+    key: &FileKey,
+    file: &OpenFile,
+    dialog: bool,
+) -> El {
     match &file.content {
         Content::ProjectFolder(path) => t3_files::folder(app, thread, path),
         Content::HostFolder { root, list } => {
@@ -221,7 +230,7 @@ fn body(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: &FileKey, file: &O
         Content::Loading => states::loading(app),
         Content::Failed(failed) => states::failed(app, key, failed),
         Content::Text(text) if actions::is_rendered(app, key, file) => {
-            rendered(app, cx, key, file, text)
+            rendered(app, cx, key, file, text, dialog)
         }
         Content::Text(text) => editor::view(app, cx, thread, key, file, text),
         Content::Large(large) => large::page(app, key, large),
@@ -237,7 +246,14 @@ fn body(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: &FileKey, file: &O
     }
 }
 
-fn rendered(app: &App, cx: &mut Cx<App>, key: &FileKey, file: &OpenFile, text: &TextFile) -> El {
+fn rendered(
+    app: &App,
+    cx: &mut Cx<App>,
+    key: &FileKey,
+    file: &OpenFile,
+    text: &TextFile,
+    dialog: bool,
+) -> El {
     let scroll = format!("{}:rendered:scroll", key.id());
     let width = 760.0;
     if file.kind == Kind::Html {
@@ -266,7 +282,7 @@ fn rendered(app: &App, cx: &mut Cx<App>, key: &FileKey, file: &OpenFile, text: &
     };
     let marks = find::marks(app, key);
     let page =
-        t3_markdown::document(app, cx, &id, source, thread, folder, task, marks.as_ref());
+        t3_markdown::document(app, cx, &id, source, thread, folder, dialog, task, marks.as_ref());
     let page = document(scroll, el().w_full().max_w(width).child(page));
     if file.kind != Kind::Markdown {
         return page;

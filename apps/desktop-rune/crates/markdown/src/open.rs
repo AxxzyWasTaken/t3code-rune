@@ -54,7 +54,14 @@ fn dispatch(app: &mut App, tx: &mut Tx, look: &Look, target: Target) {
             let Some(thread) = thread else { return };
             let root = root(app, Some(thread));
             let path = paths::relative_to(&file.path, root.as_deref()).to_owned();
-            show(app, tx, thread, Panel::File { path, line: file.line });
+            if look.message {
+                app.emit(
+                    tx,
+                    t3_core::intent::OpenFileLink { thread: thread.clone(), path, line: file.line },
+                );
+            } else {
+                show(app, tx, thread, Panel::File { path, line: file.line });
+            }
         }
         Target::Thread(thread) => app.emit(tx, Navigate(Route::Thread(thread))),
         Target::Image(source) => enlarge(app, tx, look, &source, ""),

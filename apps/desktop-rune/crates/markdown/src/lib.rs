@@ -133,6 +133,7 @@ pub fn document(
     text: &str,
     thread: Option<&ThreadRef>,
     folder: &str,
+    dialog: bool,
     tasks: Option<TaskChange>,
     marks: Option<&Marks>,
 ) -> El {
@@ -141,7 +142,7 @@ pub fn document(
     let tasks = tasks.map(|change| -> TaskChange {
         std::rc::Rc::new(move |app, tx, at, checked| change(app, tx, start + at, checked))
     });
-    view::draw(app, cx, key, body, false, (thread, Source::File(folder, tasks)), marks)
+    view::draw(app, cx, key, body, false, (thread, Source::File { folder, dialog, tasks }), marks)
 }
 
 /// The text after a leading block of YAML between `---` lines.

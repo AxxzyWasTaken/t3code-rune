@@ -82,14 +82,16 @@ impl Chip {
 }
 
 fn run(app: &mut App, tx: &mut Tx, key: &str, thread: &ThreadRef, press: &Press) {
-    let mut panel = |panel| app.emit(tx, OpenPanel { thread: thread.clone(), panel });
     match press.clone() {
         Press::Nothing => {}
         Press::Source(quote) => app.emit(tx, Reveal(*quote)),
         Press::Details => toggle(app, tx, key),
-        Press::File(path, line) => panel(Panel::File { path, line }),
+        Press::File(path, line) => {
+            app.emit(tx, t3_core::intent::OpenFileLink { thread: thread.clone(), path, line })
+        }
         Press::PullRequest(url) => {
-            panel(Panel::PullRequest { environment: thread.environment.clone(), url });
+            let panel = Panel::PullRequest { environment: thread.environment.clone(), url };
+            app.emit(tx, OpenPanel { thread: thread.clone(), panel });
         }
         Press::Attachment(file) => open_file(app, tx, thread, &file),
         Press::Thread(target) => app.emit(tx, Navigate(Route::Thread(target))),
@@ -97,7 +99,7 @@ fn run(app: &mut App, tx: &mut Tx, key: &str, thread: &ThreadRef, press: &Press)
     }
 }
 
-/// Opens a link in a message: a file in the panel, anything else as a link in a reply.
+/// Opens a link in a message: a file where the person prefers, anything else as a link in a reply.
 pub(crate) fn follow(app: &mut App, tx: &mut Tx, thread: &ThreadRef, url: &str) {
     match crate::text::file_link(url) {
         Some((path, line)) => {

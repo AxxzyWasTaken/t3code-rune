@@ -265,6 +265,18 @@ const PAGE_SIZE: [f32; 2] = [1280.0, 960.0];
 /// A whole page over the one the person is on, for `Slot::Overlay("modal")`. Dialogs and menus
 /// that `content` opens draw above it.
 pub fn page_modal(app: &App, cx: &Cx<App>, key: &str, label: &str, content: El) -> El {
+    page_dialog(app, cx, key, label, content, App::close_modal)
+}
+
+/// A full page dialog whose owner decides what to close.
+pub fn page_dialog(
+    app: &App,
+    cx: &Cx<App>,
+    key: &str,
+    label: &str,
+    content: El,
+    dismiss: fn(&mut App, &mut Tx),
+) -> El {
     let gap: f32 = if cx.window_width() >= 1024.0 { 40.0 } else { 24.0 };
     // The window's own buttons are drawn over everything, so the panel starts below them.
     let chrome = cx.chrome_insets();
@@ -285,7 +297,7 @@ pub fn page_modal(app: &App, cx: &Cx<App>, key: &str, label: &str, content: El) 
         )
         .layer_box(col().padding(gap).pt(top).center().transition(motion::overlay()))
         .content(panel)
-        .on_close_tx(App::close_modal)
+        .on_close_tx(dismiss)
         .build(&mut layer);
     el().absolute(0.0, 0.0).w_full().h_full().children(layer)
 }

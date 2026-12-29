@@ -55,6 +55,14 @@ pub struct RunShellCommand {
     pub command: String,
 }
 
+/// Follows a file link from chat using the current file link preference.
+#[derive(Clone)]
+pub struct OpenFileLink {
+    pub thread: ThreadRef,
+    pub path: String,
+    pub line: Option<u32>,
+}
+
 /// Shows something in the right panel, opening the panel if it is closed.
 pub struct OpenPanel {
     pub thread: ThreadRef,
