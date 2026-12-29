@@ -153,6 +153,15 @@ impl Widths {
     }
 }
 
+/// A maximized panel covers the chat without unmounting it. Keep keyboard
+/// navigation out of the controls underneath, including the terminal.
+pub fn with_chat(app: &App, cx: &mut Cx<App>, chat: El) -> El {
+    let covered = current(app).is_some_and(|thread| crate::is_maximized(app, &thread));
+    let chat = if covered { chat.inert() } else { chat };
+    let panel = app.slot(&t3_core::Slot::RightPanel, cx).unwrap_or_else(el);
+    row().w_full().h_full().child(chat).child(panel)
+}
+
 /// Fills `Slot::RightPanel`. What it returns only holds the panel's place in the row; the panel
 /// itself hangs from its right edge, so it can cover the conversation without squeezing it.
 pub fn docked(app: &App, cx: &mut Cx<App>) -> El {

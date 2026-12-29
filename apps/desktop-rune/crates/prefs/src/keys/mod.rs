@@ -116,9 +116,11 @@ pub fn on_key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(command) = command_for(app, event, tx) else {
         return false;
     };
-    // Let Rune handle the original event when its direction already matches.
+    // Native landmark navigation accepts only F6 and Shift+F6. Send modified
+    // shortcuts through cycle_area so Rune receives the plain key.
     let native = if event.mods.shift { "workspace.focusPrevious" } else { "workspace.focusNext" };
-    if f6 && &*command == native {
+    let plain = matches!(event.mods, rune::Mods::NONE | rune::Mods::SHIFT);
+    if f6 && plain && &*command == native {
         return false;
     }
     // Held down, this would open the editor again and again.

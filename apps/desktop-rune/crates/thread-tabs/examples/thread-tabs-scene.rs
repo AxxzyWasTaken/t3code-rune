@@ -131,7 +131,7 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
             .children(t3_thread_tabs::header(app, cx))
             .child(col().w_full().grow(1.0).min_h(0.0).child(slot(Slot::Timeline, cx)))
             .child(slot(Slot::Composer, cx));
-        let thread = row().w_full().h_full().child(thread).child(slot(Slot::RightPanel, cx));
+        let thread = t3_right_panel::with_chat(app, cx, thread);
         let page = t3_thread_tabs::page(app, cx, thread);
         let main = col().key("main").grow(1.0).min_w(0.0).h_full();
         let main = main.children(t3_thread_tabs::strip(app, cx)).child(page);
@@ -404,6 +404,45 @@ mod tests {
         rt.key(event.clone());
         rt.key_up(event);
         frames(rt);
+    }
+
+    #[test]
+    fn workspace_keys_also_work_with_the_primary_modifier() {
+        let mut rt = start();
+        let here = open(&rt);
+        rt.set_key_platform(rune::KeyPlatform::Mac);
+        rt.update(|app, tx| t3_composer::focus(app, tx, &here));
+        frames(&mut rt);
+        let event =
+            KeyEvent { key: Key::Function(6), mods: Mods { cmd: true, shift: true, ..Mods::NONE } };
+        rt.key(event.clone());
+        rt.key_up(event);
+        frames(&mut rt);
+        let timeline = t3_timeline::viewport_key(&here);
+        rt.update(|_, tx| assert_eq!(tx.focused(), Some(timeline.as_str())));
+    }
+
+    #[test]
+    fn workspace_keys_skip_chats_behind_a_maximized_panel() {
+        let mut rt = start();
+        let here = open(&rt);
+        let row = t3_sidebar_row::row_key(&here);
+        for split in [false, true] {
+            if split {
+                command(&mut rt, "tabs.split");
+            }
+            rt.update(|app, tx| open_pull(app, tx, &here));
+            frames(&mut rt);
+            command(&mut rt, "rightPanel.toggleMaximized");
+            rt.update(|_, tx| tx.focus(row.clone(), true));
+            frames(&mut rt);
+            f6(&mut rt, false);
+            assert!(t3_right_panel::has_focus(&rt.state), "split = {split}");
+            f6(&mut rt, true);
+            rt.update(|_, tx| assert_eq!(tx.focused(), Some(row.as_str())));
+            command(&mut rt, "rightPanel.toggleMaximized");
+            command(&mut rt, "rightPanel.toggle");
+        }
     }
 
     #[test]
