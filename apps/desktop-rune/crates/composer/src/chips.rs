@@ -267,8 +267,10 @@ mod tests {
             json!({"contextId":"b","kind":"thread","environmentId":"remote","threadId":target.thread}),
         ];
         let draft = Draft::new(&prompt, records, true);
-        let second = draft.edit.text.find("Elsewhere").unwrap();
-        let skill = draft.edit.text.find("example").unwrap();
+        let position =
+            |source: &str| draft.edit.pills().find(|(_, id)| *id == source).unwrap().0.start;
+        let second = position(remote);
+        let skill = position("$example");
         composer.drafts.insert(own.clone(), draft);
         composer.drafts.insert(other.clone(), Draft::new(link, Vec::new(), true));
         app.insert(composer);
