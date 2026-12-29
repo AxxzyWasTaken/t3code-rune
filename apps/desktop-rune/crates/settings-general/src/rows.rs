@@ -327,7 +327,7 @@ impl Scoped {
 }
 
 /// Who manages a setting, when an organization's policy locks it.
-fn managed(app: &App, environment: &str, path: &str) -> Option<String> {
+pub(crate) fn managed(app: &App, environment: &str, path: &str) -> Option<String> {
     let policy = server::config(app, environment)?.get("managedPolicy")?;
     let inside = |outer: &str, inner: &str| {
         inner.strip_prefix(outer).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))

@@ -21,7 +21,7 @@ struct File {
 
 impl File {
     fn read(contents: &str) -> Self {
-        let Ok(value) = serde_json::from_str::<Value>(contents) else { return Self::default() };
+        let Some(value) = server::project_file(contents) else { return Self::default() };
         let mode = serde_json::from_value(value["defaultThreadEnvMode"].clone()).ok();
         let submodules = serde_json::from_value(value["worktreeSubmodules"].clone()).ok();
         Self { mode, submodules }
@@ -57,11 +57,14 @@ fn load(app: &mut App, targets: &[Target]) {
             if files.generation != generation {
                 return;
             }
-            let file = result
-                .ok()
-                .and_then(|reply| reply["contents"].as_str().map(File::read))
-                .unwrap_or_default();
-            files.values.insert(key, file);
+            // A missing optional file is a successful empty read. A failed read is
+            // unknown, and must not let Apply to all copy a guessed default.
+            if let Ok(reply) = result
+                && reply["truncated"] != true
+                && let Some(contents) = reply["contents"].as_str()
+            {
+                files.values.insert(key, File::read(contents));
+            }
             tx.animated();
         });
     }
@@ -161,6 +164,7 @@ fn layers(app: &App, target: &Target, wire: &str) -> El {
     let mut overridden = false;
     let mut skip_environment = false;
     let mut from_file = None;
+    let mut file_unknown = false;
     let inherit = || t(app, "Inherits", &[]);
     if let Some(id) = &target.project
         && PROJECT_SETTINGS.contains(&wire)
@@ -182,6 +186,8 @@ fn layers(app: &App, target: &Target, wire: &str) -> El {
                 .and_then(|files| files.values.get(&(env.clone(), id.clone())))
             {
                 file.apply(&mut defaults);
+            } else {
+                file_unknown = true;
             }
             let resolved = value(&defaults, wire);
             from_file = (!resolved.is_null()).then_some(resolved);
@@ -193,14 +199,18 @@ fn layers(app: &App, target: &Target, wire: &str) -> El {
         body.child(layer(app, &scope::environment_label(app, env), words, changed && !overridden));
     let has_file = from_file.is_some();
     if file.is_some() && target.project.is_some() {
-        let words = from_file.as_ref().map_or_else(inherit, |v| display(app, wire, v));
+        let words = if file_unknown {
+            t(app, "Unavailable", &[])
+        } else {
+            from_file.as_ref().map_or_else(inherit, |v| display(app, wire, v))
+        };
         body = body.child(layer(app, "t3.json", words, has_file && !changed && !overridden));
     }
     body.child(layer(
         app,
         &t(app, "Default", &[]),
         display(app, wire, &default),
-        !changed && !overridden && !has_file,
+        !changed && !overridden && !has_file && !file_unknown,
     ))
 }
 
@@ -271,6 +281,29 @@ fn project_overrides(
     chain
 }
 
+fn ready(app: &App, targets: &[Target], wire: &str) -> bool {
+    targets.iter().all(|target| {
+        let env = &target.environment;
+        if !scope::is_ready(app, env)
+            || !server::is_fresh(app, env)
+            || crate::rows::managed(app, env, wire).is_some()
+        {
+            return false;
+        }
+        let Some(id) = &target.project else { return true };
+        if !matches!(wire, "defaultThreadEnvMode" | "worktreeSubmodules") {
+            return true;
+        }
+        let resolved = server::project_settings(app, env, id);
+        let explicit = if wire == "defaultThreadEnvMode" {
+            resolved.default_thread_env_mode.is_some()
+        } else {
+            resolved.worktree_submodules.is_some()
+        };
+        explicit || app.get::<Files>().values.contains_key(&(env.clone(), id.clone()))
+    })
+}
+
 pub struct Setting<'a> {
     pub id: &'a str,
     pub title: &'a str,
@@ -290,6 +323,7 @@ pub fn source<T: 'static>(
     let Setting { id, title, wire, targets, locked, mixed, overrides } = setting;
     let key = format!("setting-source-{id}");
     Dialog::new(&key, title).width(468.0).build(app, |mut dialog| {
+        let locked = locked || !ready(app, targets, wire);
         for (i, target) in targets.iter().enumerate() {
             let mut chain = layers(app, target, wire).key(format!("layers-{i}"));
             if !locked && mixed && targets.len() > 1 {
@@ -299,7 +333,7 @@ pub fn source<T: 'static>(
                     .key(format!("apply-{i}"))
                     .size(ButtonSize::Xs)
                     .on_press(move |app, tx| {
-                        if !scope::is_ready(app, &from.environment) {
+                        if !ready(app, &all, wire) {
                             return;
                         }
                         let source = match &from.project {
@@ -307,7 +341,7 @@ pub fn source<T: 'static>(
                             None => server::settings(app, &from.environment).clone(),
                         };
                         for target in &*all {
-                            if target == &from || !scope::is_ready(app, &target.environment) {
+                            if target == &from {
                                 continue;
                             }
                             let change = |s: &mut ServerSettings| set(s, get(&source));
@@ -384,7 +418,14 @@ mod tests {
 
     #[test]
     fn file_defaults_fill_only_inherited_fields() {
-        let file = File::read(r#"{"defaultThreadEnvMode":"worktree","worktreeSubmodules":"none"}"#);
+        let file = File::read(
+            r#"{
+            // Defaults for this checkout
+            "defaultThreadEnvMode":"worktree",
+            "url":"https://example.test",
+            "worktreeSubmodules":"none", /* keep the trailing comma */
+        }"#,
+        );
         let mut settings = ServerSettings::default();
         file.apply(&mut settings);
         assert_eq!(settings.default_thread_env_mode, Some(ThreadEnvMode::Worktree));

@@ -120,6 +120,11 @@ pub fn is_loaded(app: &App, environment: &str) -> bool {
     server(app, environment).is_some_and(|server| server.loaded)
 }
 
+/// Whether the current connection has supplied its settings and managed policy.
+pub fn is_fresh(app: &App, environment: &str) -> bool {
+    server(app, environment).is_some_and(|server| server.fresh)
+}
+
 /// Identifies the connection that requested the config and session. Replies may outlive it.
 pub fn connection(app: &App, environment: &str) -> Option<u64> {
     let server = server(app, environment)?;
@@ -146,6 +151,52 @@ pub fn settings<'a>(app: &'a App, environment: &str) -> &'a ServerSettings {
         Some(server) => &server.settings,
         None => DEFAULTS.get_or_init(ServerSettings::default),
     }
+}
+
+/// People write the file by hand, so comments and trailing commas are fine.
+pub fn project_file(text: &str) -> Option<Value> {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.trim_start_matches('\u{feff}').chars().peekable();
+    let mut quoted = false;
+    while let Some(c) = rest.next() {
+        match (c, rest.peek()) {
+            ('\\', _) if quoted => {
+                out.push(c);
+                out.extend(rest.next());
+            }
+            ('"', _) => {
+                quoted = !quoted;
+                out.push(c);
+            }
+            ('/', Some('/')) if !quoted => {
+                while rest.next_if(|c| !matches!(c, '\n' | '\r')).is_some() {}
+                out.push(' ');
+            }
+            ('/', Some('*')) if !quoted => {
+                rest.next();
+                out.push(' ');
+                let mut last = ' ';
+                loop {
+                    let c = rest.next()?;
+                    if (last, c) == ('*', '/') {
+                        break;
+                    }
+                    last = c;
+                }
+            }
+            (']' | '}', _) if !quoted => {
+                let kept = out.trim_end().len();
+                if let Some(prefix) = out[..kept].strip_suffix(',')
+                    && !prefix.trim_end().ends_with(['{', '['])
+                {
+                    out.truncate(kept - 1);
+                }
+                out.push(c);
+            }
+            _ => out.push(c),
+        }
+    }
+    serde_json::from_str(&out).ok()
 }
 
 /// The settings that apply in a project: the environment's with the project's overrides on top.
