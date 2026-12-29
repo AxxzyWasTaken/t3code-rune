@@ -20,6 +20,7 @@ use t3_core::intent::{Navigate, OpenPanel};
 use t3_core::{App, ChatPane, Route, Slot, Split, ThreadRef};
 use t3_prefs::{keys, ui_state};
 
+pub use add::{has_links, has_subagents, show_linked_items, show_subagents};
 pub use frame::{Drawer, HALF_WIDTH, drawer, drawer_width, leaves_card};
 use state::{Surface, Tabs};
 

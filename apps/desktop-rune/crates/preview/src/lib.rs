@@ -42,6 +42,11 @@ pub use state::{select_tab, start_tab};
 #[cfg(any(target_os = "macos", windows))]
 pub use web_tabs::clear_profile;
 
+pub fn is_open_for(app: &App, thread: &ThreadRef) -> bool {
+    app.try_get::<Browser>()
+        .is_some_and(|browser| browser.shown.as_ref() == Some(thread) && browser.over.is_none())
+}
+
 pub fn register(app: &mut App) {
     app.insert(Browser::default());
     app.on(state::profiles_changed);

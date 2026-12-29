@@ -40,6 +40,7 @@ pub enum Page {
     Themes,
     Appearance,
     Snooze(ThreadRef),
+    AutoSettle(ThreadRef),
     Ports,
     Port(t3_port_forward::Forward),
     Environments,

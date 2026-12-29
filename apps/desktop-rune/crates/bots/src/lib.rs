@@ -91,12 +91,15 @@ pub fn open_settings(app: &mut App, tx: &mut Tx, environment: &EnvironmentId, bo
 }
 
 /// A bot's own chat is not watched. Scenes may run without bots.
+pub fn can_watch(app: &App, thread: &ThreadRef) -> bool {
+    app.try_get::<data::Bots>().is_some()
+        && enabled(app, &thread.environment)
+        && !is_bot_thread(app, thread)
+        && data::all(app).next().is_some()
+}
+
 pub fn watch_item(app: &App, thread: &ThreadRef) -> Option<t3_ui::MenuItem> {
-    app.try_get::<data::Bots>()?;
-    if !enabled(app, &thread.environment)
-        || is_bot_thread(app, thread)
-        || data::all(app).next().is_none()
-    {
+    if !can_watch(app, thread) {
         return None;
     }
     let thread = thread.clone();
