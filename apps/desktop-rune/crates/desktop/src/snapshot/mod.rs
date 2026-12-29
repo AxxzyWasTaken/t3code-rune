@@ -210,11 +210,13 @@ pub fn capture_window(app: &mut App, tx: &mut Tx) {
             app.get_mut::<SnapShot>().capturing = false;
             match saved {
                 Ok((path, mut source)) => {
-                    if !client::settings(app).snap_shot_enabled {
+                    let enabled = client::settings(app).snap_shot_enabled;
+                    if !enabled || target(app).as_ref() != Some(&thread) {
+                        let _ = fs::remove_file(path);
+                        if enabled {
+                            fail(app, tx, "The draft changed. Try the capture again.");
+                        }
                         return;
-                    }
-                    if target(app).as_ref() != Some(&thread) {
-                        return fail(app, tx, "The draft changed. Try the capture again.");
                     }
                     let settings = client::settings(app);
                     if !settings.snap_shot_include_accessibility

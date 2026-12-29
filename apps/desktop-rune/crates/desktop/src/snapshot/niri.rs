@@ -41,15 +41,22 @@ fn wait(events: &mut BufReader<UnixStream>, matches: impl Fn(&Value) -> bool) ->
     None
 }
 
-fn capture_to(socket: &Path, path: &Path) -> Option<Picture> {
-    let version = request(socket, json!("Version"))?;
+pub(super) fn supported(socket: &Path) -> bool {
+    request(socket, json!("Version"))
+        .as_ref()
+        .and_then(version)
+        .is_some_and(|version| version >= (25, 11))
+}
+
+fn version(version: &Value) -> Option<(u32, u32)> {
     let version = version["Version"].as_str()?.trim_start_matches("niri ");
     let mut components = version.split('.');
     let major: u32 = components.next()?.parse().ok()?;
-    let minor: u32 = components.next()?.parse().ok()?;
-    if (major, minor) < (25, 11) {
-        return None;
-    }
+    let minor = components.next()?.split(|c: char| !c.is_ascii_digit()).next()?;
+    Some((major, minor.parse().ok()?))
+}
+
+fn capture_to(socket: &Path, path: &Path) -> Option<Picture> {
     let mut events = send(socket, json!("EventStream"))?;
     wait(&mut events, |event| event["WindowsChanged"].is_object())?;
     let focus = request(socket, json!("FocusedWindow"))?;
@@ -91,6 +98,30 @@ mod tests {
     use std::os::unix::net::UnixListener;
 
     #[test]
+    fn closed_window_is_a_capture_failure_on_a_supported_compositor() {
+        let dir = std::env::temp_dir().join(format!("rune-niri-closed-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let socket = dir.join("socket");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let service = std::thread::spawn(move || {
+            for reply in [
+                json!({"Ok":{"Version":"niri 25.11 (test)"}}),
+                json!({"WindowsChanged":{"windows":[]}}),
+                json!({"Ok":{"FocusedWindow":{"id":42}}}),
+                json!({"Err":"window closed"}),
+            ] {
+                let mut stream = BufReader::new(listener.accept().unwrap().0);
+                line(&mut stream).unwrap();
+                writeln!(stream.get_mut(), "{reply}").unwrap();
+            }
+        });
+        assert!(supported(&socket));
+        assert!(capture_to(&socket, &dir.join("capture.png")).is_none());
+        service.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn picks_the_focused_id_and_only_accepts_its_own_completion() {
         let dir = std::env::temp_dir().join(format!("rune-niri-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
@@ -119,6 +150,7 @@ mod tests {
             std::fs::write(path, super::super::PNG).unwrap();
             writeln!(events, "{}", json!({"ScreenshotCaptured":{"path":path}})).unwrap();
         });
+        assert!(supported(&socket));
         let result = capture_to(&socket, &out);
         service.join().unwrap();
         std::fs::remove_dir_all(dir).unwrap();

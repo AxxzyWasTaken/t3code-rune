@@ -28,9 +28,11 @@ pub fn capture(_: bool) -> Result<Picture, String> {
             .is_ok_and(|name| name.split(':').any(|part| part.eq_ignore_ascii_case("niri")))
         && std::env::var_os("FLATPAK_ID").is_none()
         && std::env::var_os("SNAP").is_none()
-        && let Some(picture) = super::niri::capture(socket.as_ref())
+        && super::niri::supported(socket.as_ref())
     {
-        return Ok(picture);
+        // A second capture through the portal could pick a different window.
+        return super::niri::capture(socket.as_ref())
+            .ok_or_else(|| "The active window is not available for capture.".into());
     }
 
     let bus = Connection::session().map_err(|_| "Try the capture again.")?;
