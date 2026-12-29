@@ -160,6 +160,19 @@ pub fn command_for(app: &App, event: &KeyEvent, tx: &Tx) -> Option<Arc<str>> {
         command = last(&scripts, Some(true));
     }
     let command = command?;
+    // Custom bindings can omit the default editableFocus condition.
+    if tx.text_focused()
+        && !is("composerFocus")
+        && matches!(
+            &*command,
+            "composer.increaseEffort"
+                | "composer.decreaseEffort"
+                | "composer.cycleHost"
+                | "thread.toggleRead"
+        )
+    {
+        return None;
+    }
     // Ctrl+B is a key the shell uses.
     if &*command == "sidebar.toggle" && event.mods.ctrl && is("terminalFocus") {
         return None;

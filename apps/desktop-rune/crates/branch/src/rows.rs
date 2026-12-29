@@ -181,7 +181,12 @@ pub(crate) fn cycle_host(app: &mut App, tx: &mut Tx) {
     let hosts: Vec<_> = machines(app, &place)
         .into_iter()
         .filter_map(|row| match row.act {
-            Act::Machine(id, project) if !row.disabled => Some((id, project)),
+            Act::Machine(id, project)
+                if !row.disabled
+                    && (&id == place.environment() || app.environments.contains_key(&id)) =>
+            {
+                Some((id, project))
+            }
             _ => None,
         })
         .collect();
@@ -484,5 +489,11 @@ mod tests {
         app.route = t3_core::Route::Thread(moved);
         app.run_command("composer.cycleHost", &mut tx);
         assert_eq!(draft::draft(&app, &on_atlas).unwrap().project, Id::from("atlas"));
+
+        // The project is still cached after the other machine disconnects.
+        app.route = t3_core::Route::Thread(on_atlas.clone());
+        app.environments.remove("new");
+        app.run_command("composer.cycleHost", &mut tx);
+        assert!(draft::draft(&app, &on_atlas).is_some());
     }
 }

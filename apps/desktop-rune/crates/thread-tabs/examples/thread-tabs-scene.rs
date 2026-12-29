@@ -189,6 +189,27 @@ mod tests {
         rt.settle_all();
     }
 
+    #[test]
+    fn a_custom_effort_shortcut_leaves_the_search_field_alone() {
+        let mut rt = start();
+        rt.set_key_platform(rune::KeyPlatform::Mac);
+        let shortcut = KeyEvent {
+            key: Key::Command('.'),
+            mods: Mods { cmd: true, shift: true, ..Mods::NONE },
+        };
+        rt.update(|app, tx| {
+            assert_eq!(
+                t3_prefs::keys::command_for(app, &shortcut, tx).as_deref(),
+                Some("composer.increaseEffort")
+            );
+        });
+        command(&mut rt, "modelPicker.toggle");
+        rt.update(|app, tx| {
+            assert!(tx.text_focused());
+            assert_eq!(t3_prefs::keys::command_for(app, &shortcut, tx), None);
+        });
+    }
+
     fn tab(thread: &ThreadRef) -> String {
         format!("thread-tab-{}-{}-trigger", thread.environment, thread.thread)
     }
