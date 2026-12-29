@@ -126,6 +126,8 @@ fn surface(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> El {
     let c = &app.colors;
     let failed = app.get::<Composer>().drafts.get(thread).is_some_and(|it| it.error.is_some());
     let queued = t3_queue::queued(app, cx, thread);
+    let has_content = !crate::is_empty(app, thread) || t3_attachments::count(app, thread) > 0;
+    let branch = t3_branch::branch_notice(app, thread, has_content);
     let edge = if failed { c.error.alpha(0.5) } else { c.composer_border };
     col()
         .key("composer-surface")
@@ -146,6 +148,7 @@ fn surface(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> El {
         .child(part(app, cx, thread, "clone", clones::banner(app, thread)))
         .child(part(app, cx, thread, "read-aloud", read_aloud::bar(app, thread)))
         .child(part(app, cx, thread, "queued", queued))
+        .child(part(app, cx, thread, "branch", branch))
         .child(part(app, cx, thread, "notice", notice(app, thread)))
         .child(part(app, cx, thread, "reply", reply::banner(app, thread)))
         .children(answer_or_editor(app, cx, thread))
