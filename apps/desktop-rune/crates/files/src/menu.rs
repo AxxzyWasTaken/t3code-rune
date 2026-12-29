@@ -58,11 +58,16 @@ fn for_rows(app: &App, browser: &Browser, menu: Menu, rows: &[&Row]) -> Menu {
     if let Some(row) = one {
         menu = elsewhere(app, browser, menu, row);
     }
-    let download = file.map(|row| {
-        let (root, path) = (root.clone(), row.path.clone());
-        MenuItem::new(t!(app, "Download"))
+    let files = browser.selection.files(&browser.rows);
+    let download = (!files.is_empty()).then(|| {
+        let root = root.clone();
+        let label = match files.len() {
+            1 => t!(app, "Download"),
+            count => t!(app, "Download {count} files", count = count),
+        };
+        MenuItem::new(label)
             .icon(Icon::Download)
-            .on_select(move |app, tx| actions::download(app, tx, &root, path.clone()))
+            .on_select(move |app, tx| actions::download(app, tx, &root, files.clone()))
     });
     let (at, to_copy) = (root.clone(), paths.clone());
     let copy_path = MenuItem::new(t!(app, "Copy path"))

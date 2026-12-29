@@ -59,10 +59,21 @@ pub fn add_to_chat(app: &mut App, tx: &mut Tx, thread: &ThreadRef, paths: &[Path
     app.emit(tx, InsertText { thread: thread.clone(), text });
 }
 
-/// Asks where to save the file, then fetches it from the server.
-pub fn download(app: &App, tx: &mut Tx, root: &Root, file: Path) {
+/// Ask once for a destination, even when the selection spans several folders.
+pub fn download(app: &App, tx: &mut Tx, root: &Root, files: Vec<Path>) {
     let title = t!(app, "Download");
     let root = root.clone();
+    let [file] = files.as_slice() else {
+        t3_ui::choose_folder(tx, &title, move |app, folder, tx| {
+            let key = format!("download:{}", t3_store::new_id());
+            let label = t!(app, "Downloading {count} files…", count = files.len());
+            toast(app, tx, Toast::loading(label).key(&key));
+            let batch = Batch { root, folder, key, files: files.into_iter(), failed: Vec::new() };
+            batch.next(app, tx);
+        });
+        return;
+    };
+    let file = file.clone();
     t3_ui::choose_save_path(tx, &title, path::name(&file.clone()), move |app, to, tx| {
         let key = format!("download:{}", to.display());
         let waiting = Toast::loading(t!(app, "Downloading file\u{2026}")).key(&key);
@@ -77,8 +88,51 @@ pub fn download(app: &App, tx: &mut Tx, root: &Root, file: Path) {
     });
 }
 
+struct Batch {
+    root: Root,
+    folder: PathBuf,
+    key: String,
+    files: std::vec::IntoIter<Path>,
+    failed: Vec<Path>,
+}
+
+impl Batch {
+    // One at a time so large selections don't start hundreds of transfers at once.
+    fn next(mut self, app: &mut App, tx: &mut Tx) {
+        let Some(file) = self.files.next() else {
+            if self.failed.is_empty() {
+                dismiss_toast(app, tx, &self.key);
+            } else {
+                let mut names = self
+                    .failed
+                    .iter()
+                    .take(3)
+                    .map(|p| path::name(p))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if self.failed.len() > 3 {
+                    names.push('…');
+                }
+                let label = t!(app, "Could not download {name}", name = names);
+                toast(app, tx, Toast::error(label).key(&self.key));
+            }
+            return;
+        };
+        let target = Destination::Folder(file.clone());
+        let root = self.root.clone();
+        let path = path::unambiguous(&file);
+        save(app, &root, &path, self.folder.clone(), target, move |app, tx, result| {
+            if result.is_err() {
+                self.failed.push(file);
+            }
+            self.next(app, tx);
+        });
+    }
+}
+
 enum Destination {
     SaveDialog,
+    Folder(Path),
     Drop,
 }
 
@@ -164,18 +218,29 @@ fn write_download(
     to: &DiskPath,
     destination: Destination,
 ) -> std::io::Result<()> {
+    let target;
+    let to = if let Destination::Folder(path) = &destination {
+        let name = path::name(path);
+        if let Some(reason) = disk::name_problem(name, false) {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, reason));
+        }
+        target = disk::free_name(to, name, false);
+        target.as_path()
+    } else {
+        to
+    };
     let part = to.with_file_name(format!(".{}.part", t3_store::new_id()));
     let mut file = std::fs::File::create_new(&part)?;
     let written = std::io::copy(input, &mut file);
     drop(file);
     let result = written.and_then(|_| {
-        let dropped = matches!(destination, Destination::Drop);
-        if dropped {
-            // Finder gives us a name, but no permission to replace a file that has it.
+        let reserve = !matches!(destination, Destination::SaveDialog);
+        if reserve {
+            // Only the save dialog can grant permission to replace a file.
             std::fs::File::create_new(to)?;
         }
         std::fs::rename(&part, to).inspect_err(|_| {
-            if dropped {
+            if reserve {
                 let _ = std::fs::remove_file(to);
             }
         })
@@ -453,6 +518,21 @@ pub const SPRING_OPEN: Duration = Duration::from_millis(700);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_batch_keeps_same_named_files_and_rejects_unsafe_names() {
+        let dir = std::env::temp_dir().join(&*t3_store::new_id());
+        std::fs::create_dir(&dir).unwrap();
+        let save = |path: &str| {
+            write_download(&mut path.as_bytes(), &dir, Destination::Folder(path.into()))
+        };
+        save("one/report.txt").unwrap();
+        save("two/report.txt").unwrap();
+        assert!(save("two/..").is_err());
+        assert_eq!(std::fs::read_to_string(dir.join("report.txt")).unwrap(), "one/report.txt");
+        assert_eq!(std::fs::read_to_string(dir.join("report copy.txt")).unwrap(), "two/report.txt");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn a_drop_never_replaces_either_neighbor() {
