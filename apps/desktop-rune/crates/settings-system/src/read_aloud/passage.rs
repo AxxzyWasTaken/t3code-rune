@@ -14,7 +14,7 @@ pub struct Passage {
 impl Passage {
     /// The byte of `markdown` where the paragraph with these words begins. Where several have
     /// them, the one with the words in the same place wins.
-    pub(super) fn find(&self, markdown: &str) -> Option<usize> {
+    pub fn find(&self, markdown: &str) -> Option<usize> {
         let options = Options::ENABLE_TABLES
             | Options::ENABLE_STRIKETHROUGH
             | Options::ENABLE_TASKLISTS

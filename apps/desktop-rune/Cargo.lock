@@ -3871,6 +3871,8 @@ dependencies = [
 name = "t3-core"
 version = "0.1.0"
 dependencies = [
+ "form_urlencoded",
+ "percent-encoding",
  "rune",
  "rune-kit",
  "serde_json",

@@ -6,6 +6,7 @@
 
 mod anywhere;
 mod balance;
+mod citation;
 mod clones;
 mod commands;
 mod dictation;
@@ -127,6 +128,7 @@ pub fn register(app: &mut App) {
     app.insert_per_window::<EditorMotion>();
     app.fill(Slot::Composer, view::composer);
     t3_branch::keep_machine_while(app, keeps_machine);
+    citation::register(app);
     clones::register(app);
     commands::register(app);
     dictation::register(app);

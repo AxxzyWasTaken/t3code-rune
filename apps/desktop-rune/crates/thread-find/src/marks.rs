@@ -35,6 +35,13 @@ impl Hash for Marks {
 }
 
 impl Marks {
+    /// A jump to quoted text marks just the selected occurrence, without opening find.
+    pub fn passage(app: &App, query: Arc<str>, index: usize) -> Self {
+        let mut colors = colors(app);
+        colors[0] = Color::TRANSPARENT;
+        Self { query, active: Some(index), colors, seen: Cell::new(0) }
+    }
+
     /// Match ranges in the item's next text, and whether each is the active one. Call it once per
     /// text in reading order: matches are numbered through the whole item.
     pub fn ranges(&self, text: &str) -> Vec<(Range<usize>, bool)> {

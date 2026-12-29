@@ -14,6 +14,7 @@ pub(crate) enum Kind {
     Skill,
     Tool,
     Context,
+    Citation,
     /// A key the server keeps in a file.
     Secret,
 }
@@ -106,6 +107,15 @@ fn link(line: &str, start: usize, open: bool) -> Option<Token> {
         || href.contains(char::is_whitespace)
     {
         return None;
+    }
+    if let Some(quote) = t3_core::citation::Citation::parse(&line[range.clone()]) {
+        let words = if quote.comment.is_empty() { quote.text } else { quote.comment };
+        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+        let label = match words.char_indices().nth(48) {
+            Some((end, _)) => format!("{}…", &words[..end]),
+            None => words,
+        };
+        return Some(Token { range, kind: Kind::Citation, label });
     }
     if let Some(rest) = href.strip_prefix(CONTEXT_HREF) {
         let (kind, id) = rest.split_once('/')?;

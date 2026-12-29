@@ -274,6 +274,7 @@ fn grown(app: &App, cx: &Cx<App>, thread: &ThreadRef, text: El) -> El {
 }
 
 fn editor(app: &App, thread: &ThreadRef, edit: &TextEdit) -> El {
+    crate::citation::draw(app, thread);
     let c = &app.colors;
     let settings = client::settings(app);
     let size = settings.font_size_prompt as f32;
@@ -301,6 +302,7 @@ fn editor(app: &App, thread: &ThreadRef, edit: &TextEdit) -> El {
             Some(Kind::File) => Icon::File,
             Some(Kind::Skill) => Icon::Zap,
             Some(Kind::Tool) => Icon::Globe,
+            Some(Kind::Citation) => Icon::Quote,
             Some(Kind::Secret) => Icon::Lock,
             Some(Kind::Context) | None => Icon::AtSign,
         };
@@ -340,7 +342,8 @@ fn editor(app: &App, thread: &ThreadRef, edit: &TextEdit) -> El {
             input::paste(app, tx, &on_paste, content)
         })
         .on_pill_press(move |app: &mut App, source: &str, _: PointerPress, tx: &mut Tx| {
-            tx.mods().cmd && input::open_chip(app, tx, &on_chip, source)
+            crate::citation::press(app, tx, &on_chip, source)
+                || tx.mods().cmd && input::open_chip(app, tx, &on_chip, source)
         });
     let field = auto_grow(field, MIN_LINES, MAX_LINES);
     el().w_full().child(field.key(field_key(thread))).children(suggested)

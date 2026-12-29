@@ -60,7 +60,16 @@ pub fn register(app: &mut App) {
             place::refresh(app, tx, pane);
         }
     });
-    app.on::<RevealItem>(|app, tx, it| place::reveal(app, tx, &it.thread, &it.item));
+    app.on::<RevealItem>(|app, tx, it| place::reveal(app, tx, &it.thread, &it.item, None));
+    app.on::<t3_core::citation::Reveal>(|app, tx, t3_core::citation::Reveal(quote)| {
+        if showing(app, &quote.thread).is_none() {
+            if app.get::<t3_store::Store>().thread(&quote.thread).is_none() {
+                return;
+            }
+            app.emit(tx, Navigate(t3_core::Route::Thread(quote.thread.clone())));
+        }
+        place::reveal(app, tx, &quote.thread, &quote.message, Some(quote.clone()));
+    });
     app.on::<t3_timeline_work::Toggled>(|app, tx, it| {
         if it.open && showing(app, &it.thread).is_some() {
             tx.release_stick_bottom(viewport_key(&it.thread));

@@ -222,7 +222,13 @@ fn assistant(
         text(t(app, "(empty response)", &[])).font(font::BODY).color(app.colors.text_faint)
     } else {
         let streaming = item.is_streaming();
-        let marks = t3_thread_find::marks(app, thread, &item.id);
+        let timeline = ChatPane::of(app, thread).get::<Timeline>(app);
+        let marks = timeline
+            .passage
+            .as_ref()
+            .filter(|(id, _)| *id == item.id)
+            .map(|(_, marks)| marks.clone())
+            .or_else(|| t3_thread_find::marks(app, thread, &item.id));
         let (words, marks) = (&message.text, marks.as_ref());
         t3_markdown::searched(app, cx, &item.id, words, streaming, Some(thread), marks)
     };

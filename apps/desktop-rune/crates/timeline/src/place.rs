@@ -199,9 +199,18 @@ pub fn jump_to_end(app: &mut App, tx: &mut Tx, pane: ChatPane) {
     }
 }
 
-pub fn reveal(app: &mut App, tx: &mut Tx, thread: &ThreadRef, item: &Arc<str>) {
+pub fn reveal(
+    app: &mut App,
+    tx: &mut Tx,
+    thread: &ThreadRef,
+    item: &Arc<str>,
+    citation: Option<t3_core::citation::Citation>,
+) {
     let Some(pane) = crate::showing(app, thread) else { return };
-    pane.get_mut::<Timeline>(app).goal = Some(Goal::Item(Arc::clone(item)));
+    let timeline = pane.get_mut::<Timeline>(app);
+    timeline.goal = Some(Goal::Item(Arc::clone(item)));
+    timeline.citation = citation;
+    timeline.passage = None;
     if let Some(laid) = laid(app, thread) {
         seek(app, tx, thread, &laid);
     }
@@ -288,12 +297,42 @@ fn seek_item(app: &mut App, tx: &mut Tx, thread: &ThreadRef, item: Arc<str>) {
     }
 }
 
+/// Match in reading order. The surrounding words distinguish repeated phrases even
+/// when another client renders list markers or paragraph breaks differently.
+fn occurrence(plain: &str, quote: &t3_core::citation::Citation) -> Option<usize> {
+    let plain = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut offset = 0;
+    let mut last = 0;
+    t3_thread_find::ranges(&plain, quote.text.trim())
+        .into_iter()
+        .enumerate()
+        .min_by_key(|(_, hit)| {
+            offset += plain[last..hit.start].encode_utf16().count();
+            last = hit.start;
+            let context = usize::from(!plain[..hit.start].ends_with(&quote.prefix))
+                + usize::from(!plain[hit.end..].starts_with(&quote.suffix));
+            (context, offset.abs_diff(quote.start))
+        })
+        .map(|(index, _)| index)
+}
+
 fn land_on(app: &mut App, tx: &mut Tx, thread: &ThreadRef, row: Key, item: &str) {
     let pane = ChatPane::of(app, thread);
     let viewport = viewport_key(thread);
     tx.release_stick_bottom(&viewport);
+    let citation = pane.get_mut::<Timeline>(app).citation.take();
+    let passage = citation.and_then(|quote| {
+        let source = app.get::<Store>().detail(thread)?.item(item)?.text()?;
+        let query = quote.text.trim();
+        let index = occurrence(&t3_markdown::plain_text(source), &quote)?;
+        Some((Arc::from(item), t3_thread_find::Marks::passage(app, query.into(), index)))
+    });
+    let quoted = passage.is_some();
+    pane.get_mut::<Timeline>(app).passage = passage;
     // Find stands on one match, which its own mark points out.
-    if t3_thread_find::marks(app, thread, item).is_some_and(|marks| marks.active.is_some()) {
+    if !quoted
+        && t3_thread_find::marks(app, thread, item).is_some_and(|marks| marks.active.is_some())
+    {
         let active = t3_thread_find::ACTIVE;
         tx.scroll_center_highlight_unless_visible_in(viewport, row_key(pane, &row), active);
         return;
@@ -301,13 +340,19 @@ fn land_on(app: &mut App, tx: &mut Tx, thread: &ThreadRef, row: Key, item: &str)
     let tall = laid(app, thread)
         .and_then(|laid| laid.find(&row).map(|row| crate::rows::estimate(app, thread, row, None)))
         .is_some_and(|height| height > 400.0);
-    if tall {
+    if quoted {
+        tx.scroll_center_highlight_unless_visible_in(
+            viewport,
+            row_key(pane, &row),
+            t3_thread_find::ACTIVE,
+        );
+    } else if tall {
         tx.scroll_key_to(row_key(pane, &row), JUMP_GAP);
     } else {
         tx.scroll_center_unless_visible_in(viewport, row_key(pane, &row));
     }
     let timeline = pane.get_mut::<Timeline>(app);
-    timeline.marked = Some(row);
+    timeline.marked = (!quoted).then_some(row);
     timeline.marks += 1;
     let marks = timeline.marks;
     let thread = thread.clone();
@@ -315,6 +360,7 @@ fn land_on(app: &mut App, tx: &mut Tx, thread: &ThreadRef, row: Key, item: &str)
         let timeline = pane.get_mut::<Timeline>(app);
         if timeline.open.as_ref() == Some(&thread) && timeline.marks == marks {
             timeline.marked = None;
+            timeline.passage = None;
             tx.animated();
         }
     });
@@ -381,6 +427,17 @@ pub fn jump_to_turn(app: &mut App, tx: &mut Tx, pane: ChatPane, turn: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn jump_uses_visible_words_and_utf16_offsets_to_distinguish_repeated_text() {
+        let link =
+            "[Assistant quote](t3-citation://v1/a/t/msg?text=run&start=8&end=11&prefix=&suffix=)";
+        let mut quote = t3_core::citation::Citation::parse(link).unwrap();
+        assert_eq!(occurrence("🌿🌿🌿 run run run", &quote), Some(0));
+        quote.prefix = "then ".into();
+        assert_eq!(occurrence("run first, then   run again", &quote), Some(1));
+        assert_eq!(occurrence("a different answer", &quote), None);
+    }
 
     fn rows(keys: impl IntoIterator<Item = usize>) -> Vec<Row> {
         keys.into_iter()
