@@ -125,22 +125,63 @@ pub fn carry(app: &App, browser: &Browser, paths: &[Path]) -> Option<DragItem> {
     let mut files = paths.iter().filter(is_file).peekable();
     files.peek()?;
     Some(files.fold(DragItem::new(), |item, file| {
-        let (handle, root, path) = (handle.clone(), browser.root.clone(), file.clone());
-        item.promise(path::name(file), move |to| {
-            let (told, hears) = std::sync::mpsc::channel();
-            let to = to.to_owned();
-            handle.update(move |app: &mut App, tx: &mut Tx| {
-                tx.live_only();
-                save(app, &root, &path, to, Destination::Drop, move |_, tx, saved| {
-                    tx.live_only();
-                    let _ = told.send(saved);
-                });
-            });
-            // Hung up without a word: the server went away or the app is closing.
-            let saved = hears.recv().unwrap_or_else(|gone| Err(gone.to_string()));
-            saved.map_err(std::io::Error::other)
-        })
+        promise(item, handle.clone(), browser.root.clone(), file)
     }))
+}
+
+fn promise(item: DragItem, handle: rune::AppHandle<App>, root: Root, path: &str) -> DragItem {
+    let file = path.to_owned();
+    item.promise(crate::clipboard::filename(path), move |to| {
+        let (told, hears) = std::sync::mpsc::channel();
+        let to = to.to_owned();
+        handle.update(move |app: &mut App, tx: &mut Tx| {
+            tx.live_only();
+            save(app, &root, &file, to, Destination::Drop, move |_, tx, saved| {
+                tx.live_only();
+                let _ = told.send(saved);
+            });
+        });
+        // Hung up without a word: the server went away or the app is closing.
+        let saved = hears.recv().unwrap_or_else(|gone| Err(gone.to_string()));
+        saved.map_err(std::io::Error::other)
+    })
+}
+
+/// The icon on a chat link carries that one file, independent of the file tree selection.
+pub fn drag_file(app: &App, thread: &ThreadRef, path: &str) -> Option<DragItem> {
+    let (root, _) = crate::state::root_of(app, thread)?;
+    let item = DragItem::new();
+    if t3_prefs::server::is_local(&root.environment) && !path.starts_with('~') {
+        return Some(item.file(on_disk(&root, path)));
+    }
+    Some(promise(item, app.handle.clone()?, root, path))
+}
+
+/// Copy a local file by reference. A remote file needs a local copy for the paste.
+pub fn copy_file(app: &mut App, tx: &mut Tx, thread: &ThreadRef, path: &str) {
+    let Some((root, _)) = crate::state::root_of(app, thread) else { return };
+    let copy = crate::clipboard::FileCopy::begin(app, tx);
+    if t3_prefs::server::is_local(&root.environment) && !path.starts_with('~') {
+        let file = on_disk(&root, path);
+        let read = move || std::fs::metadata(&file).map(|_| file).map_err(|e| e.to_string());
+        background(app, read, move |app, tx, result| copy.finish(app, tx, result));
+        return;
+    }
+    let path = path.to_owned();
+    let name = path.clone();
+    background(
+        app,
+        move || crate::clipboard::staging_path(&name),
+        move |app, tx, result| {
+            let to = match result {
+                Ok(to) => to,
+                Err(error) => return copy.finish(app, tx, Err(error.to_string())),
+            };
+            save(app, &root, &path, to.clone(), Destination::Drop, move |app, tx, result| {
+                copy.finish(app, tx, result.map(|()| to));
+            });
+        },
+    );
 }
 
 /// Shows the selected files in the system's previewer, which only macOS has.

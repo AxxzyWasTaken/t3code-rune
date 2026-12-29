@@ -3,6 +3,7 @@
 mod actions;
 mod breadcrumbs;
 mod changes;
+pub mod clipboard;
 mod disk;
 mod keys;
 mod load;
@@ -16,6 +17,7 @@ mod state;
 mod tree;
 mod view;
 
+pub use actions::{copy_file, drag_file};
 pub use breadcrumbs::breadcrumbs;
 use rune::{Cx, El, Tx};
 use t3_core::intent::{Connected, OpenPanel, Panel};

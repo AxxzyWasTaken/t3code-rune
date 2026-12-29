@@ -160,6 +160,12 @@ fn file_items(app: &App, thread: Option<ThreadRef>, file: FileLink, menu: Menu) 
         Some(root) if !paths::is_absolute(&file.path) => paths::join(root, &file.path),
         _ => file.path,
     };
+    let copy_file = thread.clone().filter(|_| root.is_some()).map(|thread| {
+        let path = full.clone();
+        MenuItem::new(t!(app, "Copy file"))
+            .icon(Icon::Files)
+            .on_select(move |app, tx| t3_files::copy_file(app, tx, &thread, &path))
+    });
     let reveal = full.clone();
     let menu = match thread {
         Some(thread) if paths::is_absolute(&full) => menu
@@ -174,7 +180,8 @@ fn file_items(app: &App, thread: Option<ThreadRef>, file: FileLink, menu: Menu) 
     let copy = |label: String, path: String| {
         MenuItem::new(label).icon(Icon::Copy).on_select(move |_, tx| t3_ui::copy(tx, path.clone()))
     };
-    menu.item(copy(t!(app, "Copy relative path"), relative))
+    menu.maybe(copy_file)
+        .item(copy(t!(app, "Copy relative path"), relative))
         .item(copy(t!(app, "Copy full path"), full))
 }
 

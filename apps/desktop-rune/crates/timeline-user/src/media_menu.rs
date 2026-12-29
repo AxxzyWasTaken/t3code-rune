@@ -46,6 +46,12 @@ pub(crate) fn with_menu(
             let copy = MenuItem::new(t!(app, "Copy image")).icon(Icon::Copy);
             menu = menu.item(copy.on_select(move |app, tx| copy_image(app, tx, &copied)));
         }
+        let file = item.clone();
+        let copy = MenuItem::new(t!(app, "Copy file")).icon(Icon::Files);
+        menu = menu.item(copy.on_select(move |app, tx| {
+            let copy = t3_files::clipboard::FileCopy::begin(app, tx);
+            local_file(app, &file, move |app, tx, result| copy.finish(app, tx, result));
+        }));
         menu
     })
 }
@@ -97,6 +103,27 @@ pub(crate) fn save(
                 Err(why) => finish(app, tx, Err(why)),
             }
         });
+    });
+}
+
+/// Keep the original bytes and name, including for formats the viewer decodes to pixels.
+pub(crate) fn local_file(
+    app: &mut App,
+    item: &Media,
+    done: impl FnOnce(&mut App, &mut Tx, Result<std::path::PathBuf, String>) + Send + 'static,
+) {
+    let name = item.name.clone();
+    media::fetch(app, &item.source, move |app, tx, result| {
+        let bytes = match result {
+            Ok(bytes) => bytes,
+            Err(why) => return done(app, tx, Err(why)),
+        };
+        let write = move || {
+            let path = t3_files::clipboard::staging_path(&name).map_err(|e| e.to_string())?;
+            std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+            Ok(path)
+        };
+        media::away(app, write, done);
     });
 }
 
