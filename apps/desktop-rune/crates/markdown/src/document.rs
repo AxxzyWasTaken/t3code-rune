@@ -344,8 +344,19 @@ impl Doc {
                         )
                     {
                         let source = self.read + (original_len - line.len()) + prefix;
-                        let piece = self.piece();
-                        Rc::make_mut(&mut piece.tasks).push((piece.text.len() + prefix, source));
+                        let start = self.piece().text.len();
+                        self.text_line(line, partial, rules);
+                        // A footnote continuation can consume the line without drawing it.
+                        // Never let its marker claim the same position on the next line.
+                        if let Some(Part::Text(piece)) = tail(&mut self.parts).last_mut()
+                            && piece
+                                .text
+                                .get(start..)
+                                .is_some_and(|text| text.starts_with(&line[..prefix + 3]))
+                        {
+                            Rc::make_mut(&mut piece.tasks).push((start + prefix, source));
+                        }
+                        return;
                     }
                 }
                 self.text_line(line, partial, rules)
