@@ -394,29 +394,32 @@ fn transcribe(app: &mut App, id: u64) {
     let Some(destination) = session.destination.clone() else {
         return;
     };
-    let (environment, path, timeout) =
-        match destination {
-            Destination::Device => {
-                session.options.speech_translate_to_english = false;
-                let samples = session.samples.clone();
-                let language = session.options.speech_language.clone();
-                return transcribe_device(app, samples, &language, move |app, tx, result| {
-                    match result {
-                        Ok(text) => finish(app, tx, id, text),
-                        Err(why) => fail(app, id, why),
-                    }
-                });
-            }
-            Destination::Environment { environment_id } => {
-                (environment_id, "/api/voice/transcribe".to_owned(), LONG)
-            }
-            Destination::Cloud { environment_id, provider, model } => {
-                let model = model.as_ref().map(|model| format!("?model={}", http::encode(model)));
-                let model = model.unwrap_or_default();
-                let path = format!("/api/voice/cloud/{provider}/transcribe{model}");
-                (environment_id, path, Duration::from_secs(130))
-            }
-        };
+    let (environment, path, timeout) = match destination {
+        Destination::Device => {
+            session.options.speech_translate_to_english = false;
+            let samples = session.samples.clone();
+            // A retry can follow a change to the language in Voice settings.
+            let language = &client::settings(app).speech_language;
+            return transcribe_device(
+                app,
+                samples,
+                language,
+                move |app, tx, result| match result {
+                    Ok(text) => finish(app, tx, id, text),
+                    Err(why) => fail(app, id, why),
+                },
+            );
+        }
+        Destination::Environment { environment_id } => {
+            (environment_id, "/api/voice/transcribe".to_owned(), LONG)
+        }
+        Destination::Cloud { environment_id, provider, model } => {
+            let model = model.as_ref().map(|model| format!("?model={}", http::encode(model)));
+            let model = model.unwrap_or_default();
+            let path = format!("/api/voice/cloud/{provider}/transcribe{model}");
+            (environment_id, path, Duration::from_secs(130))
+        }
+    };
     let half = server::capability(app, &environment, "voicePcm16");
     let session = current(app, id).expect("checked above");
     let body = Body::Bytes(speech::upload(&session.samples, &session.options, half));

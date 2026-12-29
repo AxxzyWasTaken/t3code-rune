@@ -17,15 +17,25 @@ fn run(argument: &str, wav: Option<&[u8]>) -> Result<String, &'static str> {
         .arg(argument)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
+        .stderr(Stdio::null())
         .spawn()
         .map_err(|_| UNAVAILABLE)?;
     let mut input = child.stdin.take().ok_or(FAILED)?;
     let sent = input.write_all(wav.unwrap_or_default());
     drop(input);
     let result = child.wait_with_output().map_err(|_| FAILED)?;
-    match result.status.code() {
-        Some(0) if sent.is_ok() => String::from_utf8(result.stdout).map_err(|_| FAILED),
-        Some(2) => Err("Apple Speech does not support this language."),
+    response(result.status.code(), sent.is_ok(), result.stdout)
+}
+
+fn response(code: Option<i32>, sent: bool, output: Vec<u8>) -> Result<String, &'static str> {
+    match code {
+        Some(0) if sent => String::from_utf8(output).map_err(|_| FAILED),
+        Some(2) => {
+            Err("Apple Speech does not support this language. Choose another in Settings → Voice.")
+        }
+        Some(4) => Err(
+            "Apple Speech could not install this language. Check your connection and try again.",
+        ),
         Some(3) => Err(UNAVAILABLE),
         _ => Err(FAILED),
     }
@@ -46,4 +56,19 @@ pub(super) fn probe(app: &App) {
 
 pub(super) fn transcribe(samples: &[f32], language: &str) -> Result<String, &'static str> {
     run(language, Some(&speech::wav(samples)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_or_incomplete_recordings_never_return_partial_output() {
+        for (code, expected) in [(2, "support"), (3, "available"), (4, "install")] {
+            let error = response(Some(code), true, b"private".to_vec()).unwrap_err();
+            assert!(error.contains(expected));
+            assert!(!error.contains("private"));
+        }
+        assert_eq!(response(Some(0), false, b"partial".to_vec()), Err(FAILED));
+    }
 }

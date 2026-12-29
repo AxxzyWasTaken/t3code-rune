@@ -36,8 +36,12 @@ struct AppleSpeech {
         }
         guard let locale = selected else { exit(2) }
         let speech = SpeechTranscriber(locale: locale, preset: .transcription)
-        if let request = try await AssetInventory.assetInstallationRequest(supporting: [speech]) {
-            try await request.downloadAndInstall()
+        do {
+            if let request = try await AssetInventory.assetInstallationRequest(supporting: [speech]) {
+                try await request.downloadAndInstall()
+            }
+        } catch {
+            exit(4)
         }
 
         // AVAudioFile needs a path only while opening the recording.
