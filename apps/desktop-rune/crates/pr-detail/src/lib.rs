@@ -95,6 +95,16 @@ pub fn project_for_url(app: &App, environment: &EnvironmentId, url: &str) -> Opt
     forge::project_for(app, environment, &link)
 }
 
+/// Whether a project here can read the pull request behind a web link.
+pub fn can_open(app: &App, environment: &EnvironmentId, url: &str) -> bool {
+    // A URL with user info can put a different host before the first colon.
+    let Some((_, rest)) = url.split_once("://") else { return false };
+    let Some((authority, _)) = rest.split_once('/') else { return false };
+    !authority.contains('@')
+        && forge::parse(url)
+            .is_some_and(|link| forge::project_for(app, environment, &link).is_some())
+}
+
 /// One pull request, filling its parent.
 pub fn panel(app: &App, cx: &mut Cx<App>, environment: &EnvironmentId, url: &str) -> El {
     view::panel(app, cx, environment, url)

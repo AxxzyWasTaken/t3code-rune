@@ -21,7 +21,9 @@ mod xauth;
 use rune::{Key, KeyEvent, Mods, SharedWindowSpec, Tx};
 use t3_core::{App, activity};
 
-pub use links::{AppLink, app_id, link_prompt, show_thread, shows_as_written, take_pairing_link};
+pub use links::{
+    AppLink, WebLink, app_id, link_prompt, show_thread, shows_as_written, take_pairing_link,
+};
 pub use menu::keep_from_menu;
 pub use shortcut::{GlobalShortcut, listen as listen_everywhere};
 pub use snapshot::{

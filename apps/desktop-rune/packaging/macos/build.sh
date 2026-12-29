@@ -28,7 +28,7 @@ if [[ -n ${DATA_HOME:-} ]]; then
   [[ $DATA_HOME == /* ]] || { echo "DATA_HOME must be absolute" >&2; exit 1; }
   plutil -insert LSEnvironment -json '{}' "$APP/Contents/Info.plist"
   plutil -insert LSEnvironment.T3CODE_HOME -string "$DATA_HOME" "$APP/Contents/Info.plist"
-  plutil -remove CFBundleURLTypes "$APP/Contents/Info.plist"
+  plutil -remove CFBundleURLTypes.0 "$APP/Contents/Info.plist"
 fi
 plutil -lint "$APP/Contents/Info.plist"
 
