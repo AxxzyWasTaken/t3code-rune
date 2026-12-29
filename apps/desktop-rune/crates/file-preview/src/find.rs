@@ -5,7 +5,7 @@ use std::ops::Range;
 use rune::{El, TextEdit, TextHighlight, Tx, el, row};
 use t3_core::App;
 use t3_prefs::t;
-use t3_thread_find::{Count, find_bar, ranges};
+use t3_thread_find::{ACTIVE, Count, Marks, find_bar, ranges};
 
 use crate::asset;
 use crate::large;
@@ -20,6 +20,7 @@ const MARKED: usize = 500;
 pub struct Find {
     pub query: TextEdit,
     file: Option<FileKey>,
+    rendered: bool,
     hits: Vec<Range<usize>>,
     active: usize,
     /// Tells the newest search's answer from an older one's.
@@ -68,10 +69,15 @@ fn field(key: &FileKey) -> String {
 }
 
 pub fn open(app: &mut App, tx: &mut Tx, key: &FileKey) {
+    let rendered = app
+        .get::<Files>()
+        .file(key)
+        .is_some_and(|file| crate::actions::is_rendered(app, key, file));
     let files = app.get_mut::<Files>();
+    files.find.rendered = rendered;
     let chosen = files.text(key).map(|text| text.edit.selected().to_owned());
     let chosen = chosen.filter(|it| !it.is_empty() && it.len() <= 200 && !it.contains('\n'));
-    if let Some(chosen) = chosen {
+    if !rendered && let Some(chosen) = chosen {
         files.find.query = TextEdit::new(chosen);
     }
     files.find.file = Some(key.clone());
@@ -85,7 +91,12 @@ pub fn close(app: &mut App, tx: &mut Tx) {
     find.search += 1;
     find.searching = false;
     if let Some(key) = find.file.take() {
-        tx.focus(crate::editor::editor_key(&key), false);
+        let target = if find.rendered {
+            format!("{}:rendered:scroll", key.id())
+        } else {
+            crate::editor::editor_key(&key)
+        };
+        tx.focus(target, false);
     }
 }
 
@@ -99,6 +110,15 @@ pub fn refresh(app: &mut App, tx: &mut Tx, key: &FileKey) {
 fn search(app: &mut App, tx: &mut Tx, key: &FileKey, go: bool) {
     let files = app.get_mut::<Files>();
     files.find.search += 1;
+    if files.find.rendered {
+        files.find.hits.clear();
+        files.find.searching = false;
+        files.find.active = 0;
+        if !files.find.query.text.trim().is_empty() {
+            show_rendered(tx, key);
+        }
+        return;
+    }
     let request = files.find.search;
     let query = files.find.query.text.clone();
     let (text, from) = match files.file(key).map(|file| &file.content) {
@@ -167,12 +187,28 @@ fn find_all(text: &str, query: &str) -> Vec<Range<usize>> {
     found
 }
 
-fn step(app: &mut App, tx: &mut Tx, delta: isize) {
+fn step(app: &mut App, tx: &mut Tx, delta: isize, total: usize) {
     let find = &mut app.get_mut::<Files>().find;
-    let Some(key) = find.file.clone().filter(|_| !find.hits.is_empty()) else { return };
-    let count = find.hits.len() as isize;
+    let Some(key) = find.file.clone().filter(|_| total > 0) else { return };
+    let count = total as isize;
     find.active = (find.active as isize + delta).rem_euclid(count) as usize;
-    show_active(app, tx, &key);
+    if find.rendered {
+        show_rendered(tx, &key);
+    } else {
+        show_active(app, tx, &key);
+    }
+}
+
+fn show_rendered(tx: &mut Tx, key: &FileKey) {
+    let id = format!("{}:rendered", key.id());
+    tx.scroll_center_highlight_in_instant(format!("{id}:scroll"), id, ACTIVE);
+}
+
+pub fn marks(app: &App, key: &FileKey) -> Option<Marks> {
+    let find = &app.get::<Files>().find;
+    let query = &find.query.text;
+    (find.is_open(key) && find.rendered && !query.trim().is_empty())
+        .then(|| Marks::new(app, query.as_str().into(), Some(find.active)))
 }
 
 fn show_active(app: &mut App, tx: &mut Tx, key: &FileKey) {
@@ -191,6 +227,23 @@ fn show_active(app: &mut App, tx: &mut Tx, key: &FileKey) {
 /// The bar over the top right corner of the text.
 pub fn bar(app: &App, key: &FileKey) -> Option<El> {
     let find = &app.get::<Files>().find;
+    if find.rendered {
+        return None;
+    }
+    let bar = build_bar(app, key, find.hits.len())?;
+    Some(bar.pin(Some(12.0), Some(8.0), Some(14.0), None))
+}
+
+/// Keep the first matched heading clear of the bar, even at the top of the page.
+pub fn rendered_bar(app: &App, key: &FileKey, total: usize) -> Option<El> {
+    if !app.get::<Files>().find.rendered {
+        return None;
+    }
+    Some(build_bar(app, key, total)?.w_full().px(12.0).pt(8.0))
+}
+
+fn build_bar(app: &App, key: &FileKey, total: usize) -> Option<El> {
+    let find = &app.get::<Files>().find;
     if !find.is_open(key) {
         return None;
     }
@@ -199,19 +252,20 @@ pub fn bar(app: &App, key: &FileKey) -> Option<El> {
     } else if find.searching {
         Count::Searching
     } else {
-        Count::Matches { active: find.active, total: find.hits.len() }
+        Count::Matches { active: find.active, total }
     };
     let of = key.clone();
-    let bar = find_bar(format!("{}:find", key.id()), t(app, "Find", &[]), &find.query)
+    let label = if find.rendered { "Find in file" } else { "Find" };
+    let bar = find_bar(format!("{}:find", key.id()), t(app, label, &[]), &find.query)
         .on_edit(|app| &mut app.get_mut::<Files>().find.query)
         .on_change(move |app, tx| search(app, tx, &of, true))
-        .on_step(step)
+        .on_step(move |app, tx, delta| step(app, tx, delta, total))
         .on_close(close)
         .count(count)
         .build(app);
     let bar = el().grow(1.0).shrink().max_w(320.0).child(bar);
     let place = row().key("find-place").justify_end().child(bar);
-    Some(place.pin(Some(12.0), Some(8.0), Some(14.0), None))
+    Some(place)
 }
 
 #[cfg(test)]

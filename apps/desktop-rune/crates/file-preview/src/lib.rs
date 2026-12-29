@@ -192,7 +192,7 @@ fn page(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: FileKey) -> El {
             let has_text = app.get::<Files>().file(&keys).is_some_and(|file| {
                 matches!(file.content, Content::Large(_))
                     || matches!(file.content, Content::Text(_))
-                        && !actions::is_rendered(app, &keys, file)
+                        && (file.kind == Kind::Markdown || !actions::is_rendered(app, &keys, file))
             });
             has_text && editor::on_key(app, tx, &keys, event)
         },
@@ -243,12 +243,23 @@ fn rendered(app: &App, cx: &mut Cx<App>, key: &FileKey, file: &OpenFile, text: &
     let folder = path.rfind(['/', '\\']).map_or("", |at| &path[..at]);
     // An attachment lies in no folder, so its links to files lead nowhere.
     let thread = key.attachment.is_none().then_some(&file.thread);
-    let page = t3_markdown::document(app, cx, &id, source, thread, folder);
-    document(scroll, el().w_full().max_w(width).child(page))
+    let marks = find::marks(app, key);
+    let page = t3_markdown::document(app, cx, &id, source, thread, folder, marks.as_ref());
+    let page = document(scroll, el().w_full().max_w(width).child(page));
+    if file.kind != Kind::Markdown {
+        return page;
+    }
+    let total = marks.as_ref().map_or(0, t3_thread_find::Marks::count);
+    col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .children(find::rendered_bar(app, key, total))
+        .child(page.focusable(true).no_focus_ring())
 }
 
 fn document(key: String, page: El) -> El {
     let page = col().w_full().items_center().px(24.0).py(20.0).child(page);
-    let scroll = el().key(key).w_full().grow(1.0).min_h(0.0);
+    let scroll = col().key(key).w_full().grow(1.0).min_h(0.0);
     scroll.scroll(ScrollSpec::default()).child(page)
 }

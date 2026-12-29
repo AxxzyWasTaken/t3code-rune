@@ -94,9 +94,10 @@ pub fn document(
     text: &str,
     thread: Option<&ThreadRef>,
     folder: &str,
+    marks: Option<&Marks>,
 ) -> El {
     let text = without_front_matter(text);
-    view::draw(app, cx, key, text, false, (thread, Source::File(folder)), None)
+    view::draw(app, cx, key, text, false, (thread, Source::File(folder)), marks)
 }
 
 /// The text after a leading block of YAML between `---` lines.

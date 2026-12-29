@@ -96,7 +96,12 @@ pub fn buttons(app: &App, thread: &ThreadRef, key: &FileKey, file: Option<&OpenF
         };
         let of = key.clone();
         let toggle = tool("rendered", mark, t(app, label, &[])).pressed(rendered);
-        buttons.push(toggle.on_press(move |app, _| toggle_rendered(app, &of)));
+        buttons.push(toggle.on_press(move |app, tx| {
+            if app.get::<Files>().find.is_open(&of) {
+                crate::find::close(app, tx);
+            }
+            toggle_rendered(app, &of);
+        }));
     }
     let open_in = || open_in::control(app, "file-open-in", &key.target(Some(file)));
     let open_in = key.attachment.is_none().then(open_in);
