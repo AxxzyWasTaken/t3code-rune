@@ -131,6 +131,48 @@ pub fn is_linked(app: &App, host: &str, environment: &str) -> bool {
         .is_some_and(|links| links.iter().any(|link| link.environment == environment))
 }
 
+/// A pairing code can travel through a live full-access link on a machine we manage.
+#[derive(Clone)]
+pub(super) struct Route {
+    pub via: EnvironmentId,
+    pub target: EnvironmentId,
+    pub label: String,
+}
+
+pub(super) fn routes(app: &App, source: &str) -> Vec<Route> {
+    let mut routes = Vec::new();
+    let mut seen = HashSet::new();
+    let now = now_ms();
+    for host in hosts(app) {
+        if !host.may_link
+            || &*host.id == source
+            || !server::capability(app, &host.id, "linkPairingForLink")
+        {
+            continue;
+        }
+        let Some(Ok(links)) = app.get::<Connections>().links.by_id.get(&host.id) else { continue };
+        for link in links {
+            if link.environment != source
+                && link.access == "full-access"
+                && matches!(link.health(now), Health::Reachable | Health::Expiring(_))
+                && seen.insert(link.environment.as_str())
+            {
+                routes.push(Route {
+                    via: host.id.clone(),
+                    target: link.environment.as_str().into(),
+                    label: link.label.clone(),
+                });
+            }
+        }
+    }
+    routes
+}
+
+/// Never renew an existing grant as a side effect of a batch or a reverse link.
+pub(super) fn unlinked(app: &App, host: &str, target: &str) -> bool {
+    matches!(app.get::<Connections>().links.by_id.get(host), Some(Ok(links)) if !links.iter().any(|link| link.environment == target))
+}
+
 /// Asks again. The server tries every linked machine for this, so only when there is a reason to.
 pub fn refresh(app: &mut App, host: &EnvironmentId) {
     let id = host.clone();
