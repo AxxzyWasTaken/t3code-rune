@@ -156,7 +156,7 @@ impl HostFolder {
                     })
             },
         );
-        let list = el()
+        let list = col()
             .key(format!("{}:entries", key.id()))
             .w_full()
             .grow(1.0)
