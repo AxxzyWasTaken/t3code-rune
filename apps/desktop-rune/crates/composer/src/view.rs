@@ -79,6 +79,7 @@ fn for_thread(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, embedded: bool) -
         if is_home { boxed.child(surface).child(menu) } else { boxed.child(menu).child(surface) };
     let place = limited(width)
         .children((!embedded).then(|| balance::watch(app, thread)).flatten())
+        .children(crate::goal::banner(app, thread))
         .children(is_home.then(|| welcome::heading(app, thread)))
         .child(t3_queue::stash(app, cx, thread))
         .children(t3_machines::handoff_notice(app, thread))

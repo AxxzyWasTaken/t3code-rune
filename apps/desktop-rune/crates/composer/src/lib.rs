@@ -12,6 +12,7 @@ mod commands;
 mod dictation;
 mod draft;
 mod folders;
+mod goal;
 mod history;
 mod home;
 mod input;
