@@ -548,7 +548,7 @@ impl Mind {
                 // Keeps its pace after a late frame, without catching up on missed ones.
                 self.start(Timer::Frame, (at + FRAME).max(now + FRAME / 2.0));
             }
-            Timer::Click => self.clicked(),
+            Timer::Click => self.act(Action::Click),
             Timer::Hold => {
                 self.holding = true;
                 self.chat_open = false;

@@ -126,6 +126,10 @@ impl Handle {
         });
     }
 
+    pub fn click(&self) {
+        self.0.update(|pet, tx| pet.turn(tx, |mind, _| mind.clicked()));
+    }
+
     pub fn close(&self) {
         self.0.update(|pet, _| pet.close_reply());
         self.0.close();

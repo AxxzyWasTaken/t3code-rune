@@ -136,6 +136,7 @@ pub enum Action {
     },
     DismissCall(String),
     BriefSeen,
+    Click,
     /// Starts recording what the person says.
     Talk,
     /// Sends it.
@@ -160,5 +161,6 @@ pub struct Asked {
     pub key: String,
     /// The reply that was already there.
     pub after: Option<Timestamp>,
+    pub spoken: bool,
     pub at: Timestamp,
 }

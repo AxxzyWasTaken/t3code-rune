@@ -58,7 +58,22 @@ fn find(app: &App, key: &str) -> Option<Entry> {
 }
 
 pub fn act(app: &mut App, tx: &mut Tx, action: Action) {
+    if matches!(
+        action,
+        Action::Click
+            | Action::BriefSeen
+            | Action::Open(_)
+            | Action::Talk
+            | Action::Switch(_)
+            | Action::Hide
+    ) {
+        let stopped = publisher::stop_speaking(app);
+        if stopped && action == Action::Click {
+            return;
+        }
+    }
     match action {
+        Action::Click => publisher::click(app),
         Action::Hide => hide(app, tx),
         Action::Quit => tx.request_quit(),
         Action::Switch(key) => {
@@ -79,7 +94,7 @@ pub fn act(app: &mut App, tx: &mut Tx, action: Action) {
         }
         Action::Reply { to, text } => {
             clear(app);
-            send(app, tx, &to, text);
+            send(app, tx, &to, text, false);
         }
         Action::AnswerCard { of, card, approve } => {
             clear(app);
@@ -186,7 +201,7 @@ fn stop(app: &mut App, tx: &mut Tx) {
                 missed(app);
             } else {
                 talk.transcript = Some(text.clone());
-                send(app, tx, &to, text);
+                send(app, tx, &to, text, true);
             }
             publisher::refresh(app, tx);
         }),
@@ -200,18 +215,22 @@ fn missed(app: &mut App) {
 }
 
 /// Sends the person's words: as the answer when the bot waits on one, else as a message.
-fn send(app: &mut App, tx: &mut Tx, to: &str, text: String) {
+fn send(app: &mut App, tx: &mut Tx, to: &str, text: String, spoken: bool) {
     let Some(entry) = find(app, to) else {
         let message = t(app, "Could not send your message.", &[]);
         return fail(app, message);
     };
-    let after = publisher::newest_line(app, to);
+    let after = entry.bot.last_reply.as_ref().map(|reply| reply.at);
     let talk = app.get_mut::<Talk>();
-    talk.asked = Some(Asked { key: to.to_owned(), after, at: Timestamp(tx.unix_ms()) });
+    let asked = Asked { key: to.to_owned(), after, at: Timestamp(tx.unix_ms()), spoken };
+    talk.asked = Some(asked.clone());
     talk.sending = true;
-    let done = |app: &mut App, tx: &mut Tx, result: Result<(), RpcError>| {
+    let done = move |app: &mut App, tx: &mut Tx, result: Result<(), RpcError>| {
         app.get_mut::<Talk>().sending = false;
         if result.is_err() {
+            if app.get::<Talk>().asked.as_ref() == Some(&asked) {
+                app.get_mut::<Talk>().asked = None;
+            }
             let message = t(app, "Could not send your message.", &[]);
             fail(app, message);
         }
