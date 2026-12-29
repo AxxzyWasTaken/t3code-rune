@@ -23,7 +23,9 @@ pub fn register(app: &mut App) {
 }
 
 pub fn open(app: &mut App, paths: &[PathBuf], tx: &mut Tx) {
-    t3_desktop::raise(app);
+    if !crate::MAC || paths.iter().any(|path| !is_html(path) || path.is_dir()) {
+        t3_desktop::raise(app);
+    }
     if crate::MAC {
         for path in paths.iter().filter(|path| is_html(path) && path.is_file()) {
             if let Some(file) = path.to_str() {

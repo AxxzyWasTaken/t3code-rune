@@ -249,9 +249,38 @@ pub fn is_docked(app: &App, cx: &Cx<App>, thread: &ThreadRef) -> bool {
     beside(app, thread).is_some_and(|tabs| !frame::is_sheet(app, cx, tabs))
 }
 
-/// Whether the browser is the selected tab of this thread's open panel.
-pub fn showing_browser(app: &App, thread: &ThreadRef) -> bool {
-    tabs(app, thread).is_some_and(|tabs| tabs.is_showing(&Surface::Browser))
+/// System links arrive in the main window, even when a pop-out has focus.
+pub fn front_browser(app: &mut App) -> Option<ThreadRef> {
+    let window = app.window_of(app.front_route()).cloned();
+    app.within(window.as_ref(), |app| {
+        let owner = current(app)?;
+        let surface = tabs(app, &owner).filter(|tabs| tabs.open)?.active()?;
+        surface.is_browser().then(|| surface.source().unwrap_or(owner))
+    })
+}
+
+#[test]
+fn incoming_links_follow_the_front_window_browser() {
+    let mut app = App::default();
+    let main = ThreadRef { environment: "local".into(), thread: "main".into() };
+    let other = ThreadRef { environment: "local".into(), thread: "other".into() };
+    let mut tabs = Tabs::default();
+    tabs.show(Surface::Browser);
+    app.insert(RightPanel {
+        threads: HashMap::from([(storage_key(&main), tabs.clone()), (storage_key(&other), tabs)]),
+        width: frame::DEFAULT_WIDTH,
+        split_width: frame::SPLIT_DEFAULT_WIDTH,
+    });
+    app.route = Route::Thread(main.clone());
+    let key = t3_core::WindowKey::from("popout");
+    app.add_window(&mut Tx::default(), key.clone(), Route::Thread(other.clone()));
+    app.within(Some(&key), App::set_front);
+    assert_eq!(front_browser(&mut app), Some(other.clone()));
+    assert_eq!(app.route, Route::Thread(main.clone()));
+    app.get_mut::<RightPanel>().threads.get_mut(&storage_key(&other)).unwrap().hide();
+    assert_eq!(front_browser(&mut app), None);
+    app.set_front();
+    assert_eq!(front_browser(&mut app), Some(main));
 }
 
 /// Whether the panel covers the conversation.

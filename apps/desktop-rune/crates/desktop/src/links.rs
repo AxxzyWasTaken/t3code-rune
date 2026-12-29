@@ -179,12 +179,15 @@ pub fn show_thread(app: &mut App, tx: &mut Tx, thread: ThreadRef) {
 
 fn open(app: &mut App, link: &str, tx: &mut Tx) {
     let Some(found) = parse(link) else { return };
-    if !cfg!(target_os = "macos") && matches!(found, Ok(Link::Web(_))) {
-        return;
+    if !matches!(found, Ok(Link::Web(_))) {
+        crate::raise(app);
     }
-    crate::raise(app);
     match found {
-        Ok(Link::Web(url)) => app.emit(tx, WebLink::Url(url)),
+        Ok(Link::Web(url)) => {
+            if cfg!(target_os = "macos") {
+                app.emit(tx, WebLink::Url(url));
+            }
+        }
         Ok(Link::Pair(url)) => {
             app.get_mut::<Links>().pairing = Some(url);
             app.emit(tx, Navigate(Route::Page("pair")));

@@ -30,6 +30,7 @@ pub fn register(app: &mut App) {
 }
 
 fn failed(app: &mut App, tx: &mut Tx) {
+    t3_desktop::raise(app);
     let title = t(app, "Could not open the link", &[]);
     toast(app, tx, Toast::error(title));
 }
@@ -59,13 +60,18 @@ fn deliver(app: &mut App, tx: &mut Tx) {
             && client::settings(app).pull_request_links_open_in_app
             && t3_pr_detail::can_open(app, &home, url)
         {
+            t3_desktop::raise(app);
             t3_pr_list::open(app, tx, &home, url);
             continue;
         }
-        if let Some(thread) = t3_composer::current(app)
+        if let Some(thread) = t3_right_panel::front_browser(app)
             && thread.environment == home
-            && t3_right_panel::showing_browser(app, &thread)
         {
+            if let Some(window) = app.window_of(app.front_route()) {
+                tx.focus_window(&**window);
+            } else {
+                t3_desktop::raise(app);
+            }
             if let WebLink::Url(url) = page {
                 show(app, tx, thread, url, false);
                 continue;
@@ -73,6 +79,7 @@ fn deliver(app: &mut App, tx: &mut Tx) {
             return open(app, tx, thread, page, false);
         }
         app.get_mut::<Incoming>().busy = true;
+        t3_desktop::raise(app);
         let environment = home.clone();
         app.call(&home, "projects.ensureScratch", json!({}), move |app, tx, reply| {
             let project = reply.ok().and_then(|r| r["projectId"].as_str().map(str::to_owned));
