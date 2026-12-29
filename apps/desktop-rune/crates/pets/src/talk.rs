@@ -31,6 +31,14 @@ pub struct Talk {
     to: String,
 }
 
+/// The overlay can disappear during recording or transcription without a pointer release.
+pub fn reset(app: &mut App) {
+    if mic::busy(app, OWNER) || mic::error(app, OWNER).is_some() {
+        mic::cancel(app);
+    }
+    *app.get_mut::<Talk>() = Talk::default();
+}
+
 pub fn voice(app: &App) -> Voice {
     match mic::phase(app, OWNER) {
         Phase::Preparing | Phase::Recording => Voice::Listening,
@@ -226,11 +234,13 @@ fn send(app: &mut App, tx: &mut Tx, to: &str, text: String, spoken: bool) {
     talk.asked = Some(asked.clone());
     talk.sending = true;
     let done = move |app: &mut App, tx: &mut Tx, result: Result<(), RpcError>| {
-        app.get_mut::<Talk>().sending = false;
+        let talk = app.get_mut::<Talk>();
+        if !talk.asked.as_ref().is_some_and(|it| it.key == asked.key && it.at == asked.at) {
+            return;
+        }
+        talk.sending = false;
         if result.is_err() {
-            if app.get::<Talk>().asked.as_ref() == Some(&asked) {
-                app.get_mut::<Talk>().asked = None;
-            }
+            talk.asked = None;
             let message = t(app, "Could not send your message.", &[]);
             fail(app, message);
         }

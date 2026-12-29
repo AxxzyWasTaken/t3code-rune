@@ -50,6 +50,9 @@ fn only_the_answer_to_a_spoken_question_reads_its_first_paragraph() {
         assert_eq!(fake.spoken().len(), usize::from(spoken));
     }
     assert_eq!(fake.spoken()[0].text, "First line. Second line.");
+    assert!(fake.finish_active());
+    release_finished_voice(&mut app);
+    assert!(app.get::<Publisher>().system_voice.is_none());
     t3_prefs::flush(&app);
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -67,10 +70,19 @@ fn losing_bot_access_silences_the_pet() {
     app.insert(Talk::default());
     bots::register(&mut app);
     let home = t3_core::EnvironmentId::from("unsupported");
-    bots::set_fixture(&mut app, &home, serde_json::json!([{"id":"pet"}]), serde_json::json!([]));
-    assert_eq!(bots::entries(&app).len(), 1);
+    bots::set_fixture(
+        &mut app,
+        &home,
+        serde_json::json!([{"id":"pet","threadId":"chat"}]),
+        serde_json::json!([]),
+    );
+    assert!(current(&app, "unsupported:pet", "chat"));
+    assert!(!current(&app, "unsupported:pet", "other"));
+    app.get_mut::<Talk>().transcript = Some("private".into());
     app.emit(&mut Tx::default(), t3_settings_connections::PermissionsChanged(home));
     assert!(bots::entries(&app).is_empty());
+    assert!(!current(&app, "unsupported:pet", "chat"));
+    assert!(app.get::<Talk>().transcript.is_none());
     assert_eq!(fake.stop_count(), 1);
     t3_prefs::flush(&app);
     let _ = std::fs::remove_dir_all(dir);

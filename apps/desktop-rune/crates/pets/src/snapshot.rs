@@ -11,6 +11,7 @@ use crate::speech::CallPhase;
 pub struct Snapshot {
     /// The bot, as `desktopPetKey` names it.
     pub key: String,
+    pub thread: Id,
     pub name: String,
     pub art: Art,
     /// The state to draw.

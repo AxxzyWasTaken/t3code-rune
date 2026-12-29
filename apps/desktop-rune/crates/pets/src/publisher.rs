@@ -76,6 +76,13 @@ pub fn master(app: &App, bots: &[Entry]) -> Option<Entry> {
     chosen.or_else(|| bots.iter().find(is_home)).or(bots.first()).cloned()
 }
 
+/// The main window may already have switched while the overlay was sending an action.
+pub fn current(app: &App, key: &str, thread: &str) -> bool {
+    client::settings(app).desktop_pets_enabled
+        && master(app, &bots::entries(app))
+            .is_some_and(|entry| entry.key() == key && &*entry.bot.thread_id == thread)
+}
+
 /// A bot's name, with its machine when there are bots on several.
 pub fn label(app: &App, entry: &Entry, bots: &[Entry]) -> String {
     let spans = bots.iter().any(|other| other.environment != entry.environment);
@@ -96,7 +103,7 @@ pub fn refresh(app: &mut App, tx: &mut Tx) {
     let master = client::settings(app).desktop_pets_enabled.then(|| master(app, &bots)).flatten();
     let Some(master) = master else {
         stop_speaking(app);
-        app.get_mut::<Talk>().asked = None;
+        talk::reset(app);
         let publisher = app.get_mut::<Publisher>();
         publisher.brief = None;
         publisher.checking = None;
@@ -107,9 +114,14 @@ pub fn refresh(app: &mut App, tx: &mut Tx) {
         }
         return;
     };
-    if app.get::<Publisher>().shown.as_ref().is_some_and(|shown| shown.key != master.key()) {
+    if app
+        .get::<Publisher>()
+        .shown
+        .as_ref()
+        .is_some_and(|shown| shown.key != master.key() || shown.thread != master.bot.thread_id)
+    {
         stop_speaking(app);
-        app.get_mut::<Talk>().asked = None;
+        talk::reset(app);
     }
     bots::follow_cards(app, &master);
     let now = Timestamp(tx.unix_ms());
@@ -449,6 +461,7 @@ fn snapshot(
     let card = cards.into_iter().flatten().find(|card| card.answered_at.is_none());
     let snapshot = Snapshot {
         name: bot.name.clone(),
+        thread: bot.thread_id.clone(),
         art,
         state: over.unwrap_or(&own.presence.state).to_owned(),
         status: over.unwrap_or(own.presence.status).to_owned(),
@@ -548,10 +561,28 @@ fn speak(app: &mut App, tx: &mut Tx, key: &str, line: &Bubble) {
     } else if provider == ReadAloudProvider::System
         || (provider == ReadAloudProvider::Off && line.kind == Kind::Brief)
     {
+        let handle = app.handle.clone();
         let voice =
             app.get_mut::<Publisher>().system_voice.get_or_insert_with(rune_speech::Speech::new);
-        let _ = voice.take_events();
+        if let Some(handle) = handle {
+            voice.set_waker(std::sync::Arc::new(move || {
+                handle.update_if(|app, _| {
+                    release_finished_voice(app);
+                    false
+                });
+            }));
+        }
         voice.speak(text, &rune_speech::SpeechOptions::default());
+    }
+}
+
+fn release_finished_voice(app: &mut App) {
+    let voice = &mut app.get_mut::<Publisher>().system_voice;
+    if let Some(current) = voice {
+        let _ = current.take_events();
+        if !current.is_active() {
+            *voice = None;
+        }
     }
 }
 
