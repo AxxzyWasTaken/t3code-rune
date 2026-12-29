@@ -20,7 +20,7 @@ use objc2_app_kit::{
     NSBitmapImageFileType, NSBitmapImageRep, NSImage, NSView,
 };
 use objc2_foundation::{
-    NSArray, NSDate, NSDictionary, NSError, NSKeyValueObservingOptions,
+    NSArray, NSBundle, NSDate, NSDictionary, NSError, NSKeyValueObservingOptions,
     NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSRect, NSSet, NSString, NSURL,
     NSURLRequest, NSUUID, ns_string,
 };
@@ -50,6 +50,28 @@ const BROWSER_NAME: &str = "Version/18.0 Safari/605.1.15";
 
 pub fn supported() -> bool {
     MainThreadMarker::new().is_some()
+}
+
+/// Use Safari explicitly even when this app is the default browser. Keep the URL out of
+/// process arguments and let Launch Services report whether it opened.
+pub fn open_in_safari(url: &str, done: impl Fn(bool) + Send + Sync + 'static) {
+    use objc2_app_kit::{NSRunningApplication, NSWorkspace, NSWorkspaceOpenConfiguration};
+
+    let workspace = NSWorkspace::sharedWorkspace();
+    let safari = workspace.URLForApplicationWithBundleIdentifier(ns_string!("com.apple.Safari"));
+    let address = NSURL::URLWithString(&NSString::from_str(url));
+    let (Some(safari), Some(address)) = (safari, address) else {
+        return done(false);
+    };
+    let opened = RcBlock::new(move |_: *mut NSRunningApplication, error: *mut NSError| {
+        done(error.is_null());
+    });
+    workspace.openURLs_withApplicationAtURL_configuration_completionHandler(
+        &NSArray::from_slice(&[&*address]),
+        &safari,
+        &NSWorkspaceOpenConfiguration::configuration(),
+        Some(&opened),
+    );
 }
 
 /// What the page's callbacks share with it.
@@ -449,6 +471,20 @@ fn configuration(
                 };
                 config.setWebsiteDataStore(&store);
                 config.setApplicationNameForUserAgent(Some(&NSString::from_str(BROWSER_NAME)));
+                // The packager adds this key only after checking the profile. Approved
+                // builds leave WebAuthn entirely to WebKit.
+                if NSBundle::mainBundle()
+                    .objectForInfoDictionaryKey(ns_string!("T3BrowserPasskeys"))
+                    .is_none()
+                {
+                    let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+                        WKUserScript::alloc(mtm),
+                        &NSString::from_str(include_str!("passkeys.js")),
+                        WKUserScriptInjectionTime::AtDocumentStart,
+                        false,
+                    );
+                    config.userContentController().addUserScript(&script);
+                }
                 // Adds Inspect Element to the page's menu.
                 if preferences.respondsToSelector(sel!(_setDeveloperExtrasEnabled:)) {
                     let _: () = msg_send![&*preferences, _setDeveloperExtrasEnabled: true];

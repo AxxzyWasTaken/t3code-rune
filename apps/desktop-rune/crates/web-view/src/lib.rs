@@ -42,7 +42,7 @@ pub use live::{Live, Room};
 #[cfg(target_os = "macos")]
 use mac as system;
 #[cfg(target_os = "macos")]
-pub use mac::clear_profile;
+pub use mac::{clear_profile, open_in_safari};
 #[cfg(not(any(target_os = "macos", windows)))]
 use pretend as system;
 #[cfg(not(any(target_os = "macos", windows)))]

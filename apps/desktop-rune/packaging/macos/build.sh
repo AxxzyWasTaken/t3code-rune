@@ -3,6 +3,7 @@
 # DATA_HOME is for a Mac that keeps using the Electron app: an absolute folder this app uses instead
 # of ~/.t3-code-rune, so both can be open. It then leaves t3code:// links to that app.
 # SIGN_IDENTITY names a Developer ID. Without it the app is signed for this Mac only.
+# BROWSER_PASSKEYS_PROFILE optionally names an approved Developer ID provisioning profile.
 # Notarizing is left to the release job: xcrun notarytool submit, then xcrun stapler staple. Stapling
 # changes the files, so make the .zip from the stapled app and write the manifest after it.
 source "$(dirname "${BASH_SOURCE[0]}")/../common.sh"
@@ -53,7 +54,19 @@ find "$APP/Contents/Resources" -type f -print0 | while IFS= read -r -d '' file; 
     "${SIGN[@]}" --entitlements "$HERE/entitlements.plist" "$file"
   fi
 done
-"${SIGN[@]}" --entitlements "$HERE/entitlements.plist" "$APP"
+# WKWebView handles the passkey prompt and account selection. Never give the browser
+# entitlement to bundled programs, or claim it in ad hoc or unapproved releases.
+entitlements="$HERE/entitlements.plist"
+if [[ -n ${BROWSER_PASSKEYS_PROFILE:-} ]]; then
+  [[ $IDENTITY != - ]] || { echo "Browser passkeys require a Developer ID" >&2; exit 1; }
+  profile="$APP/Contents/embedded.provisionprofile"
+  cp "$BROWSER_PASSKEYS_PROFILE" "$profile"
+  security cms -D -i "$profile" | python3 "$HERE/passkeys.py" \
+    "$APP/Contents/Info.plist" "$entitlements" > "$WORK/app-entitlements.plist"
+  plutil -insert T3BrowserPasskeys -bool YES "$APP/Contents/Info.plist"
+  entitlements="$WORK/app-entitlements.plist"
+fi
+"${SIGN[@]}" --entitlements "$entitlements" "$APP"
 codesign --verify --deep --strict "$APP"
 
 ln -s /Applications "$WORK/dmg/Applications"

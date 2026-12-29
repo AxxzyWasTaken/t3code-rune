@@ -378,6 +378,8 @@ fn more(app: &App, tab: Option<&Session>, driven: bool) -> El {
         } else {
             menu
         };
+        #[cfg(target_os = "macos")]
+        let menu = menu.maybe(crate::passkeys::action(app, tab));
         let menu = match profile_name(app, tab) {
             Some(name) => menu.label(t3_prefs::t!(app, "Profile: {name}", name = name)),
             None => menu,
