@@ -19,8 +19,8 @@ use crate::send::{self, How, Primary};
 use crate::stop::{self, Stop};
 use crate::tokens::{self, Kind};
 use crate::{
-    Composer, EditorMotion, EditorPlace, balance, clones, current, dictation, input, limits,
-    offline, reply, secrets, suggestion, welcome,
+    Composer, EditorMotion, EditorPlace, balance, clones, compact, current, dictation, input,
+    limits, offline, reply, secrets, suggestion, welcome,
 };
 
 /// The box, which `composerFocus` asks about.
@@ -413,20 +413,32 @@ fn footer(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> El {
     base.child(
         controls
             .children(dictation::button(app, thread))
-            .child(row().pl(6.0).gap(6.0).children(actions(app, thread))),
+            .child(row().pl(6.0).gap(6.0).children(actions(app, cx, thread))),
     )
 }
 
-fn actions(app: &App, thread: &ThreadRef) -> Vec<El> {
+fn actions(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> Vec<El> {
     let primary = send::primary(app, thread);
     let composer = app.get::<Composer>();
     let stop = composer.stops.get(thread).copied();
+    let draft = composer.drafts.get(thread);
+    let mut actions = Vec::new();
+    let mut compact_tokens = None;
+    if primary == Primary::Send
+        && !draft.is_some_and(|draft| draft.fresh || compact::manual(&draft.edit.text))
+        && let Some(tokens) = compact::tokens(app, thread, Some(cx))
+    {
+        let keep = draft.is_some_and(|draft| draft.keep_history);
+        let tokens = tr(app).context_tokens(tokens);
+        actions.push(compact::toggle(app, thread, &tokens, keep));
+        compact_tokens = (!keep).then_some(tokens);
+    }
     // One place for both, so one turns into the other.
     let main = match primary {
         Primary::Stop => stop_button(app, thread, stop),
-        _ => send_button(app, thread, primary),
+        _ => send_button(app, thread, primary, compact_tokens.as_deref()),
     };
-    let mut actions = vec![el().key("main").size(32.0, 32.0).child(main)];
+    actions.push(el().key("main").size(32.0, 32.0).child(main));
     // A rejected send restores the draft. Keep Stop beside it until the work ends.
     let landing = stop.is_some_and(|stop| stop != Stop::Done);
     let refused = composer.drafts.get(thread).is_some_and(|draft| draft.background_refusal);
@@ -458,13 +470,14 @@ fn stop_button(app: &App, thread: &ThreadRef, state: Option<Stop>) -> El {
     button.build(app).transition(motion::pop())
 }
 
-fn send_button(app: &App, thread: &ThreadRef, primary: Primary) -> El {
+fn send_button(app: &App, thread: &ThreadRef, primary: Primary, compact: Option<&str>) -> El {
     let composer = app.get::<Composer>();
     let (glyph, label) = match primary {
         Primary::Steer => (Icon::CornerUpRight, "Steer message"),
         Primary::Queue => (Icon::ListPlus, "Queue message"),
         Primary::Update => (Icon::Check, "Update queued message"),
         Primary::Resume => (Icon::Play, "Resume thread"),
+        Primary::Send if compact.is_some() => (Icon::ArrowUp, "Compact and send"),
         Primary::Send | Primary::Stop => (Icon::ArrowUp, "Submit message"),
     };
     let label = t(app, label, &[]);
@@ -482,9 +495,12 @@ fn send_button(app: &App, thread: &ThreadRef, primary: Primary) -> El {
         || saving
         || composer.resuming.contains(thread)
         || empty && primary != Primary::Resume;
-    let tip = blocked.unwrap_or_else(|| match primary {
-        Primary::Steer => alternate(app, "Click to steer, {keys} to queue", "Click to steer"),
-        Primary::Queue => alternate(app, "Click to queue, {keys} to steer", "Click to queue"),
+    let tip = blocked.unwrap_or_else(|| match (primary, compact) {
+        (Primary::Steer, _) => alternate(app, "Click to steer, {keys} to queue", "Click to steer"),
+        (Primary::Queue, _) => alternate(app, "Click to queue, {keys} to steer", "Click to queue"),
+        (Primary::Send, Some(tokens)) => {
+            t!(app, "Summarize {tokens} tokens of history, then send", tokens = tokens)
+        }
         _ => label.clone(),
     });
     let of = thread.clone();
