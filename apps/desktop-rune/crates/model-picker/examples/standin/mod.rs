@@ -89,7 +89,7 @@ fn config() -> Value {
         })
         .collect();
     json!({
-        "environment": { "capabilities": { "modelCatalogRefresh": true } },
+        "environment": { "capabilities": { "modelCatalogRefresh": true, "sideChats": true } },
         "providers": providers,
         "settings": {
             "providerInstances": instances,
