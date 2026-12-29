@@ -44,6 +44,8 @@ pub(crate) struct Open {
     /// Already asked again after a refusal.
     retried: bool,
     stream: Option<Stream>,
+    /// Read-only access to a linked machine through the server running the workflow.
+    pub(crate) via: Option<EnvironmentId>,
 }
 
 impl Open {
@@ -250,6 +252,10 @@ pub fn close_thread(app: &mut App, thread: &ThreadRef) {
     if open.views > 0 {
         return;
     }
+    if open.via.is_some() {
+        store.details.remove(thread);
+        return;
+    }
     open.preview = None;
     open.stream = None;
     open.closed_at = next_revision();
@@ -283,16 +289,49 @@ fn trim_closed(store: &mut Store, thread: &ThreadRef) {
     }
 }
 
+/// Follow an already open conversation through a peer link. Keep its own identity for all
+/// rendering and never route writes through the peer.
+pub fn read_via(app: &mut App, thread: &ThreadRef, host: &EnvironmentId) {
+    if app.environments.contains_key(&thread.environment) || &thread.environment == host {
+        return;
+    }
+    let Some(open) = app.get_mut::<Store>().details.get_mut(thread) else { return };
+    open.retried = false;
+    open.via = Some(host.clone());
+    open.detail = ThreadDetail::default();
+    open.preview = None;
+    follow_detail(app, thread);
+}
+
 fn follow_detail(app: &mut App, thread: &ThreadRef) {
+    if app.environments.contains_key(&thread.environment)
+        && let Some(open) = app.get_mut::<Store>().details.get_mut(thread)
+        && open.via.take().is_some()
+    {
+        open.detail = ThreadDetail::default();
+    }
     let Some(open) = app.get::<Store>().details.get(thread) else { return };
-    let payload = detail::subscribe_payload(&thread.thread, &open.detail);
+    let (server, method, payload) = match &open.via {
+        Some(host) => (
+            host,
+            "peerLinks.subscribeThread",
+            json!({
+                "environmentId": thread.environment, "threadId": thread.thread,
+                "ifSnapshotMatches": null, "acceptCompactTurnItems": true, "acceptTextDeltas": true
+            }),
+        ),
+        None => (
+            &thread.environment,
+            "orchestration.subscribeThread",
+            detail::subscribe_payload(&thread.thread, &open.detail),
+        ),
+    };
     let requested_log = open.detail.event_log.clone().filter(|_| !open.detail.unbounded);
     let id = thread.clone();
     let on = move |app: &mut App, tx: &mut Tx, generation: u64, update: Update<DetailEvent>| {
         on_detail(app, tx, &id, generation, update, requested_log.as_ref());
     };
-    let method = "orchestration.subscribeThread";
-    let stream = follow(app, &thread.environment, method, payload, DetailEvent::read, on);
+    let stream = follow(app, server, method, payload, DetailEvent::read, on);
     if let Some(open) = app.get_mut::<Store>().details.get_mut(thread) {
         let state = if stream.is_some() { DetailState::Loading } else { DetailState::Stale };
         (open.detail.state, open.detail.revision) = (state, next_revision());
@@ -332,10 +371,13 @@ fn on_detail(
             if open.detail.state == DetailState::Live {
                 open.preview = None;
             }
+            let direct = open.via.is_none();
             if resync {
                 follow_detail(app, thread);
             }
-            saved::save_later(app, Key::Thread(thread.clone()));
+            if direct {
+                saved::save_later(app, Key::Thread(thread.clone()));
+            }
         }
         Err(Err(RpcError::Disconnected(_))) => return,
         // The server may have created the thread between refusing it and now.
@@ -371,6 +413,9 @@ fn on_detail(
 /// Fetches the page of history before the timeline's first row. Does nothing while one is on its
 /// way or when [`ThreadDetail::has_older`] is false.
 pub fn load_older(app: &mut App, thread: &ThreadRef) {
+    if let Some(host) = app.get::<Store>().details.get(thread).and_then(|open| open.via.clone()) {
+        return older_via(app, thread, &host);
+    }
     let request = app.environments.get(&thread.environment).map(|server| {
         let base = server.http_base.trim_end_matches('/');
         let url = format!("{base}/api/orchestration/threads/{}/history", encode(&thread.thread));
@@ -400,6 +445,9 @@ pub fn load_older(app: &mut App, thread: &ThreadRef) {
         handle.update(move |app: &mut App, tx: &mut Tx| {
             let store = app.get_mut::<Store>();
             let Some(open) = store.details.get_mut(&thread) else { return };
+            if open.via.is_some() {
+                return;
+            }
             let detail = &mut open.detail;
             // A new snapshot may have moved the window meanwhile.
             let still_wanted = detail.cursor() == Some(&cursor);
@@ -428,20 +476,63 @@ fn fetch_history(
         .query("compactItemBodies", "1")
         .header("x-t3-orchestration-protocol", "2");
     let request = headers.into_iter().fold(request, |it, (name, value)| it.header(name, value));
-    let mut page: Value = request.call()?.body_mut().with_config().limit(256 << 20).read_json()?;
+    let page: Value = request.call()?.body_mut().with_config().limit(256 << 20).read_json()?;
+    Ok(history_page(page))
+}
+
+fn older_via(app: &mut App, thread: &ThreadRef, host: &EnvironmentId) {
+    let Some(open) = app.get_mut::<Store>().details.get_mut(thread) else { return };
+    if open.detail.loading_older || !open.detail.has_older() {
+        return;
+    }
+    let Some(cursor) = open.detail.cursor().cloned() else { return };
+    let Some(generation) = open.stream.as_ref().map(|s| s.generation) else { return };
+    open.detail.loading_older = true;
+    open.detail.older_error = None;
+    open.detail.revision = next_revision();
+    let payload =
+        json!({"environmentId":thread.environment, "threadId":thread.thread, "cursor":cursor});
+    let target = thread.clone();
+    let sent = fetch(
+        app,
+        host,
+        "peerLinks.threadHistoryPage",
+        payload,
+        history_page,
+        move |app, tx, result| {
+            let Some(open) = app.get_mut::<Store>().details.get_mut(&target) else { return };
+            if open.stream.as_ref().is_none_or(|s| s.generation != generation) {
+                return;
+            }
+            open.detail.loading_older = false;
+            match result {
+                Ok(page) if open.detail.cursor() == Some(&cursor) => open.detail.add_older(page),
+                Ok(_) => {}
+                Err(error) => open.detail.older_error = Some(error.to_string()),
+            }
+            open.detail.revision = next_revision();
+            app.emit(tx, DetailChanged(target));
+        },
+    );
+    if !sent && let Some(open) = app.get_mut::<Store>().details.get_mut(thread) {
+        open.detail.loading_older = false;
+    }
+}
+
+fn history_page(mut page: Value) -> HistoryPage {
     let rows = match page.get_mut("items").map(Value::take) {
         Some(Value::Array(rows)) => rows,
         _ => Vec::new(),
     };
     let (rows, items) = read_rows(rows);
-    Ok(HistoryPage {
+    HistoryPage {
         rows,
         items,
         messages: read_messages(&mut page),
         subagents: take_list(&mut page, "subagents"),
         cursor: page.get("nextCursor").and_then(Value::as_str).map(Id::from),
         has_more: page.get("hasMoreHistory") == Some(&true.into()),
-    })
+    }
 }
 
 fn encode(segment: &str) -> String {
@@ -460,28 +551,35 @@ pub fn load_item(app: &mut App, thread: &ThreadRef, item: &str) {
         return;
     }
     open.detail.revision = next_revision();
-    let payload = json!({ "threadId": thread.thread, "itemId": id });
+    let mut payload = json!({ "threadId": thread.thread, "itemId": id });
+    let via = open.via.clone();
+    let server = via.clone().unwrap_or_else(|| thread.environment.clone());
+    let method = if via.is_some() {
+        payload["environmentId"] = json!(thread.environment);
+        "peerLinks.threadItem"
+    } else {
+        "orchestration.getTurnItem"
+    };
     let read = |mut reply: Value| Item::from_wire(reply.get_mut("item")?.take());
     let (target, requested) = (thread.clone(), id.clone());
-    let sent = fetch(
-        app,
-        &thread.environment,
-        "orchestration.getTurnItem",
-        payload,
-        read,
-        move |app, tx, reply| {
-            let store = app.get_mut::<Store>();
-            let Some(open) = store.details.get_mut(&target) else { return };
-            open.detail.loading_items.remove(&requested);
-            if let Ok(Some(item)) = reply {
-                open.detail.fill_item(item);
-            }
-            open.detail.revision = next_revision();
-            trim_closed(store, &target);
+    let sent = fetch(app, &server, method, payload, read, move |app, tx, reply| {
+        let store = app.get_mut::<Store>();
+        let Some(open) = store.details.get_mut(&target) else { return };
+        if open.via != via {
+            return;
+        }
+        open.detail.loading_items.remove(&requested);
+        if let Ok(Some(item)) = reply {
+            open.detail.fill_item(item);
+        }
+        open.detail.revision = next_revision();
+        let direct = open.via.is_none();
+        trim_closed(store, &target);
+        if direct {
             saved::save_later(app, Key::Thread(target.clone()));
-            app.emit(tx, DetailChanged(target));
-        },
-    );
+        }
+        app.emit(tx, DetailChanged(target));
+    });
     if !sent && let Some(open) = app.get_mut::<Store>().details.get_mut(thread) {
         open.detail.loading_items.remove(&id);
     }
@@ -507,4 +605,17 @@ pub fn load_archived(app: &mut App, environment: &EnvironmentId) {
             app.emit(tx, ShellChanged(id));
         },
     );
+}
+
+#[test]
+fn closing_a_peer_view_never_retains_its_contents_as_a_direct_thread() {
+    let mut app = App::default();
+    crate::register(&mut app);
+    let target = ThreadRef { environment: "rack".into(), thread: "task".into() };
+    let host = EnvironmentId::from("studio");
+    open_thread(&mut app, &target);
+    read_via(&mut app, &target, &host);
+    assert_eq!(app.get::<Store>().details[&target].via.as_ref(), Some(&host));
+    close_thread(&mut app, &target);
+    assert!(!app.get::<Store>().details.contains_key(&target));
 }

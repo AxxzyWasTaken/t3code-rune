@@ -44,7 +44,7 @@ pub use detail::{
     Visibility,
 };
 pub use live::{
-    close_thread, forget_environment, load_archived, load_item, load_older, open_thread,
+    close_thread, forget_environment, load_archived, load_item, load_older, open_thread, read_via,
 };
 pub use model::*;
 pub use saved::{flush, keep_on_disk};
