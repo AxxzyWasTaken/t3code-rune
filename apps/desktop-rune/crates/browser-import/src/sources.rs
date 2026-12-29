@@ -217,6 +217,9 @@ impl Definition {
                 .then(|| ctx.home.join("Library/Containers/com.apple.Safari/Data/Library/Cookies")),
             Engine::Firefox => Some(match os {
                 Os::Mac => ctx.home.join("Library/Application Support").join(self.mac.first()?),
+                Os::Windows if self.id == "firefox" => {
+                    ctx.app_data.as_ref()?.join("Mozilla").join("Firefox")
+                }
                 Os::Windows => ctx.app_data.as_ref()?.join(self.mac.first()?),
                 Os::Linux if self.id == "firefox" => ctx.home.join(".mozilla/firefox"),
                 Os::Linux => ctx.config_home.join(self.mac.first()?),
@@ -628,6 +631,11 @@ mod tests {
             helium.user_data_dir(&ctx, Os::Windows).unwrap(),
             PathBuf::from("/local/data/imput/Helium/User Data"),
         );
+
+        for (id, directory) in [("firefox", "Mozilla/Firefox"), ("zen", "zen")] {
+            let expected = PathBuf::from("/app/data").join(directory);
+            assert_eq!(definition(id).unwrap().user_data_dir(&ctx, Os::Windows), Some(expected));
+        }
 
         let safari = definition("safari").unwrap();
         assert!(safari.supports(Os::Mac));
