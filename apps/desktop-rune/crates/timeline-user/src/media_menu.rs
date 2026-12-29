@@ -119,9 +119,11 @@ pub(crate) fn local_file(
             Err(why) => return done(app, tx, Err(why)),
         };
         let write = move || {
-            let path = t3_files::clipboard::staging_path(&name).map_err(|e| e.to_string())?;
-            std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
-            Ok(path)
+            t3_files::clipboard::stage(&name, |path| {
+                use std::io::Write;
+                std::fs::File::create_new(path)?.write_all(&bytes)
+            })
+            .map_err(|e| e.to_string())
         };
         media::away(app, write, done);
     });

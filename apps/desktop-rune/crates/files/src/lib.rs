@@ -50,7 +50,14 @@ impl FileDrag {
 
 pub fn register(app: &mut App) {
     app.insert(state::Files::default());
-    load::background(app, open_in::on_path, |app, _, found| app.insert(found));
+    load::background(
+        app,
+        || {
+            clipboard::clean(&t3_prefs::state_dir().join("file-copies"));
+            open_in::on_path()
+        },
+        |app, _, found| app.insert(found),
+    );
     app.on::<Connected>(|app, tx, connected| load::connected(app, tx, &connected.0));
     app.on::<DetailChanged>(|app, tx, changed| load::work_done(app, tx, &changed.0));
     app.on::<OpenPanel>(|app, tx, open| {

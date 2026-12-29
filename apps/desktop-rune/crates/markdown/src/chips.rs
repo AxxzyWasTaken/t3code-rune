@@ -48,9 +48,11 @@ pub fn decorate(look: &Look, ctx: &InlineTextCtx<'_>, text: &str) -> InlineDecor
             (look.thread.as_ref(), target)
         {
             let thread = thread.clone();
-            icon = icon
-                .drag_preview_label(file.name())
-                .drag_out(move |app: &App| t3_files::drag_file(app, &thread, &file.path));
+            icon = icon.drag_preview_label(file.name()).drag_out(move |app: &App| {
+                let root = open::root(app, Some(&thread))?;
+                let path = crate::paths::join(&root, &file.path);
+                t3_files::drag_file(app, &thread, &path)
+            });
         }
         if links::change(href).is_some() {
             icon = change_icon(icon, look, href);
