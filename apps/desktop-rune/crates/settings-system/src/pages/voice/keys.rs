@@ -180,7 +180,7 @@ fn enable(app: &mut App, tx: &mut Tx) {
             let model = dialog.routed().then(|| DEFAULT_ROUTER_MODEL.to_owned());
             let provider = provider.to_owned();
             let to = Destination::Cloud { environment_id: environment, provider, model };
-            consent::choose(app, Some(to));
+            consent::choose(app, tx, Some(to));
         }
         Purpose::ReadAloud => {
             let provider = match provider {

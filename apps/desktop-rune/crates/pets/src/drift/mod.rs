@@ -105,6 +105,9 @@ impl Drift {
 
 pub fn register(app: &mut App) {
     app.insert(Drift::default());
+    app.on::<t3_settings_system::voice::consent::DestinationChanged>(|app, tx, _| {
+        turn_off(app, tx)
+    });
     app.on::<ClientSettingsChanged>(|app, tx, _| follow(app, tx));
     app.on::<ServerConfigChanged>(|app, tx, _| follow(app, tx));
     app.on::<Connected>(|app, tx, Connected(environment)| {
@@ -346,7 +349,7 @@ fn heard(app: &mut App, tx: &mut Tx, id: u64, segment: Segment) {
         Segment::Piece(sound) => {
             let piece = session.listener.piece(sound.len());
             let (home, transcriber) = (session.environment.clone(), session.transcriber.clone());
-            transcriber.transcribe(app, &home, sound, move |app, tx, text| {
+            transcriber.transcribe(app, &home, id, sound, move |app, tx, text| {
                 if let Some(session) = app.get_mut::<Drift>().session(id) {
                     session.listener.text(piece, &text);
                     deliver(app, tx, id);

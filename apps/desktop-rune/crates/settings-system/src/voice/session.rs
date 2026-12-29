@@ -31,7 +31,7 @@ pub fn start(app: &mut App, tx: &mut Tx, target: Target) {
                 let Some(local) = consent::local_default(app) else {
                     return app.emit(tx, intent::Navigate(Route::Settings("voice")));
                 };
-                consent::choose(app, Some(local.clone()));
+                consent::choose(app, tx, Some(local.clone()));
                 Some(local)
             }
         }

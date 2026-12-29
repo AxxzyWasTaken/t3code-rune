@@ -1,5 +1,6 @@
 //! Where dictated sound may go. Nothing leaves the microphone until the person picks this.
 
+use rune::Tx;
 use serde::{Deserialize, Serialize};
 use t3_core::App;
 use t3_prefs::{server, ui_state};
@@ -49,14 +50,20 @@ pub fn choice(app: &App) -> Option<Option<Destination>> {
     Some(Destination::deserialize(&saved["destination"]).ok())
 }
 
-/// Ends a recording that was meant for the previous destination.
-pub fn choose(app: &mut App, destination: Option<Destination>) {
+/// Live listeners must release the microphone when consent changes.
+pub struct DestinationChanged;
+
+pub fn choose(app: &mut App, tx: &mut Tx, destination: Option<Destination>) {
+    if choice(app).as_ref() == Some(&destination) {
+        return;
+    }
     let saved = match destination {
         Some(destination) => serde_json::json!({ "destination": destination }),
         None => "off".into(),
     };
     ui_state::set(app, AUDIO, &saved);
     super::destination_changed(app);
+    app.emit(tx, DestinationChanged);
 }
 
 /// Whether finished transcripts are tidied up by a language model on the draft's server.

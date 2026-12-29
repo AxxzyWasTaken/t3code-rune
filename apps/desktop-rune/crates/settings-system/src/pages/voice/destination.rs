@@ -141,7 +141,7 @@ pub fn row(app: &App) -> El {
     let picker = menu(app, "voice-destination", trigger.build(app), |menu| {
         let choose = |to: Option<Destination>| {
             move |app: &mut App, tx: &mut Tx| {
-                consent::choose(app, to.clone());
+                consent::choose(app, tx, to.clone());
                 tx.animated();
             }
         };
@@ -270,6 +270,7 @@ fn picker(app: &App, server: EnvironmentId, current: &str, models: &[Cloud]) -> 
         .on_change(move |app, model, tx| {
             consent::choose(
                 app,
+                tx,
                 Some(Destination::Cloud {
                     environment_id: server.to_string(),
                     provider: "openrouter".into(),

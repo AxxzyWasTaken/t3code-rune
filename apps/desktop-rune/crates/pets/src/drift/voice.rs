@@ -81,11 +81,12 @@ impl Transcriber {
         self.realtime
     }
 
-    /// Answers with the text of one piece of speech, empty when it could not be had.
+    /// A device failure ends this session so Drift cannot act on a partial utterance.
     pub fn transcribe(
         &self,
         app: &App,
         home: &EnvironmentId,
+        session: u64,
         sound: Vec<f32>,
         answer: impl FnOnce(&mut App, &mut Tx, String) + Send + 'static,
     ) {
@@ -105,7 +106,13 @@ impl Transcriber {
                     app,
                     sound,
                     &self.options.speech_language,
-                    move |app, tx, result| answer(app, tx, result.unwrap_or_default()),
+                    move |app, tx, result| match result {
+                        Ok(text) => answer(app, tx, text),
+                        Err(why) => {
+                            let message = t3_prefs::t(app, why, &[]);
+                            microphone_lost(app, tx, session, message);
+                        }
+                    },
                 );
             }
             Destination::Environment { environment_id } => {
@@ -164,7 +171,38 @@ fn base64(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::base64;
+    use super::*;
+
+    #[test]
+    fn switching_to_apple_speech_ends_a_live_cloud_session() {
+        let mut app = App::default();
+        let mut tx = Tx::default();
+        let dir = std::env::temp_dir().join(format!("drift-consent-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        t3_prefs::register_in(&mut app, &dir);
+        t3_settings_system::register(&mut app);
+        super::super::register(&mut app);
+        let destination = Destination::Cloud {
+            environment_id: "local".into(),
+            provider: "openai".into(),
+            model: None,
+        };
+        consent::choose(&mut app, &mut tx, Some(destination.clone()));
+        app.get_mut::<Drift>().session = Some(super::super::Session {
+            id: 1,
+            environment: "local".into(),
+            transcriber: Transcriber { destination, options: Default::default(), realtime: true },
+            microphone: None,
+            listener: Default::default(),
+            said: Default::default(),
+            ready: true,
+            saying: false,
+        });
+        consent::choose(&mut app, &mut tx, Some(Destination::Device));
+        assert!(app.get::<Drift>().session.is_none());
+        t3_prefs::flush(&app);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn base64_pads_what_is_left_over() {
