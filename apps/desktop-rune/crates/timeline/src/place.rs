@@ -297,23 +297,34 @@ fn seek_item(app: &mut App, tx: &mut Tx, thread: &ThreadRef, item: Arc<str>) {
     }
 }
 
-/// Match in reading order. The surrounding words distinguish repeated phrases even
-/// when another client renders list markers or paragraph breaks differently.
-fn occurrence(plain: &str, quote: &t3_core::citation::Citation) -> Option<usize> {
-    let plain = plain.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut offset = 0;
-    let mut last = 0;
-    t3_thread_find::ranges(&plain, quote.text.trim())
+/// Offsets drift when a reply changes. Like the web client, require unique context
+/// for repeated words and fall back to the message when the match is ambiguous.
+fn occurrence<'a>(plain: &'a str, quote: &t3_core::citation::Citation) -> Option<(&'a str, usize)> {
+    let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = flat(&quote.text);
+    let mut hits = t3_thread_find::ranges(plain, &text)
         .into_iter()
-        .enumerate()
-        .min_by_key(|(_, hit)| {
-            offset += plain[last..hit.start].encode_utf16().count();
-            last = hit.start;
-            let context = usize::from(!plain[..hit.start].ends_with(&quote.prefix))
-                + usize::from(!plain[hit.end..].starts_with(&quote.suffix));
-            (context, offset.abs_diff(quote.start))
-        })
-        .map(|(index, _)| index)
+        .filter(|hit| flat(&plain[hit.clone()]) == text);
+    let first = hits.next()?;
+    let hit = if let Some(second) = hits.next() {
+        let normalized = flat(plain);
+        let mut matches = normalized.match_indices(&text).enumerate().filter(|(_, (at, _))| {
+            normalized[..*at].ends_with(&quote.prefix)
+                && normalized[*at + text.len()..].starts_with(&quote.suffix)
+        });
+        let (index, _) = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        [first, second].into_iter().chain(hits).nth(index)?
+    } else {
+        first
+    };
+    // Markdown highlights are exact and block-local. Use the actual spacing from
+    // the source and anchor a multi-paragraph quote on its first line.
+    let words = plain[hit.clone()].lines().next()?.trim_end();
+    let index = plain[..hit.start].matches(words).count();
+    Some((words, index))
 }
 
 fn land_on(app: &mut App, tx: &mut Tx, thread: &ThreadRef, row: Key, item: &str) {
@@ -323,8 +334,8 @@ fn land_on(app: &mut App, tx: &mut Tx, thread: &ThreadRef, row: Key, item: &str)
     let citation = pane.get_mut::<Timeline>(app).citation.take();
     let passage = citation.and_then(|quote| {
         let source = app.get::<Store>().detail(thread)?.item(item)?.text()?;
-        let query = quote.text.trim();
-        let index = occurrence(&t3_markdown::plain_text(source), &quote)?;
+        let plain = t3_markdown::plain_text(source);
+        let (query, index) = occurrence(&plain, &quote)?;
         Some((Arc::from(item), t3_thread_find::Marks::passage(app, query.into(), index)))
     });
     let quoted = passage.is_some();
@@ -429,14 +440,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn jump_uses_visible_words_and_utf16_offsets_to_distinguish_repeated_text() {
+    fn jump_uses_unique_context_even_when_the_old_offset_points_elsewhere() {
         let link =
             "[Assistant quote](t3-citation://v1/a/t/msg?text=run&start=8&end=11&prefix=&suffix=)";
         let mut quote = t3_core::citation::Citation::parse(link).unwrap();
-        assert_eq!(occurrence("🌿🌿🌿 run run run", &quote), Some(0));
+        assert_eq!(occurrence("🌿🌿🌿 run run run", &quote), None);
+        assert_eq!(occurrence("RUN 🌿 run", &quote), Some(("run", 0)));
         quote.prefix = "then ".into();
-        assert_eq!(occurrence("run first, then   run again", &quote), Some(1));
+        assert_eq!(occurrence("run first, then   run again", &quote), Some(("run", 1)));
+        assert_eq!(occurrence("then run and then run", &quote), None);
+        assert_eq!(occurrence("go run or run", &quote), None);
         assert_eq!(occurrence("a different answer", &quote), None);
+        quote.text = "🌿  東京".into();
+        assert_eq!(occurrence("🌿 🌿   東京", &quote), Some(("🌿   東京", 0)));
+        assert_eq!(occurrence("🌿 🌿\n\n東京", &quote), Some(("🌿", 1)));
     }
 
     fn rows(keys: impl IntoIterator<Item = usize>) -> Vec<Row> {

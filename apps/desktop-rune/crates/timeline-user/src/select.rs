@@ -244,18 +244,25 @@ fn citation(app: &App, thread: &ThreadRef, start: &Start, selected: &str) -> Opt
     if text.is_empty() {
         return None;
     }
+    // Selection offsets count the original bytes, including repeated spaces.
+    // Locate the selection there before folding whitespace for the link.
     let whole = flat(&plain);
     let paragraph = start
         .passage
         .find(&message.text)
-        .map(|at| flat(&t3_markdown::plain_text(&message.text[..at])).len())
+        .and_then(|at| message.text.get(..at))
+        .map(|before| t3_markdown::plain_text(before).len())
         .unwrap_or_default();
     let hint = paragraph.saturating_add(start.passage.at);
-    let at = whole
-        .match_indices(&text)
+    let hint = plain
+        .match_indices(selected.trim())
         .map(|(at, _)| at)
         .min_by_key(|at| at.abs_diff(hint))
-        .unwrap_or(0);
+        .map(|at| {
+            flat(&plain[..at]).len() + usize::from(plain[..at].ends_with(char::is_whitespace))
+        })
+        .unwrap_or(hint);
+    let at = whole.match_indices(&text).map(|(at, _)| at).min_by_key(|at| at.abs_diff(hint))?;
     let before = &whole[..at];
     let after = whole[at..].strip_prefix(&text).unwrap_or_default();
     let mut prefix: String = before.chars().rev().take(32).collect();
