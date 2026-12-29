@@ -160,6 +160,7 @@ fn hear(app: &mut App, tx: &mut Tx, id: u64, event: Event) {
             (live.chooser, live.menu, live.pointer) = (None, None, None);
             (live.control, live.settled, live.asked_size) = (Control::default(), false, None);
             (live.held, live.overdue) = (Held::default(), false);
+            crate::capture::finish_recording(app, tx);
         }
         Event::Viewport(size) => live.viewport = Some(size),
         Event::Control(control) => {

@@ -154,9 +154,9 @@ pub fn shown(app: &App) -> Option<&WebView> {
     (view.window == web.window).then_some(&view.page)
 }
 
-pub fn stop_recording_input(app: &App, tab: &TabId) {
+pub fn stop_recording_input(app: &App, tab: &TabId, request: TabId) {
     if let Some(view) = browser(app).web.views.get(tab) {
-        view.page.stop_recording_input();
+        view.page.stop_recording_input(request);
     }
 }
 

@@ -22,7 +22,9 @@
         while (field?.shadowRoot?.activeElement) field = field.shadowRoot.activeElement;
         if (!field || field.tagName === "IFRAME" || field.tagName.includes("-") ||
             field.getAttribute("type")?.toLowerCase() === "password" ||
-            field.type === "password" || field.autocomplete === "one-time-code") {
+            field.type === "password" ||
+            /(?:^|\s)(?:one-time-code|current-password|new-password|cc-number|cc-csc)(?:\s|$)/i
+              .test(field.getAttribute("autocomplete"))) {
           delete state.pending.key;
           return;
         }

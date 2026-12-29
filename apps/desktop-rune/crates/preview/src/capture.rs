@@ -1,8 +1,8 @@
 //! Screenshots and recordings from server frames or native page snapshots.
 
-use std::io::{Error, ErrorKind, Read, Result, Write};
+use std::io::{Error, ErrorKind, Result, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -144,7 +144,8 @@ fn reveal_label() -> &'static str {
 /// Recording is optional. A web view supplies PNG snapshots and a stream already has JPEGs.
 pub fn can_record(app: &App) -> bool {
     static FOUND: OnceLock<bool> = OnceLock::new();
-    can_capture(app)
+    (web_tabs::is_drawn(app)
+        || browser(app).live.as_ref().is_some_and(|live| live.drawn && live.settled))
         && *FOUND.get_or_init(|| {
             let name = format!("ffmpeg{}", std::env::consts::EXE_SUFFIX);
             let path = std::env::var_os("PATH").unwrap_or_default();
@@ -182,7 +183,7 @@ pub fn toggle_recording(app: &mut App, tx: &mut Tx) {
     });
     let ask = handle.clone();
     let request = id.clone();
-    let capture = move || {
+    let ask_for_frame = move || {
         if native {
             let request = request.clone();
             ask.update(move |app: &mut App, tx| {
@@ -201,6 +202,23 @@ pub fn toggle_recording(app: &mut App, tx: &mut Tx) {
                 }
             });
         }
+    };
+    ask_for_frame();
+    let mut last_snapshot = None;
+    let mut received = Instant::now();
+    let capture = move |frame: &Arc<[u8]>| {
+        if native {
+            // Even an unchanged page returns a new snapshot. A lost callback must not
+            // leave the encoder repeating the last picture forever.
+            if last_snapshot.as_ref().is_none_or(|last| !Arc::ptr_eq(last, frame)) {
+                last_snapshot = Some(frame.clone());
+                received = Instant::now();
+            } else if received.elapsed() >= Duration::from_secs(5) {
+                return Err(Error::other("The page stopped sending snapshots."));
+            }
+            ask_for_frame();
+        }
+        Ok(())
     };
     std::thread::spawn(move || {
         let done = record(&sink, &path, rate, &stopped, native, &presses, capture);
@@ -265,7 +283,7 @@ pub fn finish_recording(app: &mut App, _: &mut Tx) {
         && recording.native.is_some()
         && (recording.presses.keys || recording.presses.clicks)
     {
-        web_tabs::stop_recording_input(app, &recording.tab);
+        web_tabs::stop_recording_input(app, &recording.tab, recording.id);
     }
 }
 
@@ -282,9 +300,8 @@ fn record(
     stopped: &Receiver<()>,
     native: bool,
     presses: &Presses,
-    capture: impl Fn(),
+    capture: impl FnMut(&Arc<[u8]>) -> Result<()>,
 ) -> std::result::Result<(), Failure> {
-    capture();
     let began = Instant::now();
     while sink.latest().is_none() {
         if began.elapsed() > Duration::from_secs(5)
@@ -304,20 +321,42 @@ fn record(
         "mjpeg"
     };
     let mut encoder = start(sink, path, rate, codec).map_err(Failure::Start)?;
-    let written = feed(&mut encoder, sink, rate, stopped, presses, capture);
-    drop(encoder.stdin.take());
-    let mut why = String::new();
-    if let Some(mut errors) = encoder.stderr.take() {
-        let _ = errors.read_to_string(&mut why);
+    let input = encoder.stdin.take().expect("piped ffmpeg input");
+    let (progress, updates) = std::sync::mpsc::sync_channel(1);
+    let result = std::thread::scope(|scope| {
+        // A blocked pipe cannot observe the stop signal. Reap an encoder that stops
+        // accepting frames or never finishes after EOF.
+        let watcher = scope.spawn(move || supervise(encoder, updates, Duration::from_secs(10)));
+        let written = feed(input, sink, rate, stopped, presses, capture, progress);
+        let exit = watcher.join().expect("encoder watcher");
+        exit.and(written)
+    });
+    if result.is_err() {
+        let _ = std::fs::remove_file(path);
     }
-    let status = encoder.wait().map_err(Failure::Stop)?;
-    if status.success() && written.is_ok() {
-        return Ok(());
+    result.map_err(Failure::Stop)
+}
+
+fn supervise(mut encoder: Child, updates: Receiver<()>, limit: Duration) -> Result<()> {
+    let until = loop {
+        match updates.recv_timeout(limit) {
+            Ok(()) => continue,
+            Err(RecvTimeoutError::Timeout) => break Instant::now(),
+            Err(RecvTimeoutError::Disconnected) => break Instant::now() + limit,
+        }
+    };
+    loop {
+        match encoder.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(_)) => return Err(Error::other("FFmpeg stopped early.")),
+            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(50)),
+            _ => {
+                let _ = encoder.kill();
+                let _ = encoder.wait();
+                return Err(Error::other("FFmpeg stopped responding."));
+            }
+        }
     }
-    let _ = std::fs::remove_file(path);
-    written.map_err(Failure::Stop)?;
-    let why = why.lines().last().unwrap_or("ffmpeg stopped early").to_owned();
-    Err(Failure::Stop(Error::other(why)))
 }
 
 fn start(sink: &FrameSink, path: &Path, rate: u32, codec: &str) -> Result<Child> {
@@ -338,28 +377,28 @@ fn start(sink: &FrameSink, path: &Path, rate: u32, codec: &str) -> Result<Child>
         .arg(path)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::null())
         .spawn()
 }
 
 /// Writes the newest frame at a steady rate. When the encoder falls behind, frames repeat so the
 /// video keeps real time.
 fn feed(
-    encoder: &mut Child,
+    mut input: ChildStdin,
     sink: &FrameSink,
     rate: u32,
     stopped: &Receiver<()>,
     presses: &Presses,
-    capture: impl Fn(),
+    mut capture: impl FnMut(&Arc<[u8]>) -> Result<()>,
+    progress: std::sync::mpsc::SyncSender<()>,
 ) -> Result<()> {
-    let input = encoder.stdin.as_mut().ok_or(ErrorKind::BrokenPipe)?;
     let mut font = if presses.keys { rune::text::SystemTextEngine::new() } else { None };
     let began = Instant::now();
     let mut written = 0u32;
     loop {
         let due = (began.elapsed().as_secs_f64() * f64::from(rate)) as u32 + 1;
         if let Some(frame) = sink.latest() {
-            capture();
+            capture(&frame)?;
             if presses.keys || presses.clicks {
                 // PAM carries its own dimensions, so resizing during a recording still works.
                 let (width, height, mut rgba) = frames::decode(frame).map_err(Error::other)?;
@@ -377,6 +416,7 @@ fn feed(
                 }
             }
         }
+        let _ = progress.try_send(());
         written = due;
         let next = began + Duration::from_secs_f64(f64::from(due) / f64::from(rate));
         match stopped.recv_timeout(next.saturating_duration_since(Instant::now())) {
@@ -391,6 +431,18 @@ mod tests {
     use super::*;
     use crate::sessions::Session;
     use crate::state::Browser;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stalled_encoder_is_reaped_even_while_the_writer_is_stuck() {
+        let mut encoder =
+            std::process::Command::new("sleep").arg("30").stdin(Stdio::piped()).spawn().unwrap();
+        let mut input = encoder.stdin.take().unwrap();
+        let (_writer, updates) = channel();
+        let error = supervise(encoder, updates, Duration::from_millis(50)).unwrap_err();
+        assert_eq!(error.to_string(), "FFmpeg stopped responding.");
+        assert_eq!(input.write_all(b"frame").unwrap_err().kind(), ErrorKind::BrokenPipe);
+    }
 
     #[test]
     fn native_frames_stay_with_the_recording_and_switching_tabs_stops_it() {

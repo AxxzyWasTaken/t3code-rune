@@ -332,8 +332,15 @@ impl WebView {
         self.page.evaluate(request, &format!("{script}({id}, {keys}, {clicks})"));
     }
 
-    pub fn stop_recording_input(&self) {
-        self.page.run("window.__t3RecordingInput?.stop()");
+    pub fn stop_recording_input(&self, request: Arc<str>) {
+        // Use the same script context as recording_input. On Windows run() is for framed pages.
+        let id = json!(request);
+        self.page.evaluate(
+            request,
+            &format!(
+                "if (window.__t3RecordingInput?.id === {id}) window.__t3RecordingInput.stop()"
+            ),
+        );
     }
 
     /// Finds the element at a point, in the page's own pixels. Answers with [`Event::Picked`].
