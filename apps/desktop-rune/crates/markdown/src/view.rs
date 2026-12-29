@@ -131,7 +131,7 @@ fn find_thread(
 
 pub enum Source<'a> {
     Message,
-    File(&'a str),
+    File { folder: &'a str, dialog: bool },
     Page(&'a Page<'a>),
     Preview(&'a Page<'a>),
 }
@@ -146,7 +146,7 @@ pub fn draw(
     marks: Option<&Marks>,
 ) -> El {
     let folder = match origin {
-        Source::File(folder) => Some(folder),
+        Source::File { folder, .. } => Some(folder),
         _ => None,
     };
     let page = match origin {
@@ -198,7 +198,7 @@ pub fn draw(
         key: key.into(),
         colors: app.colors,
         thread: thread.cloned(),
-        message: matches!(origin, Source::Message),
+        message: matches!(origin, Source::Message | Source::File { dialog: true, .. }),
         choices,
         media: state.media.clone(),
         picture_prefix,

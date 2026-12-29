@@ -19,6 +19,14 @@ pub struct NewTab {
 /// Another page is open over the main one, or none is any more.
 pub struct ModalChanged(pub Option<Route>);
 
+/// Follows a file link from chat using the current file link preference.
+#[derive(Clone)]
+pub struct OpenFileLink {
+    pub thread: ThreadRef,
+    pub path: String,
+    pub line: Option<u32>,
+}
+
 /// Shows something in the right panel, opening the panel if it is closed.
 pub struct OpenPanel {
     pub thread: ThreadRef,

@@ -345,8 +345,7 @@ pub(crate) fn paste(
 /// The file a chip names, when it names one.
 pub(crate) fn open_chip(app: &mut App, tx: &mut Tx, thread: &ThreadRef, source: &str) -> bool {
     let Some(path) = tokens::file_path(source) else { return false };
-    let panel = intent::Panel::File { path, line: None };
-    app.emit(tx, intent::OpenPanel { thread: thread.clone(), panel });
+    app.emit(tx, intent::OpenFileLink { thread: thread.clone(), path, line: None });
     true
 }
 

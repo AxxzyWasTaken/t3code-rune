@@ -158,7 +158,7 @@ fn page(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: FileKey, dialog: b
     let content = match file {
         Some(file) => {
             editor::settle_reveal(app, cx, &key, file);
-            body(app, cx, &key, file)
+            body(app, cx, &key, file, dialog)
         }
         None => states::loading(app),
     };
@@ -201,12 +201,12 @@ fn page(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: FileKey, dialog: b
     )
 }
 
-fn body(app: &App, cx: &mut Cx<App>, key: &FileKey, file: &OpenFile) -> El {
+fn body(app: &App, cx: &mut Cx<App>, key: &FileKey, file: &OpenFile, dialog: bool) -> El {
     match &file.content {
         Content::Loading => states::loading(app),
         Content::Failed(failed) => states::failed(app, key, failed),
         Content::Text(text) if actions::is_rendered(app, key, file) => {
-            rendered(app, cx, key, file, text)
+            rendered(app, cx, key, file, text, dialog)
         }
         Content::Text(text) => editor::view(app, cx, key, file, text),
         Content::Large(large) => large::page(app, key, large),
@@ -222,7 +222,14 @@ fn body(app: &App, cx: &mut Cx<App>, key: &FileKey, file: &OpenFile) -> El {
     }
 }
 
-fn rendered(app: &App, cx: &mut Cx<App>, key: &FileKey, file: &OpenFile, text: &TextFile) -> El {
+fn rendered(
+    app: &App,
+    cx: &mut Cx<App>,
+    key: &FileKey,
+    file: &OpenFile,
+    text: &TextFile,
+    dialog: bool,
+) -> El {
     let scroll = format!("{}:rendered:scroll", key.id());
     let width = 760.0;
     if let Some(page) = &text.page {
@@ -245,7 +252,7 @@ fn rendered(app: &App, cx: &mut Cx<App>, key: &FileKey, file: &OpenFile, text: &
     let folder = path.rfind(['/', '\\']).map_or("", |at| &path[..at]);
     // An attachment lies in no folder, so its links to files lead nowhere.
     let thread = key.attachment.is_none().then_some(&file.thread);
-    let page = t3_markdown::document(app, cx, &id, source, thread, folder);
+    let page = t3_markdown::document(app, cx, &id, source, thread, folder, dialog);
     document(scroll, el().w_full().max_w(width).child(page))
 }
 
