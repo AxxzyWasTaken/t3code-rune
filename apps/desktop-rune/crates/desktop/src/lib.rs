@@ -24,7 +24,9 @@ use t3_core::{App, activity};
 pub use links::{AppLink, app_id, link_prompt, show_thread, shows_as_written, take_pairing_link};
 pub use menu::keep_from_menu;
 pub use shortcut::{GlobalShortcut, listen as listen_everywhere};
-pub use snapshot::{capture_window, set_snapshot_target, snapshot_available, snapshot_problem};
+pub use snapshot::{
+    capture_window, set_snapshot_target, snapshot_available, snapshot_keys, snapshot_problem,
+};
 pub use sound::{Sound, play as play_sound};
 #[doc(hidden)]
 pub use updates::pretend as pretend_update;
