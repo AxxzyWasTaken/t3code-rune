@@ -4,7 +4,7 @@ mod delegate;
 mod panels;
 mod view;
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
@@ -395,8 +395,17 @@ impl Drop for Page {
     }
 }
 
+/// WebKit forgets a named world, and all its scripts stored, once nobody holds it. A browser page has
+/// no script or handler that does, so keep it here for state to last between two calls.
 fn our_world(mtm: MainThreadMarker) -> Retained<WKContentWorld> {
-    unsafe { WKContentWorld::worldWithName(ns_string!("t3"), mtm) }
+    thread_local! {
+        static WORLD: OnceCell<Retained<WKContentWorld>> = const { OnceCell::new() };
+    }
+    WORLD.with(|world| {
+        // SAFETY: plain call, on the main thread.
+        let make = || unsafe { WKContentWorld::worldWithName(ns_string!("t3"), mtm) };
+        world.get_or_init(make).clone()
+    })
 }
 
 fn configuration(
