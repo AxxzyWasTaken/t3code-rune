@@ -19,6 +19,12 @@ pub struct NewTab {
 /// Another page is open over the main one, or none is any more.
 pub struct ModalChanged(pub Option<Route>);
 
+/// Runs a command from a reply in that thread's terminal.
+pub struct RunShellCommand {
+    pub thread: ThreadRef,
+    pub command: String,
+}
+
 /// Shows something in the right panel, opening the panel if it is closed.
 pub struct OpenPanel {
     pub thread: ThreadRef,

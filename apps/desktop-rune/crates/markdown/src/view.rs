@@ -45,6 +45,7 @@ pub struct Look {
     pub key: Rc<str>,
     pub colors: Colors,
     pub thread: Option<ThreadRef>,
+    pub can_run: bool,
     pub choices: Rc<Choices>,
     pub media: Rc<Media>,
     picture_prefix: String,
@@ -57,6 +58,7 @@ pub struct Look {
 
 #[derive(Hash)]
 pub struct Words {
+    pub run: String,
     pub wrap: String,
     pub unwrap: String,
     pub copy: String,
@@ -73,6 +75,7 @@ pub struct Words {
 impl Words {
     fn new(app: &App) -> Self {
         Self {
+            run: t!(app, "Run in terminal"),
             wrap: t!(app, "Wrap lines"),
             unwrap: t!(app, "Disable line wrap"),
             copy: t!(app, "Copy code"),
@@ -130,6 +133,7 @@ fn find_thread(
 
 pub enum Source<'a> {
     Message,
+    Reply,
     File(&'a str),
     Page(&'a Page<'a>),
     Preview(&'a Page<'a>),
@@ -192,11 +196,22 @@ pub fn draw(
     let choices = Rc::clone(state.choices(key));
     let arrived = state.media.arrived.get();
     let words = Words::new(app);
-    let version = hash((message.id, choices.revision, prefs.word_wrap, arrived, &words, page));
+    let can_run = matches!(origin, Source::Reply) && !streaming;
+    let version = hash((
+        message.id,
+        choices.revision,
+        prefs.word_wrap,
+        arrived,
+        &words,
+        page,
+        can_run,
+        thread,
+    ));
     let look = Look {
         key: key.into(),
         colors: app.colors,
         thread: thread.cloned(),
+        can_run,
         choices,
         media: state.media.clone(),
         picture_prefix,
@@ -332,9 +347,10 @@ impl Painter<'_> {
         let source = StreamSourceKey::new(self.source(number), piece.epoch, words.len());
         let look = self.look.clone();
         let fences = piece.fences.clone();
+        let shells = piece.shells.clone();
         let markdown = Markdown::for_stream(source).code_frame(move |card, frame| {
             let title = document::title(&fences, frame.index, frame.language, frame.source);
-            code::code(&look, number, title, card, frame)
+            code::code(&look, number, title, card, frame, shells.contains(&frame.index))
         });
         self.wire(markdown.streaming(growing), number)
             .highlights(found)
@@ -569,7 +585,7 @@ impl Painter<'_> {
             let markdown = Markdown::new(words.as_str())
                 .highlights(self.found(words))
                 .streaming(self.streaming)
-                .code_frame(move |card, frame| code::code(&look, number, None, card, frame));
+                .code_frame(move |card, frame| code::code(&look, number, None, card, frame, false));
             let body = self.wire(markdown, number).style(style.clone()).build(&self.app.kit);
             let mark = text(format!("{}.", index + 1)).font(NOTE).color(c.text_muted);
             section = section.child(

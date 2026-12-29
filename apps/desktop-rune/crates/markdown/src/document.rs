@@ -33,6 +33,8 @@ pub struct Piece {
     /// Changes whenever `text` did anything but grow.
     pub epoch: u64,
     pub fences: Rc<Vec<Fence>>,
+    /// Only real Markdown fences, never a converted HTML pre block.
+    pub shells: Vec<usize>,
     fence_count: usize,
     /// How much of `text` came from finished lines.
     settled: usize,
@@ -623,6 +625,9 @@ impl Doc {
         let titled = title.is_some();
         let piece = self.piece();
         let index = piece.fence_count;
+        if crate::code::shell(&language) {
+            piece.shells.push(index);
+        }
         if !is_diff {
             piece.fence_count += 1;
         }

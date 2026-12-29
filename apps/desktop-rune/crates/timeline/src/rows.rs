@@ -224,7 +224,7 @@ fn assistant(
         let streaming = item.is_streaming();
         let marks = t3_thread_find::marks(app, thread, &item.id);
         let (words, marks) = (&message.text, marks.as_ref());
-        t3_markdown::searched(app, cx, &item.id, words, streaming, Some(thread), marks)
+        t3_markdown::reply(app, cx, &item.id, words, streaming, thread, marks)
     };
     let below = if has_footer {
         Some(footer(app, thread, row, item, footer::Shown::OnHover))

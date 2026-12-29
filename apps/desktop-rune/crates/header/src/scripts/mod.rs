@@ -31,6 +31,9 @@ pub struct Scripts {
 
 pub fn register(app: &mut App) {
     editor::register(app);
+    app.on::<t3_core::intent::RunShellCommand>(|app, tx, wanted| {
+        run::launch(app, tx, &wanted.thread, &wanted.command, None);
+    });
     app.on::<keys::RunScript>(|app, tx, wanted| {
         let Some(thread) = current(app).cloned() else { return };
         if thread.environment != wanted.environment {

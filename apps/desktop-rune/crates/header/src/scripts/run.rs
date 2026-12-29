@@ -18,6 +18,17 @@ pub fn is_running(app: &App, thread: &ThreadRef, script: &Id) -> bool {
 }
 
 pub fn run(app: &mut App, tx: &mut Tx, thread: &ThreadRef, script: &ProjectScript) {
+    launch(app, tx, thread, &script.command, Some(script));
+}
+
+/// A command from chat uses the same terminal, but never replaces the last project script.
+pub(super) fn launch(
+    app: &mut App,
+    tx: &mut Tx,
+    thread: &ThreadRef,
+    command: &str,
+    script: Option<&ProjectScript>,
+) {
     let Some((found, project)) = thread_and_project(app, thread) else { return };
     let cwd = folder(found, project);
     let mut variables = json!({ "T3CODE_PROJECT_ROOT": project.workspace_root });
@@ -25,12 +36,14 @@ pub fn run(app: &mut App, tx: &mut Tx, thread: &ThreadRef, script: &ProjectScrip
         variables["T3CODE_WORKTREE_PATH"] = json!(worktree);
     }
     let (worktree, project) = (found.worktree_path.clone(), project.id.clone());
-    let ends_with_thread = script.stop_on_settle == Some(true);
+    let ends_with_thread = script.is_some_and(|script| script.stop_on_settle == Some(true));
 
     let terminal = t3_terminal::script_terminal(app, thread, ends_with_thread);
-    let ran_in = &mut app.get_mut::<Header>().scripts.ran_in;
-    ran_in.insert((thread.clone(), script.id.clone()), terminal.clone());
-    ui_state::set(app, &last_run_key(&project), &script.id.to_string());
+    if let Some(script) = script {
+        let ran_in = &mut app.get_mut::<Header>().scripts.ran_in;
+        ran_in.insert((thread.clone(), script.id.clone()), terminal.clone());
+        ui_state::set(app, &last_run_key(&project), &script.id.to_string());
+    }
     tx.animated();
 
     let mut open = json!({
@@ -45,21 +58,29 @@ pub fn run(app: &mut App, tx: &mut Tx, thread: &ThreadRef, script: &ProjectScrip
     if ends_with_thread {
         open["stopOnSettle"] = json!(true);
     }
-    // The space keeps the command out of the shell's history.
-    let typed = format!(" {}\r", script.command.replace("\r\n", "\r").replace('\n', "\r"));
+    // Only project scripts get a leading space to keep them out of shell history.
+    let typed = if script.is_some() {
+        format!(" {}\r", command.replace("\r\n", "\r").replace('\n', "\r"))
+    } else {
+        format!("{command}\r")
+    };
     let write = json!({ "threadId": thread.thread, "terminalId": terminal, "data": typed });
-    let (thread, script) = (thread.clone(), script.clone());
+    let thread = thread.clone();
+    let name =
+        script.map(|it| it.name.clone()).unwrap_or_else(|| t3_prefs::t!(app, "Chat code block"));
+    let preview = script
+        .filter(|it| it.auto_open_preview == Some(true))
+        .and_then(|it| it.preview_url.clone());
     app.call(&thread.environment.clone(), "terminal.open", open, move |app, tx, opened| {
         if let Err(error) = opened {
-            return failed(app, tx, &script, error.to_string());
+            return failed(app, tx, &name, error.to_string());
         }
         let panel = Panel::Terminal { terminal: Some(terminal) };
         app.emit(tx, OpenPanel { thread: thread.clone(), panel });
         app.call(&thread.environment.clone(), "terminal.write", write, move |app, tx, written| {
             if let Err(error) = written {
-                return failed(app, tx, &script, error.to_string());
+                return failed(app, tx, &name, error.to_string());
             }
-            let preview = script.preview_url.filter(|_| script.auto_open_preview == Some(true));
             if let Some(url) = preview {
                 app.emit(tx, OpenPanel { thread, panel: Panel::Browser { url: Some(url) } });
             }
@@ -67,7 +88,7 @@ pub fn run(app: &mut App, tx: &mut Tx, thread: &ThreadRef, script: &ProjectScrip
     });
 }
 
-fn failed(app: &mut App, tx: &mut Tx, script: &ProjectScript, why: String) {
-    let title = t3_prefs::t!(app, "Failed to run script \"{name}\".", name = script.name.clone());
+fn failed(app: &mut App, tx: &mut Tx, name: &str, why: String) {
+    let title = t3_prefs::t!(app, "Failed to run script \"{name}\".", name = name);
     toast(app, tx, Toast::error(title).description(why));
 }
