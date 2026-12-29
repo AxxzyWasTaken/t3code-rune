@@ -204,7 +204,10 @@ fn jump_buttons_follow_the_end_and_the_waiting_card() {
         settle(&mut rt);
         assert!(rt.find_by_role("button", "Needs your OK · Merge #218").is_ok());
         assert!(rt.find("scroll-to-end").is_some());
-        rt.click(jump);
+        let (x, y) = rt.find(jump).unwrap();
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
         settle(&mut rt);
         assert!(rt.find(jump).is_none(), "{jump}");
         assert!(!rt.find_all_by_role("button", "Do it").is_empty());
