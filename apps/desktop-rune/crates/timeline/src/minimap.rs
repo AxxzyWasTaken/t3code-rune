@@ -1,6 +1,7 @@
 //! A rail in the left margin with a mark for each of the person's messages: shows which are on
 //! screen, previews the one under the pointer and jumps to it.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::{Range, RangeInclusive};
 
 use rune::{Color, Cx, El, Live, PointerEvent, Tx, col, el, text};
@@ -144,7 +145,10 @@ pub fn sync_visible(
         let pointed_mark = pointed.map(|turn| mark_of(turn, turns, rail.marks));
         let seen = seen(laid, &timeline.visible, rail.marks);
         for (at, live) in marks_live.iter().enumerate() {
-            live.set(mark_color(&app.colors, pointed_mark, &seen, at));
+            let color = mark_color(&app.colors, pointed_mark, &seen, at);
+            if live.get() != color {
+                live.set(color);
+            }
         }
     }
     if persistent {
@@ -181,7 +185,6 @@ pub fn minimap(
     let seen = seen(laid, &timeline.visible, marks);
     // A narrow window has no room beside the conversation, so the marks show under the pointer.
     let shown = persistent || pointed.is_some();
-    let mut mark_els = Vec::new();
     if shown {
         let mut live_marks = timeline.minimap_marks.borrow_mut();
         if live_marks.len() > marks {
@@ -191,21 +194,11 @@ pub fn minimap(
             let at = live_marks.len();
             live_marks.push(Live::new(mark_color(c, pointed_mark, &seen, at)));
         }
-        mark_els.reserve(marks);
         for (at, live) in live_marks.iter().enumerate() {
-            let distance = pointed_mark.map_or(3, |pointed| pointed.abs_diff(at));
-            let scale = [1.0, 0.667, 0.417, 0.333][distance.min(3)];
             let color = mark_color(c, pointed_mark, &seen, at);
-            live.set(color);
-            let y = at as f32 / (marks - 1) as f32 * height - 1.0;
-            mark_els.push(
-                el().key(format!("mark-{at}"))
-                    .absolute(0.0, y)
-                    .size(MARK * scale, 2.0)
-                    .radius(1.0)
-                    .live_fill(live)
-                    .animate_layout(),
-            );
+            if live.get() != color {
+                live.set(color);
+            }
         }
     } else {
         timeline.minimap_marks.borrow_mut().clear();
@@ -233,11 +226,36 @@ pub fn minimap(
                 place::jump_to_turn(app, tx, pane, turn);
             }
         });
-    let paint = el()
-        .absolute(if persistent { left } else { 8.0 }, top)
-        .size(MARK, height)
-        .inert()
-        .children(mark_els);
+    let paint_left = if persistent { left } else { 8.0 };
+    let mut paint_hasher = DefaultHasher::new();
+    (shown, marks, pointed_mark, paint_left.to_bits(), top.to_bits(), height.to_bits())
+        .hash(&mut paint_hasher);
+    let paint_version = paint_hasher.finish();
+    let paint_id = match pane {
+        ChatPane::Main => "minimap-marks-main",
+        ChatPane::Side => "minimap-marks-side",
+    };
+    let paint = rune::memo(paint_id, paint_version, || {
+        let mut mark_els = Vec::new();
+        if shown {
+            let live_marks = timeline.minimap_marks.borrow();
+            mark_els.reserve(marks);
+            for (at, live) in live_marks.iter().enumerate() {
+                let distance = pointed_mark.map_or(3, |pointed| pointed.abs_diff(at));
+                let scale = [1.0, 0.667, 0.417, 0.333][distance.min(3)];
+                let y = at as f32 / (marks - 1) as f32 * height - 1.0;
+                mark_els.push(
+                    el().key(format!("mark-{at}"))
+                        .absolute(0.0, y)
+                        .size(MARK * scale, 2.0)
+                        .radius(1.0)
+                        .live_fill(live)
+                        .animate_layout(),
+                );
+            }
+        }
+        el().absolute(paint_left, top).size(MARK, height).inert().children(mark_els)
+    });
     let button = |step, icon, label: &str, y: f32| {
         let button = Button::icon(icon, t(app, label, &[]))
             .key(label)
