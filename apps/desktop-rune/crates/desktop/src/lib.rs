@@ -39,6 +39,12 @@ pub use window::{
 /// One of the app's windows came to the front.
 pub struct WindowFocused;
 
+/// A window lost keyboard focus, including when another app window took it.
+pub struct WindowBlurred;
+
+/// The modifier keys held in this window changed.
+pub struct ModifiersChanged(pub Mods);
+
 /// The main window closed, possibly leaving the app running.
 pub struct WindowClosed;
 
@@ -133,6 +139,7 @@ fn on_key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn on_modifiers(app: &mut App, mods: Mods, tx: &mut Tx) {
+    app.emit(tx, ModifiersChanged(mods));
     quit::on_modifiers(app, mods, tx);
     menu::on_modifiers(app, mods, tx);
 }
@@ -151,6 +158,9 @@ pub fn configure_window(app: &App, spec: SharedWindowSpec<App>) -> SharedWindowS
 }
 
 fn on_focus(app: &mut App, focused: bool, tx: &mut Tx) {
+    if !focused {
+        app.emit(tx, WindowBlurred);
+    }
     // Going from one window to another can report the new focus before the lost one.
     if !focused && !app.is_front() {
         return;

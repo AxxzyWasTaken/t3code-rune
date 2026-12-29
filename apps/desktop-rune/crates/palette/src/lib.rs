@@ -17,6 +17,7 @@ mod pages;
 mod paths;
 mod ports;
 mod rank;
+mod recent;
 mod row_view;
 mod search;
 mod snoozes;
@@ -44,6 +45,7 @@ pub fn register(app: &mut App) {
     app.fill(Slot::Overlay("palette"), view::view);
     app.on_key = Some(keys::on_key);
     link::register(app);
+    recent::register(app);
 
     app.command("commandPalette.toggle", |app, tx| state::toggle(app, tx, Page::Root));
     app.command("filePicker.toggle", |app, tx| state::toggle(app, tx, Page::Files));
