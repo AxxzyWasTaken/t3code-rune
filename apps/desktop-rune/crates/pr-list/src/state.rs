@@ -79,6 +79,8 @@ pub struct PrList {
     pub shown: usize,
 
     pub tabs: crate::tabs::Tabs,
+    /// Invalidates a number lookup when a newer click takes over.
+    pub link_turn: u64,
     /// The row the arrow keys are on.
     pub at: Option<String>,
     pub maximized: bool,
@@ -125,6 +127,7 @@ impl PrList {
             revision: 0,
             shown: 0,
             tabs: crate::tabs::Tabs::default(),
+            link_turn: 0,
             at: None,
             maximized: false,
             detail_width: ui_state::get(app, prefs::WIDTH).unwrap_or(DETAIL_WIDTH),

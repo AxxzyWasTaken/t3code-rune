@@ -5201,6 +5201,7 @@ dependencies = [
  "serde_json",
  "t3-core",
  "t3-images",
+ "t3-markdown",
  "t3-pr-code",
  "t3-pr-detail",
  "t3-prefs",

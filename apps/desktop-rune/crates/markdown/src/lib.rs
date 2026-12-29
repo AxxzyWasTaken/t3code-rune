@@ -23,7 +23,7 @@ mod table;
 mod view;
 
 pub use attached::{Video, VideoPlayer};
-pub use links::push_address;
+pub use links::{bare_issue, push_address};
 pub use media::{ImagePreview, OpenUpload, written_out};
 pub use open::link_menu;
 pub use page::Page;
@@ -36,6 +36,9 @@ use t3_core::intent::{Connected, Navigate, OpenPanel, PanelRevision};
 use t3_core::{App, Route, Slot, ThreadRef};
 use t3_thread_find::Marks;
 use view::Source;
+
+/// Lets the Pull requests page handle links in its description and comments without a thread.
+pub struct PullRequestPage(pub fn(&mut App, &mut Tx, &str) -> bool);
 
 pub fn register(app: &mut App) {
     let state = State::new(app);

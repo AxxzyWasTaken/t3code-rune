@@ -56,7 +56,17 @@ fn external_click(tx: &Tx) -> bool {
 
 pub fn web(app: &mut App, tx: &mut Tx, thread: Option<&ThreadRef>, url: &str) {
     PanelRevision::advance(app);
-    let Some(thread) = thread else { return t3_ui::open_link(app, tx, url) };
+    let Some(thread) = thread else {
+        if tx.mods() == rune::Mods::NONE
+            && tx.button() != rune::PointerButton::Middle
+            && settings(app).pull_request_links_open_in_app
+            && let Some(&crate::PullRequestPage(open)) = app.try_get()
+            && open(app, tx, url)
+        {
+            return;
+        }
+        return t3_ui::open_link(app, tx, url);
+    };
     if let Some(panel) = links::workflow_run(url) {
         return show(app, tx, thread, panel);
     }
