@@ -152,7 +152,7 @@ fn page(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: FileKey) -> El {
         return page.child(states::failure(app, &key, message, false));
     }
     let is_folder = file.is_some_and(|file| {
-        matches!(file.content, Content::ProjectFolder | Content::HostFolder(_))
+        matches!(file.content, Content::ProjectFolder(_) | Content::HostFolder { .. })
     });
     let content = match file {
         Some(file) => {
@@ -207,11 +207,11 @@ fn page(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: FileKey) -> El {
 
 fn body(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: &FileKey, file: &OpenFile) -> El {
     match &file.content {
-        Content::ProjectFolder => {
-            let path = if key.is_host() { "" } else { &key.path };
-            t3_files::folder(app, thread, path)
+        Content::ProjectFolder(path) => t3_files::folder(app, thread, path),
+        Content::HostFolder { root, list } => {
+            let folder = FileKey { path: root.clone(), ..key.clone() };
+            list.view(app, thread, &folder, file)
         }
-        Content::HostFolder(folder) => folder.view(app, thread, key, file),
         Content::Loading => states::loading(app),
         Content::Failed(failed) => states::failed(app, key, failed),
         Content::Text(text) if actions::is_rendered(app, key, file) => {

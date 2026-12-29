@@ -120,6 +120,7 @@ impl HostFolder {
         let mut read = serde_json::from_value::<Entries>(value).ok()?;
         read.entries.retain(|entry| {
             !matches!(entry.path.as_str(), "." | "..")
+                && !entry.path.contains('\0')
                 && !entry.path.contains('\\')
                 && !crate::kind::is_host_path(&entry.path)
         });
@@ -127,7 +128,7 @@ impl HostFolder {
     }
 
     pub fn view(&self, app: &App, thread: &ThreadRef, key: &FileKey, file: &OpenFile) -> El {
-        let path = trail(app, key, Some(file));
+        let path = trail(app, thread, key, Some(file));
         let header = row().w_full().h(39.0).px(8.0).items_center().child(path);
         let mut page = col().w_full().h_full().child(header).child(t3_ui::separator(app));
         if self.entries.is_empty() {
@@ -233,7 +234,7 @@ pub fn view(
 ) -> El {
     let place = match &key.attachment {
         Some(attached) => attachment::title(app, attached),
-        None => trail(app, key, file),
+        None => trail(app, thread, key, file),
     };
     let tree = (!key.is_host()).then(|| explorer::button(app, cx, thread));
     let buttons = row().gap(2.0).children(actions::buttons(app, thread, key, file)).children(tree);
@@ -244,13 +245,13 @@ pub fn view(
 }
 
 /// The way to the file, folder by folder.
-fn trail(app: &App, key: &FileKey, file: Option<&OpenFile>) -> El {
+fn trail(app: &App, thread: &ThreadRef, key: &FileKey, file: Option<&OpenFile>) -> El {
     let project = (!key.is_host()).then(|| project_name(app, key, file));
     let crumbs = crumbs(&key.path, project.as_deref());
     let last = crumbs.len().saturating_sub(1);
     let mut strip = row().h_full().items_center();
     for (at, (label, path)) in crumbs.iter().enumerate() {
-        strip = strip.child(crumb(app, key, file, label, path, at == last));
+        strip = strip.child(crumb(app, thread, key, file, label, path, at == last));
         if at < last {
             strip = strip.child(between(app, key, project.as_deref(), at, label, path));
         }
@@ -269,6 +270,7 @@ fn trail(app: &App, key: &FileKey, file: Option<&OpenFile>) -> El {
 
 fn crumb(
     app: &App,
+    thread: &ThreadRef,
     key: &FileKey,
     file: Option<&OpenFile>,
     label: &str,
@@ -291,8 +293,10 @@ fn crumb(
         return crumb.child(name.font(font::SMALL_MEDIUM).color(c.text)).children(end);
     }
     let name = name.font(font::SMALL).color(c.text_muted);
-    let Some(file) = file else { return crumb.child(name) };
-    let thread = file.thread.clone();
+    if file.is_none() {
+        return crumb.child(name);
+    }
+    let thread = thread.clone();
     let panel = if key.is_host() {
         Panel::File { path: path.to_owned(), line: None }
     } else {
@@ -479,6 +483,7 @@ mod tests {
             {"path":"docs","kind":"directory"},
             {"path":"docs/notes.txt","kind":"file"},
             {"path":"../elsewhere","kind":"file"},
+            {"path":"bad\0file","kind":"file"},
             {"path":"..","kind":"directory"},
             {"path":r"C:\private","kind":"directory"},
             {"path":"/private","kind":"file"},
@@ -491,6 +496,19 @@ mod tests {
         assert_eq!(names, ["docs", "report.txt"]);
         assert_eq!(crate::kind::absolute("/outside", names[1]), "/outside/report.txt");
         assert_eq!(crate::kind::absolute(r"C:\outside", names[1]), r"C:\outside\report.txt");
+    }
+
+    #[test]
+    fn host_breadcrumbs_preserve_drive_roots_and_unicode_boundaries() {
+        assert_eq!(
+            crumbs(r"C:\資料\β", None),
+            vec![
+                ("C:".into(), "C:\\".into()),
+                ("資料".into(), r"C:\資料".into()),
+                ("β".into(), r"C:\資料\β".into()),
+            ]
+        );
+        assert_eq!(crumbs("/é/漢", None).last().unwrap().1, "/é/漢");
     }
 
     #[test]

@@ -139,7 +139,7 @@ fn read(app: &mut App, key: &FileKey, request: u64) {
                     }
                 }
                 Err(RpcError::Failed(error)) if error["failure"] == "path_not_file" => {
-                    folder(app, &key, request);
+                    folder(app, &key, request, error["resolvedPath"].as_str());
                 }
                 Err(error) => {
                     let failed = read_failure(app, &key, &error);
@@ -151,24 +151,38 @@ fn read(app: &mut App, key: &FileKey, request: u64) {
     app.call(&key.environment, "projects.readFile", payload, reply);
 }
 
-fn folder(app: &mut App, key: &FileKey, request: u64) {
+// A project-relative link can point through a symlink to a different folder.
+fn folder(app: &mut App, key: &FileKey, request: u64, resolved: Option<&str>) {
     let Some(file) = current(app, key, request) else { return };
     if file.has_draft() {
         file.loading = false;
         return;
     }
-    if !key.is_host()
-        || key.path.trim_end_matches(['/', '\\']) == key.cwd.trim_end_matches(['/', '\\'])
-    {
-        return show(app, key, request, Content::ProjectFolder);
+    let path = resolved.filter(|p| crate::kind::is_host_path(p)).unwrap_or(&key.path);
+    let root = path.trim_end_matches(['/', '\\']);
+    if root == key.cwd.trim_end_matches(['/', '\\']) {
+        return show(app, key, request, Content::ProjectFolder("".into()));
     }
-    let payload = json!({ "cwd": key.path, "directoryPath": "" });
+    let relative = crate::kind::workspace_path(&key.cwd, path);
+    if !crate::kind::is_host_path(&relative) {
+        return show(app, key, request, Content::ProjectFolder(relative.into()));
+    }
+    let root: Arc<str> = path.into();
+    let payload = json!({ "cwd": root, "directoryPath": "" });
     let of = key.clone();
     app.call(&key.environment, "projects.listEntries", payload, move |app, _, result| match result
         .ok()
         .and_then(crate::header::HostFolder::read)
     {
-        Some(list) => show(app, &of, request, Content::HostFolder(list)),
+        Some(list) => {
+            if let Some(file) = current(app, &of, request)
+                && file.has_draft()
+            {
+                file.loading = false;
+                return;
+            }
+            show(app, &of, request, Content::HostFolder { root, list });
+        }
         None => {
             let message = t!(app, "Unable to load files.");
             fail(app, &of, request, Failed { message, ..Failed::default() });
@@ -316,7 +330,10 @@ fn asset_failed(app: &mut App, key: &FileKey, request: u64, failed: Failed) {
     let of = key.clone();
     app.call(&key.environment, "filesystem.getMetadata", payload, move |app, _, result| {
         if result.is_ok_and(|reply| reply["entries"][0]["kind"] == "directory") {
-            folder(app, &of, request);
+            // Read the resolved path too, since this may be a link out of the project.
+            if current(app, &of, request).is_some() {
+                read(app, &of, request);
+            }
         } else {
             fail(app, &of, request, failed);
         }
