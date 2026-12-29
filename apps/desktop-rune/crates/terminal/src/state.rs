@@ -298,6 +298,12 @@ fn current_feed<'a>(app: &'a App, thread: &ThreadRef) -> Option<&'a Feed> {
     feed.fresh.then_some(feed)
 }
 
+/// Only shells with a running subprocess count, across the drawer and panel.
+pub fn running_count(app: &App, thread: &ThreadRef) -> usize {
+    let Some(feed) = current_feed(app, thread) else { return 0 };
+    feed.terminals.iter().filter(|(key, summary)| key.thread == *thread && summary.busy).count()
+}
+
 /// Whether a terminal is running a subprocess according to the latest metadata.
 pub fn is_busy(app: &App, thread: &ThreadRef, id: &Arc<str>) -> bool {
     let Some(feed) = current_feed(app, thread) else { return false };
@@ -398,7 +404,7 @@ mod tests {
             env,
             &json!({ "type": "snapshot", "terminals": [
                 { "threadId": "a", "terminalId": "term-1", "hasRunningSubprocess": true },
-                { "threadId": "b", "terminalId": "term-2" },
+                { "threadId": "b", "terminalId": "term-2", "hasRunningSubprocess": true },
             ] }),
         );
         assert!(is_busy(&app, &thread, &"term-1".into()));
@@ -410,6 +416,7 @@ mod tests {
                 "threadId": "a", "terminalId": "terminal-2-0af3", "hasRunningSubprocess": false
             }}),
         );
+        assert_eq!(running_count(&app, &thread), 1);
         assert_eq!(&*script_terminal(&app, &thread, false), "terminal-2-0af3");
         assert_eq!(&*script_terminal(&app, &thread, true), "term-3");
         heard(&mut app, env, &json!({ "type": "remove", "threadId": "a", "terminalId": "term-1" }));
@@ -425,7 +432,9 @@ mod tests {
         assert!(is_busy(&app, &thread, &"terminal-2-0af3".into()));
         assert_eq!(&*script_terminal(&app, &thread, false), "term-1");
 
+        assert_eq!(running_count(&app, &thread), 1);
         disconnect(&mut app, env);
+        assert_eq!(running_count(&app, &thread), 0);
         assert!(script_terminal(&app, &thread, false).starts_with("term-1-"));
         connect(&mut app, env);
         assert!(script_terminal(&app, &thread, false).starts_with("term-1-"));

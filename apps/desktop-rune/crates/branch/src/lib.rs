@@ -39,6 +39,23 @@ pub use place::{machines_to_add, project_folder};
 pub use pull_request::open_pull_request_checkout;
 pub use toolbar::toolbar;
 
+/// Hold a subscription while the hover card is mounted, sharing it with the toolbar.
+pub fn watch_checkout<'a>(
+    app: &'a App,
+    environment: &EnvironmentId,
+    cwd: &str,
+) -> Option<(rune::El, Option<&'a str>)> {
+    app.try_get::<Branches>()?;
+    if !app.environments.contains_key(environment) {
+        return None;
+    }
+    let branch = checkout::status(app, environment, cwd)
+        .filter(|status| status.is_repo)
+        .and_then(|status| status.branch.as_deref())
+        .filter(|name| !name.is_empty());
+    Some((toolbar::watch(environment, cwd), branch))
+}
+
 #[derive(Default)]
 pub(crate) struct Branches {
     pub drafts: HashMap<ThreadRef, Draft>,

@@ -63,7 +63,20 @@ pub fn build(app: &App, target: &ThreadRef, look: RowLook) -> El {
         machine.label = "";
     }
     let (driver, provider_name) = provider(app, target, facts.thread);
-    let view = RowView { app, target, driver, provider_name, machine, facts, look, shape };
+    let terminals = t3_terminal::running_count(app, target);
+    let pressure = t3_sidebar_chrome::thread_pressure(app, target);
+    let view = RowView {
+        app,
+        target,
+        terminals,
+        pressure,
+        driver,
+        provider_name,
+        machine,
+        facts,
+        look,
+        shape,
+    };
     let id = format!("{}-box", row_key(target));
     if state::is_renaming(app, target) {
         return view.draw(&layout, false).key(id);
@@ -71,6 +84,7 @@ pub fn build(app: &App, target: &ThreadRef, look: RowLook) -> El {
     let menu_open = is_open(app, SNOOZE_MENU) && rows(app).menu.contains(target);
     let facts = &view.facts;
     let version = (
+        (terminals, &view.pressure),
         (facts.thread.revision, facts.project.map(|project| project.revision), facts.status),
         (facts.unread, facts.woke, facts.snoozed, facts.can_snooze, tick),
         (shape, look, menu_open, &*layout, Split::is_right(app, target, look.selected)),
@@ -243,6 +257,7 @@ impl RowView<'_> {
             match token.item {
                 Item::Title => {
                     items.push(self.title(token.second, !spaced));
+                    items.extend(self.warning().map(level));
                     items.extend(self.pin().map(level));
                 }
                 Item::Time => items.push(self.corner_box(menu_open)),
@@ -461,6 +476,7 @@ impl RowView<'_> {
             .gap(6.0)
             .items_center()
             .child(title)
+            .children(self.warning())
             .children(self.pin())
             .children(self.extras(layout, &[Item::Terminals, Item::Issues]))
             .child(self.corner_box(menu_open));
@@ -500,6 +516,7 @@ impl RowView<'_> {
                     .gap(6.0)
                     .items_center()
                     .child(self.title(false, true))
+                    .children(self.warning())
                     .children(extras)
                     .children(self.pin())
                     .children(project)
