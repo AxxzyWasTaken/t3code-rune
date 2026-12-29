@@ -6,7 +6,7 @@ use std::time::Duration;
 use rune::{TextEdit, Tx};
 use serde_json::{Value, json};
 use t3_core::{App, RpcError};
-use t3_prefs::{server, t};
+use t3_prefs::{server, t, ui_state};
 use t3_ui::{Toast, toast};
 
 use crate::logic;
@@ -45,19 +45,17 @@ pub fn merge_method(app: &App, key: &Key) -> Option<MergeMethod> {
     let detail = pr.detail.get()?;
     let allowed = logic::merge_methods(detail);
     let project = server::project_settings(app, &key.environment, &detail.project_id);
-    let project = project.pull_request_merge_method.map(|method| method.as_str());
-    let project = allowed.iter().copied().find(|method| Some(method.as_str()) == project);
-    let last = app.get::<state::Panels>().method;
-    let picks = [pr.method, project, last];
-    picks
+    let preferred = ui_state::merge_methods(app, project.pull_request_merge_method);
+    pr.method
         .into_iter()
-        .flatten()
-        .find(|method| allowed.contains(method))
+        .map(MergeMethod::as_str)
+        .chain(preferred)
+        .find_map(|name| allowed.iter().copied().find(|method| method.as_str() == name))
         .or_else(|| allowed.first().copied())
 }
 
 pub fn choose_method(app: &mut App, tx: &mut Tx, key: &Key, method: MergeMethod) {
-    app.get_mut::<state::Panels>().method = Some(method);
+    ui_state::set(app, ui_state::PULL_REQUEST_MERGE_METHOD, &method);
     if let Some(pr) = pr_mut(app, key) {
         pr.method = Some(method);
         pr.armed = None;
@@ -743,5 +741,41 @@ pub fn method_label(method: MergeMethod) -> &'static str {
         MergeMethod::Rebase => "Rebase and merge",
         MergeMethod::FastForward => "Fast-forward merge",
         MergeMethod::Merge | MergeMethod::Unknown => "Merge",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_last_selection_survives_restart_but_follows_the_project_default() {
+        let folder = std::env::temp_dir().join(&*t3_store::new_id());
+        let key = Key::new(&"here".into(), "https://github.com/acme/atlas/pull/1");
+        let open = || {
+            let mut app = App::default();
+            t3_prefs::register_in(&mut app, &folder);
+            state::register(&mut app);
+            let detail = json!({
+                "capabilities": { "mergeMethods": ["squash", "merge", "rebase"] },
+                "mergeCapabilities": { "merge": true, "squash": true, "rebase": true },
+            });
+            state::seed(&mut app, &key, detail, json!({}), Value::Null, json!({}));
+            app
+        };
+        let mut app = open();
+        assert_eq!(merge_method(&app, &key), Some(MergeMethod::Merge));
+        ui_state::set(&mut app, ui_state::PULL_REQUEST_MERGE_METHOD, &"invalid");
+        assert_eq!(merge_method(&app, &key), Some(MergeMethod::Merge));
+        choose_method(&mut app, &mut Tx::default(), &key, MergeMethod::Rebase);
+        assert!(pr(&app, &key).unwrap().busy.is_empty());
+        t3_prefs::flush(&app);
+        drop(app);
+        let reopened = open();
+        assert_eq!(merge_method(&reopened, &key), Some(MergeMethod::Rebase));
+        let project = Some(t3_prefs::types::MergeMethod::Squash);
+        assert!(ui_state::merge_methods(&reopened, project).eq(["squash", "rebase"]));
+        drop(reopened);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }
