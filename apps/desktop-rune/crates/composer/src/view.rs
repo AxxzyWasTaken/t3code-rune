@@ -424,7 +424,7 @@ fn footer(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> El {
     base.child(
         controls
             .children(dictation::button(app, thread))
-            .child(row().pl(6.0).gap(6.0).children(actions(app, cx, thread))),
+            .child(row().pl(6.0).gap(6.0).items_center().children(actions(app, cx, thread))),
     )
 }
 
