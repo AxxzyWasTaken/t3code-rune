@@ -74,17 +74,25 @@ pub fn download(app: &App, tx: &mut Tx, root: &Root, files: Vec<Path>) {
         return;
     };
     let file = file.clone();
-    t3_ui::choose_save_path(tx, &title, path::name(&file.clone()), move |app, to, tx| {
+    let name = rune::drag_out::promise::sanitize_promise_name(&file);
+    t3_ui::choose_save_path(tx, &title, &name, move |app, to, tx| {
         let key = format!("download:{}", to.display());
         let waiting = Toast::loading(t!(app, "Downloading file\u{2026}")).key(&key);
         toast(app, tx, waiting.description(path::name(&file)));
-        save(app, &root, &file, to, Destination::SaveDialog, move |app, tx, saved| match saved {
-            Ok(()) => dismiss_toast(app, tx, &key),
-            Err(error) => {
-                let failed = Toast::error(t!(app, "Could not download file"));
-                toast(app, tx, failed.key(&key).description(error));
-            }
-        });
+        save(
+            app,
+            &root,
+            &path::unambiguous(&file),
+            to,
+            Destination::SaveDialog,
+            move |app, tx, saved| match saved {
+                Ok(()) => dismiss_toast(app, tx, &key),
+                Err(error) => {
+                    let failed = Toast::error(t!(app, "Could not download file"));
+                    toast(app, tx, failed.key(&key).description(error));
+                }
+            },
+        );
     });
 }
 
@@ -218,37 +226,59 @@ fn write_download(
     to: &DiskPath,
     destination: Destination,
 ) -> std::io::Result<()> {
-    let target;
-    let to = if let Destination::Folder(path) = &destination {
-        let name = path::name(path);
-        if let Some(reason) = disk::name_problem(name, false) {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, reason));
-        }
-        target = disk::free_name(to, name, false);
-        target.as_path()
+    let scratch = format!(".{}.part", t3_store::new_id());
+    let part = if matches!(destination, Destination::Folder(_)) {
+        to.join(scratch)
     } else {
-        to
+        to.with_file_name(scratch)
     };
-    let part = to.with_file_name(format!(".{}.part", t3_store::new_id()));
     let mut file = std::fs::File::create_new(&part)?;
     let written = std::io::copy(input, &mut file);
     drop(file);
-    let result = written.and_then(|_| {
-        let reserve = !matches!(destination, Destination::SaveDialog);
-        if reserve {
-            // Only the save dialog can grant permission to replace a file.
-            std::fs::File::create_new(to)?;
-        }
-        std::fs::rename(&part, to).inspect_err(|_| {
-            if reserve {
-                let _ = std::fs::remove_file(to);
+    let result = written.and_then(|_| match &destination {
+        Destination::SaveDialog => std::fs::rename(&part, to),
+        Destination::Drop => publish(&part, to),
+        Destination::Folder(path) => {
+            let name = path::name(path);
+            if let Some(reason) = disk::name_problem(name, false) {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, reason));
             }
-        })
+            let name = rune::drag_out::promise::sanitize_promise_name(name);
+            loop {
+                let target = disk::free_name(to, &name, false);
+                match publish(&part, &target) {
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::AlreadyExists
+                            && target.symlink_metadata().is_ok() =>
+                    {
+                        continue;
+                    }
+                    result => break result,
+                }
+            }
+        }
     });
-    if result.is_err() {
+    if result.is_err() || !matches!(destination, Destination::SaveDialog) {
         let _ = std::fs::remove_file(&part);
     }
     result
+}
+
+/// Publish the finished file without ever renaming over an existing entry.
+/// On volumes without hard links, write only through a newly created handle.
+fn publish(part: &DiskPath, to: &DiskPath) -> std::io::Result<()> {
+    match std::fs::hard_link(part, to) {
+        Ok(()) => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Err(error),
+        Err(_) => {}
+    }
+    let mut source = std::fs::File::open(part)?;
+    let mut target = std::fs::File::create_new(to)?;
+    let written = std::io::copy(&mut source, &mut target);
+    drop(target);
+    written.map(drop).inspect_err(|_| {
+        let _ = std::fs::remove_file(to);
+    })
 }
 
 /// Where an entry is on this machine.
@@ -528,9 +558,51 @@ mod tests {
         };
         save("one/report.txt").unwrap();
         save("two/report.txt").unwrap();
-        assert!(save("two/..").is_err());
+        for bad in ["two/..", "two/.", "dir/", r"dir/..\outside", "bad\0name"] {
+            assert!(save(bad).is_err());
+        }
+        save("dir/CON.txt").unwrap();
+        assert_eq!(std::fs::read(dir.join("_CON.txt")).unwrap(), b"dir/CON.txt");
         assert_eq!(std::fs::read_to_string(dir.join("report.txt")).unwrap(), "one/report.txt");
         assert_eq!(std::fs::read_to_string(dir.join("report copy.txt")).unwrap(), "two/report.txt");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_created_during_download_is_kept_alongside_the_download() {
+        use std::io::Read;
+        struct Rival(PathBuf);
+        impl Read for Rival {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                std::fs::write(&self.0, b"local")?;
+                Ok(0)
+            }
+        }
+
+        let dir = std::env::temp_dir().join(&*t3_store::new_id());
+        std::fs::create_dir(&dir).unwrap();
+        let mut input = "download".as_bytes().chain(Rival(dir.join("report.txt")));
+        write_download(&mut input, &dir, Destination::Folder("report.txt".into())).unwrap();
+        assert_eq!(std::fs::read(dir.join("report.txt")).unwrap(), b"local");
+        assert_eq!(std::fs::read(dir.join("report copy.txt")).unwrap(), b"download");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_batch_does_not_follow_an_existing_link_out_of_the_destination() {
+        let dir = std::env::temp_dir().join(&*t3_store::new_id());
+        let folder = dir.join("downloads");
+        std::fs::create_dir_all(&folder).unwrap();
+        let original = dir.join("original");
+        std::fs::write(&original, b"local").unwrap();
+        std::os::unix::fs::symlink(&original, folder.join("report")).unwrap();
+        let target = Destination::Folder("../report".into());
+        write_download(&mut "remote".as_bytes(), &folder, target).unwrap();
+        assert_eq!(std::fs::read(original).unwrap(), b"local");
+        assert!(folder.join("report").is_symlink());
+        assert_eq!(std::fs::read(folder.join("report copy")).unwrap(), b"remote");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
