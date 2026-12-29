@@ -48,6 +48,7 @@ pub struct PermissionsChanged(pub EnvironmentId);
 pub use access::live::{permission, set_demo_permissions};
 pub use connections::link_dialog;
 pub use connections::linked::machine_links;
+pub use t3_backend::can_configure_wsl;
 
 /// A small, quiet sentence.
 pub(crate) fn note(app: &App, words: impl Into<String>) -> El {

@@ -131,7 +131,11 @@ pub fn view(app: &App, info: &ConnectionInfo) -> El {
         .children(update.and_then(|id| t3_server_updates::action(app, id)))
         .children((!is_updating).then(|| retry(app, info)).flatten())
         .children(pin(app, info, label))
-        .child(power(app, info, label))
+        // In WSL-only mode, turning it off must also bring the Windows server back.
+        .children(
+            (info.kind != ConnectionKind::Wsl || !t3_backend::settings(app).wsl_only)
+                .then(|| power(app, info, label)),
+        )
         .child(more(app, info, label));
     let details = online.map(|id| {
         motion::expand(format!("permissions-{}", info.id), unfolded, permissions(app, info, id))
