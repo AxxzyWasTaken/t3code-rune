@@ -32,6 +32,14 @@ pub struct ShowPullRequest {
 /// Call it after `t3_pr_code::register`, which learns here how to start a thread.
 pub fn register(app: &mut App) {
     state::register(app);
+    app.insert(t3_markdown::PullRequestInput(|app, environment, url| {
+        let link = forge::parse(url)?;
+        let project = forge::project_for(app, environment, &link)?;
+        Some(serde_json::json!({
+            "projectId": project, "host": link.host,
+            "repository": link.repository, "number": link.number,
+        }))
+    }));
     app.insert_per_window::<link::Linking>();
     app.on::<ShowCode>(|app, tx, ShowCode { environment, url }| {
         state::show_tab(app, tx, &Key::new(environment, url), Tab::Code);

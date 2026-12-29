@@ -354,6 +354,8 @@ impl Painter<'_> {
         let (wrap, choices) = (self.wrap, look.choices.clone());
         let (diagrams, diffs, tables) = (look.clone(), look.clone(), look.clone());
         let (follow, menu) = (look.clone(), look.clone());
+        let thread = look.thread.clone();
+        let previews = thread.is_some();
         let (pictures, frames) = (look.clone(), look.clone());
         let image_links = Rc::clone(&self.doc.found.image_links);
         dress(markdown.dialect(self.dialect), look)
@@ -400,10 +402,17 @@ impl Painter<'_> {
                     Some(position) => format!("{} · {position}", file.path),
                     None => file.path,
                 }),
+                Target::Web(url) if previews && links::change(&url).is_some() => None,
                 Target::Web(url) => Some(url),
                 _ => None,
             })
+            .link_help_key(version)
+            .on_link_hover(move |app: &mut App, url, rect, tx| {
+                crate::preview::over(app, tx, thread.as_ref(), url, rect)
+            })
+            .on_link_hover_key(version)
             .on_link_tx(move |app: &mut App, href, tx: &mut Tx| {
+                crate::preview::clear(app);
                 if follow.references.contains(href) {
                     open::reference(app, tx, follow.thread.as_ref(), href);
                 } else {

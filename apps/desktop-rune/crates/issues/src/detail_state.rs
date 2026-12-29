@@ -119,7 +119,7 @@ pub fn shown(app: &mut App, tx: &mut Tx, key: &DetailKey) {
 
 /// Finds how to ask for the issue, from the list, from a thread it is linked to, or from its
 /// address.
-fn reference(app: &App, key: &DetailKey) -> Option<IssueRef> {
+pub(crate) fn reference(app: &App, key: &DetailKey) -> Option<IssueRef> {
     let (environment, url) = key;
     if let Some(row) = listed(app, key) {
         return Some(row.entry.reference());

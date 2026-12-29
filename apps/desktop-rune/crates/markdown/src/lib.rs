@@ -15,6 +15,7 @@ mod page;
 mod paths;
 mod picture;
 mod plain;
+mod preview;
 mod references;
 mod state;
 mod style;
@@ -26,6 +27,7 @@ pub use links::push_address;
 pub use media::{OpenUpload, written_out};
 pub use page::Page;
 pub use plain::{comment_preview, plain_text};
+pub use preview::{IssueInput, PullRequestInput};
 use rune::{Cx, El, Tx};
 use state::State;
 pub use style::code_fill;
@@ -37,8 +39,11 @@ use view::Source;
 pub fn register(app: &mut App) {
     let state = State::new(app);
     app.insert(state);
+    app.insert(preview::Cache::default());
+    app.insert_per_window::<preview::Hover>();
     app.on::<Connected>(|app, _, _| media::reconnected(app));
     app.on::<Navigate>(|app, _, Navigate(route)| {
+        preview::clear(app);
         if !route.is_modal() {
             app.get::<State>().media.trim();
         }
