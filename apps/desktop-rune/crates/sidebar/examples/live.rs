@@ -173,6 +173,21 @@ fn main() -> Result<(), Error> {
     rest(&mut rt);
     println!("back returns to it: {}", rt.state.route == Route::Thread(before[4].clone()));
 
+    // The full window has tab shortcuts on the same digits.
+    t3_prefs::keys::when(&mut rt.state, "threadTabs", |_, _| true);
+    let mods = rune::Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), ..rune::Mods::NONE };
+    let key = move || rune::KeyEvent { key: rune::Key::Command('1'), mods };
+    rt.set_wall_time(rt.wall_time());
+    rt.update(move |app, tx| {
+        app.emit(tx, mods);
+        assert_eq!(t3_prefs::keys::command_for(app, &key(), tx).as_deref(), Some("tabs.jump.1"));
+    });
+    rt.advance_wall_time(Duration::from_millis(200));
+    rt.update(move |app, tx| {
+        assert_eq!(t3_prefs::keys::command_for(app, &key(), tx).as_deref(), Some("thread.jump.1"));
+        app.emit(tx, rune::Mods::NONE);
+        assert_eq!(t3_prefs::keys::command_for(app, &key(), tx).as_deref(), Some("tabs.jump.1"));
+    });
     let target = before[0].clone();
     rt.update(move |app, tx| {
         let draft = t3_composer::new_thread(app, tx, &target.environment, &project);

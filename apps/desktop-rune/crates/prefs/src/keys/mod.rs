@@ -284,7 +284,7 @@ fn chord_in(bindings: &[Binding], command: &str, platform: KeyPlatform) -> Optio
             "isWeb" => false,
             // Only a window on one thread has no tabs.
             "threadTabs" => true,
-            "sidebarOpen" => command.starts_with("thread.jump."),
+            "sidebarJumpHints" => command.starts_with("thread.jump."),
             // The thread strip yields the close shortcut while the panel has focus.
             "rightPanelFocus" if command == "rightPanel.close" => true,
             name => wanted.contains(&name),

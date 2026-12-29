@@ -32,6 +32,17 @@ pub struct JumpHints {
     labels: Vec<Option<String>>,
 }
 
+/// A quick shortcut still picks a tab. Only a hold that reveals hints picks a row.
+pub fn jump_active(app: &App, tx: &Tx) -> bool {
+    let hints = app.get::<JumpHints>();
+    !hints.labels.is_empty()
+        && tx.unix_ms() >= hints.show_at
+        && frame::is_shown(app)
+        && t3_sidebar_chrome::is_open(app)
+        && search_query(app).is_empty()
+        && recent_searches(app).is_none()
+}
+
 pub fn modifiers(app: &mut App, tx: &mut Tx, mods: &rune::Mods) {
     let mut hints = JumpHints::default();
     if mods.cmd && !mods.shift && !mods.alt {
@@ -42,11 +53,16 @@ pub fn modifiers(app: &mut App, tx: &mut Tx, mods: &rune::Mods) {
             let label = keys::chord(app, &command).and_then(|chord| {
                 let rune::ChordKey::Char(key) = chord.key() else { return None };
                 let event = KeyEvent { key: Key::Command(key), mods: *mods };
-                let bound = keys::command_for(app, &event, tx).as_deref() == Some(&command);
-                bound.then(|| chord.label())
+                let bound = keys::command_for(app, &event, tx)?;
+                // The hold has just begun, so the tab binding still owns this key.
+                (bound.as_ref() == command || bound.starts_with("tabs.jump."))
+                    .then(|| chord.label())
             });
             hints.labels.push(label);
         }
+    }
+    if hints.labels.iter().all(Option::is_none) {
+        hints = JumpHints::default();
     }
     *app.get_mut::<JumpHints>() = hints;
     tx.animated();
