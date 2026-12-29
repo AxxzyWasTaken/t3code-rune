@@ -16,6 +16,7 @@ use crate::{
 
 pub const DEFAULT_WIDTH: f32 = 540.0;
 pub const SPLIT_DEFAULT_WIDTH: f32 = 420.0;
+const WIDTH_LIMIT: usize = 256;
 const MIN_WIDTH: f32 = 360.0;
 /// What each half of a split view keeps beside the panel.
 pub const HALF_WIDTH: f32 = 320.0;
@@ -293,6 +294,21 @@ fn resize(app: &mut App, key: &str, width: f32, done: bool) {
     if done {
         app.get_mut::<Shown>().resizing = None;
         ui_state::set(app, key, &width);
+        // Keep the most recently resized threads per layout, including offline machines.
+        for base in [WIDTH, SPLIT_WIDTH] {
+            let Some(owner) = key.strip_prefix(base).and_then(|s| s.strip_prefix('.')) else {
+                continue;
+            };
+            let saved = format!("{base}History");
+            let mut recent: Vec<String> = ui_state::get(app, &saved).unwrap_or_default();
+            recent.retain(|other| other != owner);
+            recent.insert(0, owner.to_owned());
+            for old in recent.iter().skip(WIDTH_LIMIT) {
+                ui_state::remove(app, &format!("{base}.{old}"));
+            }
+            recent.truncate(WIDTH_LIMIT);
+            ui_state::set(app, &saved, &recent);
+        }
     } else {
         app.get_mut::<Shown>().resizing = Some((key.to_owned(), width));
     }
@@ -408,6 +424,33 @@ fn body(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, surface: &Surface) -> E
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recent_sizes_survive_restart_without_accumulating_old_threads() {
+        let dir = std::env::temp_dir().join(format!("width-{}", t3_store::new_id()));
+        let mut app = App::default();
+        t3_prefs::register_in(&mut app, &dir);
+        app.insert_per_window::<Shown>();
+        ui_state::set(&mut app, WIDTH, &705.0);
+        ui_state::set(&mut app, SPLIT_WIDTH, &480.0);
+        let key = |i: usize| format!("{WIDTH}.local:{i}");
+        for i in 0..WIDTH_LIMIT {
+            resize(&mut app, &key(i), 510.0, true);
+        }
+        resize(&mut app, &key(0), 410.0, true);
+        resize(&mut app, &key(WIDTH_LIMIT), 610.0, true);
+        t3_prefs::flush(&app);
+        drop(app);
+
+        let mut app = App::default();
+        t3_prefs::register_in(&mut app, &dir);
+        app.insert_per_window::<Shown>();
+        assert_eq!(panel_width(&app, &key(1), DEFAULT_WIDTH), DEFAULT_WIDTH);
+        assert_eq!(panel_width(&app, &key(0), DEFAULT_WIDTH), 410.0);
+        assert_eq!(panel_width(&app, WIDTH, DEFAULT_WIDTH), 705.0);
+        assert_eq!(panel_width(&app, SPLIT_WIDTH, SPLIT_DEFAULT_WIDTH), 480.0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn sharing_keeps_private_widths_for_each_thread_and_layout() {
