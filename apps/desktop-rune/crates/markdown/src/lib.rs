@@ -24,6 +24,7 @@ mod view;
 pub use attached::{Video, VideoPlayer};
 pub use links::push_address;
 pub use media::{OpenUpload, written_out};
+pub use open::link_menu;
 pub use page::Page;
 pub use plain::{comment_preview, plain_text};
 use rune::{Cx, El, Tx};
@@ -138,7 +139,7 @@ pub fn revision(app: &App, key: &str) -> u64 {
 }
 
 /// Supplied by the pull request panel, which knows how to read each forge's URLs.
-pub struct PullRequestMenuItem(pub fn(&App, &ThreadRef, &str) -> Option<t3_ui::MenuItem>);
+pub struct PullRequestMenuItem(pub fn(&App, &ThreadRef, &str, &str) -> Option<t3_ui::MenuItem>);
 
 /// Opens an address something in a thread asked for, where a link in one of its messages would.
 pub fn open_address(app: &mut App, tx: &mut Tx, thread: &ThreadRef, url: &str) {

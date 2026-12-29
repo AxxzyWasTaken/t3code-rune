@@ -72,6 +72,7 @@ pub struct State {
 }
 
 pub struct LinkMenu {
+    pub key: Rc<str>,
     pub href: String,
     pub thread: Option<ThreadRef>,
 }

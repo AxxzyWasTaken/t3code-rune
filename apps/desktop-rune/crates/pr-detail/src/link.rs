@@ -74,7 +74,7 @@ fn parse(url: &str) -> Option<forge::Link> {
     forge::parse(url).filter(|link| {
         !url.contains(char::is_whitespace)
             && !link.host.is_empty()
-            && !link.host.contains('@')
+            && !url.split('/').nth(2).is_some_and(|authority| authority.contains('@'))
             && link.number <= 9_007_199_254_740_991
     })
 }
@@ -215,8 +215,22 @@ pub fn dialog(app: &App, thread: &ThreadRef) {
         });
 }
 
-pub(crate) fn message_item(app: &App, thread: &ThreadRef, url: &str) -> Option<t3_ui::MenuItem> {
-    let row = app.try_get::<Store>()?.thread(thread)?;
+fn message_thread<'a>(app: &'a App, thread: &ThreadRef, key: &str) -> Option<&'a t3_store::Thread> {
+    let store = app.try_get::<Store>()?;
+    store.detail(thread)?.item(key)?;
+    store.thread(thread).map(AsRef::as_ref)
+}
+
+pub(crate) fn message_item(
+    app: &App,
+    thread: &ThreadRef,
+    key: &str,
+    url: &str,
+) -> Option<t3_ui::MenuItem> {
+    if !t3_prefs::server::capability(app, &thread.environment, "threadPullRequests") {
+        return None;
+    }
+    let row = message_thread(app, thread, key)?;
     let link = parse(url)?;
     let existing = linked(row, &link);
     let (label, icon) = if existing {
@@ -225,8 +239,17 @@ pub(crate) fn message_item(app: &App, thread: &ThreadRef, url: &str) -> Option<t
         (t(app, "Link to thread", &[]), Icon::Link2)
     };
     let thread = thread.clone();
-    let request = manual(link, url.to_owned());
+    let key = key.to_owned();
+    let request = manual(link.clone(), url.to_owned());
     Some(t3_ui::MenuItem::new(label).icon(icon).on_select(move |app, tx| {
+        // The menu may outlive a rewind or a link change on another device.
+        let Some(row) = message_thread(app, &thread, &key) else {
+            t3_ui::toast(app, tx, t3_ui::Toast::error(t(app, "Message not found", &[])));
+            return;
+        };
+        if linked(row, &link) != existing {
+            return;
+        }
         let done = move |app: &mut App, tx: &mut Tx, result: Result<(), t3_core::RpcError>| {
             if let Err(error) = result {
                 let title = if existing {
@@ -260,6 +283,19 @@ fn linked(row: &t3_store::Thread, link: &forge::Link) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_must_still_belong_to_the_original_thread() {
+        let mut app = App::default();
+        t3_store::register(&mut app);
+        let shown = t3_store::fixtures::fill(&mut app);
+        let detail = app.get::<Store>().detail(&shown.long).unwrap();
+        let key = &detail.items().next().unwrap().id;
+        assert!(message_thread(&app, &shown.long, key).is_some());
+        assert!(message_thread(&app, &shown.asking, key).is_none());
+        assert!(message_thread(&app, &shown.long, "removed").is_none());
+        assert!(parse("https://name:password@github.com/acme/app/pull/12").is_none());
+    }
 
     #[test]
     fn message_links_match_the_request_even_on_a_subpage_but_ignore_dismissals() {
