@@ -40,6 +40,12 @@ pub fn is_open(app: &App) -> bool {
 }
 
 pub fn register(app: &mut App) {
+    app.on::<t3_composer::MissingWorkspace>(|app, tx, request| {
+        let home = request.thread.environment.clone();
+        let page = Page::Folder(home, Purpose::Recover(request.clone()));
+        let parent = paths::parent(&paths::as_folder(&request.path)).unwrap_or_else(|| "~/".into());
+        open_at(app, tx, page, &parent);
+    });
     app.insert(Palette::default());
     app.fill(Slot::Overlay("palette"), view::view);
     app.on_key = Some(keys::on_key);

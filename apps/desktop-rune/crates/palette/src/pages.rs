@@ -14,6 +14,7 @@ use crate::{bots, browse, content, files, new_thread as start, ports, search, sn
 pub fn arrive(app: &mut App) {
     match palette(app).page().clone() {
         Page::Root => bots::follow(app),
+        Page::Folder(..) => browse::forget(app),
         Page::Sources(environment) => add::discover(app, &environment),
         Page::Ports => ports::follow(app),
         _ => {}

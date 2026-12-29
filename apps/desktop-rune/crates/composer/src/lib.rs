@@ -31,6 +31,7 @@ mod typing;
 mod unsent;
 mod view;
 mod welcome;
+mod workspace;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -49,6 +50,7 @@ pub use send::send_apart;
 pub use stop::{is_stopping, stop_background};
 pub use unsent::{Unsent, discard_if_blank, discard_unsent, first_line, is_blank, unsent};
 pub use view::{drop_target, embedded};
+pub use workspace::MissingWorkspace;
 
 #[derive(Default)]
 pub(crate) struct Composer {
@@ -138,6 +140,7 @@ pub fn register(app: &mut App) {
     app.on(folders::added);
     home::register(app);
     input::register(app);
+    workspace::register(app);
     offline::register(app);
     stop::register(app);
     suggestion::register(app);

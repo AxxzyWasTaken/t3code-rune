@@ -73,6 +73,7 @@ pub(crate) fn register(app: &mut App) {
 
     let composer = t3_queue::Composer {
         current,
+        workspace_missing: crate::workspace::blocked,
         draft,
         clear,
         restore,
