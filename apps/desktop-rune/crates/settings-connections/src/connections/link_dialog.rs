@@ -105,9 +105,7 @@ fn machines(app: &App, host: &str) -> Vec<EnvironmentId> {
 
 pub fn open(app: &mut App, tx: &mut Tx, host: &EnvironmentId) {
     for source in linked::hosts(app) {
-        if source.id != *host {
-            linked::refresh(app, &source.id);
-        }
+        linked::refresh(app, &source.id);
     }
     let machine = machines(app, host).into_iter().next();
     *form(app) = Form { host: Some(host.clone()), machine, ..Form::default() };
@@ -239,10 +237,17 @@ fn body(app: &App, form: &Form, host: &str) -> El {
         body = body.child(crate::note(app, t(app, words, &[])));
     }
     if form.several {
+        // Keep an offline selection visible so it can still be unchecked.
+        let mut choices = choices;
+        for id in &form.selected {
+            if !choices.contains(id) {
+                choices.push(id.clone());
+            }
+        }
         for id in choices {
             let check = Toggle::new(
                 format!("link-to-{id}"),
-                machine::label(app, &id),
+                target_label(app, form, &id),
                 form.selected.contains(&id),
             )
             .disabled(form.busy)
@@ -463,6 +468,45 @@ struct Job {
     access: &'static str,
 }
 
+impl Job {
+    fn accepts(&self, reply: &Value) -> bool {
+        reply["environmentId"].as_str().is_some_and(|id| {
+            !id.is_empty()
+                && id != self.host.as_ref()
+                && self.target.as_deref().is_none_or(|target| id == target)
+        })
+    }
+
+    fn reverse_job(&self) -> Option<Self> {
+        if !self.reverse || self.returning {
+            return None;
+        }
+        Some(Self {
+            host: self.target.clone()?,
+            target: Some(self.host.clone()),
+            reverse: false,
+            returning: true,
+            access: self.access,
+        })
+    }
+}
+
+// Transport and decoding errors can include the entire request, including the code.
+fn failure_label(error: &t3_core::RpcError) -> &'static str {
+    if let t3_core::RpcError::Failed(value) = error {
+        if value["answeredAs"].is_string() {
+            return "Another environment answered";
+        }
+        match value["reason"].as_str() {
+            Some("unreachable" | "not_a_t3_environment") => return "Unreachable",
+            Some("pairing_rejected" | "expired") => return "Pairing code refused",
+            Some("self") => return "That address is this environment.",
+            _ => {}
+        }
+    }
+    "Could not link the environment"
+}
+
 struct Batch {
     jobs: VecDeque<Job>,
     refresh: HashSet<EnvironmentId>,
@@ -521,9 +565,11 @@ impl Batch {
                 self.link(app, job, input);
             }
             Err(error) => {
-                if !job.returning && !self::form(app).several {
-                    self::form(app).ask_code = true;
+                if job.returning || self::form(app).several {
+                    let reason = t(app, "Could not get a pairing code there", &[]);
+                    return self.failed(app, tx, job, reason);
                 }
+                self::form(app).ask_code = true;
                 self.failed(app, tx, job, error);
             }
         });
@@ -531,25 +577,23 @@ impl Batch {
 
     fn link(mut self, app: &App, job: Job, input: Value) {
         app.call(&job.host.clone(), "peerLinks.link", input, move |app, tx, result| {
-            let reply = match result {
-                Ok(reply) => reply,
-                Err(error) => return self.failed(app, tx, job, error.to_string()),
-            };
+            // A lost reply does not mean the server failed to save the link.
             self.refresh.insert(job.host.clone());
+            let reply = match result {
+                Ok(reply) if job.accepts(&reply) => reply,
+                Ok(_) => {
+                    return self.failed(app, tx, job, t(app, "Another environment answered", &[]));
+                }
+                Err(error) => return self.failed(app, tx, job, t(app, failure_label(&error), &[])),
+            };
             if !job.returning {
                 self.linked.push(reply["label"].as_str().unwrap_or_default().to_owned());
             }
-            if let Some(target) = job.target {
-                form(app).selected.remove(&target);
-                if job.reverse && reply["environmentId"] == target.as_ref() {
-                    self.jobs.push_front(Job {
-                        host: target,
-                        target: Some(job.host),
-                        reverse: false,
-                        returning: true,
-                        access: job.access,
-                    });
-                }
+            if let Some(target) = &job.target {
+                form(app).selected.remove(target);
+            }
+            if let Some(reverse) = job.reverse_job() {
+                self.jobs.push_front(reverse);
             }
             self.next(app, tx, String::new());
         });
@@ -572,6 +616,28 @@ impl Batch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_target_links_back_only_once_and_only_to_the_source() {
+        for target in ["studio", "workshop"] {
+            let job = Job {
+                host: "office".into(),
+                target: Some(target.into()),
+                reverse: true,
+                returning: false,
+                access: SUPERVISED,
+            };
+            assert!(!job.accepts(&json!({"environmentId":"office"})));
+            assert!(!job.accepts(&json!({"environmentId":"another"})));
+            assert!(job.accepts(&json!({"environmentId":target})));
+            let back = job.reverse_job().unwrap();
+            assert_eq!(back.host.as_ref(), target);
+            assert_eq!(back.target.as_deref(), Some("office"));
+            assert!(back.reverse_job().is_none());
+        }
+        let error = t3_core::RpcError::Defect(json!({"message":"raw request"}));
+        assert_eq!(failure_label(&error), "Could not link the environment");
+    }
 
     #[test]
     fn a_relay_can_only_supply_the_machine_that_was_picked() {
