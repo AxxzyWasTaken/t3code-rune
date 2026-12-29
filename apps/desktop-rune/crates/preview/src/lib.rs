@@ -17,6 +17,7 @@ mod live;
 mod note;
 mod overlays;
 mod pages;
+mod picture;
 #[doc(hidden)]
 pub mod scene;
 mod sessions;

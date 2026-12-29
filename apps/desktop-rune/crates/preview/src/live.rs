@@ -27,7 +27,7 @@ pub struct Live {
     id: u64,
     pub thread: ThreadRef,
     pub tab: TabId,
-    target: Target,
+    pub target: Target,
     stream: Option<Stream>,
     pub painter: Option<Painter>,
     pub drawn: bool,

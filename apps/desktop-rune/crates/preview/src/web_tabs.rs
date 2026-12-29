@@ -146,6 +146,18 @@ pub fn is_shown_in_this_window(app: &App) -> bool {
     browser(app).web.window.as_ref() == app.window()
 }
 
+impl WebTabs {
+    pub fn release_picture(&mut self, tab: &TabId) {
+        if self.shown.as_ref() != Some(tab) {
+            self.live.leave(tab);
+        }
+    }
+}
+
+pub fn page<'a>(app: &'a App, tab: &TabId) -> Option<&'a WebView> {
+    browser(app).web.views.get(tab).map(|view| &view.page)
+}
+
 /// The page on screen, when it is one of these.
 pub fn shown(app: &App) -> Option<&WebView> {
     let tab = browser(app).tab().filter(|tab| tab.is_own())?;
@@ -163,7 +175,9 @@ pub fn settle(app: &mut App) {
     let next = wanted.as_ref().map(|(tab, _)| tab);
     if state.web.shown.as_ref() != next {
         if let Some(old) = state.web.shown.take() {
-            state.web.live.leave(&old);
+            if !crate::picture::holds(state, &old) {
+                state.web.live.leave(&old);
+            }
             if let Some(view) = state.web.views.get_mut(&old) {
                 view.screenshots.clear();
             }
@@ -290,6 +304,10 @@ fn hear(app: &mut App, tx: &mut Tx, thread: &ThreadRef, tab: &TabId, event: Even
         Event::Found(found) => {
             let find = &mut browser.web.find;
             find.found = (!find.query.text.is_empty()).then_some(found);
+        }
+        Event::Picture(request, png) if request.starts_with("preview-") => {
+            crate::picture::received(app, &request, png);
+            tx.live_only();
         }
         Event::Picture(request, png) => {
             if browser.shown.as_ref() != Some(thread) || browser.web.shown.as_ref() != Some(tab) {

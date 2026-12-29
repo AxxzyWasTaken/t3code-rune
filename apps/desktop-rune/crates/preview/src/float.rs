@@ -287,10 +287,18 @@ fn controls(app: &App, host: &ThreadRef, frame: Frame, room: [f32; 2]) -> El {
         .group_opacity(1.0, 0.0);
     let panel = "Open preview in right panel";
     let shut = "Close floating preview";
+    let (pop, tip) = if crate::picture::showing(app) {
+        ("Close popped-out preview", "Close separate window")
+    } else {
+        ("Pop preview into separate window", "Pop into separate window")
+    };
     let buttons = row().key("buttons").h(32.0).padding(3.0).gap(2.0).items_center();
     let buttons = t3_ui::surface(app, buttons, 8.0)
         .group_opacity(0.0, 1.0)
         .child(button(Icon::PanelRight, panel, "Open in right panel", "browser-float-dock", dock))
+        .child(button(Icon::SquareArrowOutUpRight, pop, tip, "browser-float-pop", |app, tx, _| {
+            crate::picture::toggle(app, tx)
+        }))
         .child(button(Icon::X, shut, shut, "browser-float-close", close))
         .child(icon(Icon::GripVertical, 14.0).color(c.text_muted));
     let host = host.clone();
