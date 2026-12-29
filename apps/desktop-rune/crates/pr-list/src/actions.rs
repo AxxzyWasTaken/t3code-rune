@@ -95,7 +95,7 @@ pub fn start(app: &mut App, tx: &mut Tx, row: &Row, action: Action) {
     confirm(app, tx, question);
 }
 
-fn reference(row: &Row) -> Value {
+pub fn reference(row: &crate::model::Entry) -> Value {
     json!({ "projectId": row.project_id, "host": row.host, "repository": row.repository,
         "number": row.number })
 }

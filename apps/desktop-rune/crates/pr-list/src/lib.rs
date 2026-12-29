@@ -13,6 +13,7 @@ mod merge;
 mod model;
 mod order;
 mod page;
+mod peek;
 mod prefs;
 mod query;
 mod read;
@@ -32,6 +33,7 @@ pub const PAGE: &str = "pull-requests";
 pub fn register(app: &mut App) {
     let list = state::PrList::load(app);
     app.insert(list);
+    app.insert_per_window::<peek::Peek>();
     app.fill(Slot::Page(PAGE), page::view);
     t3_ui::keep_fresh(app, Route::Page(PAGE), load::refresh_quietly);
     t3_images::register(app);
