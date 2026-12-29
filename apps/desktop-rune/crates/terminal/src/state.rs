@@ -280,17 +280,16 @@ pub fn free_id(app: &App, thread: &ThreadRef) -> String {
     let panel = layout(app, &Place::panel(thread));
     let terminals = app.get::<Terminals>();
     let feed = terminals.feeds.get(&thread.environment);
-    next_id(|id| {
-        let key = Key::new(thread, id);
-        drawer.contains(id)
-            || panel.contains(id)
-            || terminals.closing.contains(&key)
-            || feed.is_some_and(|feed| feed.terminals.contains_key(&key))
-    })
+    let remote = feed.into_iter().flat_map(|feed| feed.terminals.keys());
+    let known = remote.chain(&terminals.closing).filter(|key| &key.thread == thread);
+    let mut taken: HashSet<_> = known.filter_map(|key| number(&key.id)).collect();
+    taken.extend(drawer.ids().chain(panel.ids()).filter_map(|id| number(id)));
+    next_id(|id| number(id).is_some_and(|n| taken.contains(&n)))
 }
 
 fn number(id: &str) -> Option<u32> {
-    id.strip_prefix("term-").or_else(|| id.strip_prefix("terminal-"))?.parse().ok()
+    let rest = id.strip_prefix("term-").or_else(|| id.strip_prefix("terminal-"))?;
+    rest.split('-').next()?.parse().ok()
 }
 
 fn current_feed<'a>(app: &'a App, thread: &ThreadRef) -> Option<&'a Feed> {
@@ -303,6 +302,12 @@ pub fn is_busy(app: &App, thread: &ThreadRef, id: &Arc<str>) -> bool {
     let Some(feed) = current_feed(app, thread) else { return false };
     let key = Key { thread: thread.clone(), id: id.clone() };
     feed.terminals.get(&key).is_some_and(|summary| summary.busy)
+}
+
+/// An idle shell may have changed directory or have input waiting at the prompt.
+/// Two clicks before the next terminal snapshot must also get different shells.
+pub fn command_terminal(app: &App, thread: &ThreadRef) -> Arc<str> {
+    format!("{}-{}", free_id(app, thread), t3_store::new_id()).into()
 }
 
 /// Reuse an idle shell unless the script needs a dedicated one. Until a fresh snapshot
@@ -320,10 +325,7 @@ pub fn script_terminal(app: &App, thread: &ThreadRef, dedicated: bool) -> Arc<st
         }
         // Both term-3 and terminal-3-<uuid> occupy number 3.
         let id = &key.id;
-        let Some(rest) = id.strip_prefix("term-").or_else(|| id.strip_prefix("terminal-")) else {
-            continue;
-        };
-        let Some(n) = rest.split('-').next().and_then(|s| s.parse::<u32>().ok()) else { continue };
+        let Some(n) = number(id) else { continue };
         taken.insert(n);
         if !terminal.busy
             && !dedicated
@@ -377,7 +379,7 @@ pub fn folder(app: &App, key: &Key) -> Option<String> {
 }
 
 pub fn key(place: &Place, id: &str) -> Key {
-    Key { thread: place.thread.clone(), id: Arc::from(id) }
+    Key::new(&place.thread, id)
 }
 
 #[cfg(test)]
@@ -412,6 +414,9 @@ mod tests {
         );
         assert_eq!(&*script_terminal(&app, &thread, false), "terminal-2-0af3");
         assert_eq!(&*script_terminal(&app, &thread, true), "term-3");
+        let first = command_terminal(&app, &thread);
+        assert_eq!(number(&first), Some(3));
+        assert_ne!(first, command_terminal(&app, &thread));
         heard(&mut app, env, &json!({ "type": "remove", "threadId": "a", "terminalId": "term-1" }));
         assert_eq!(&*script_terminal(&app, &thread, true), "term-1");
 

@@ -21,7 +21,7 @@ pub fn run(app: &mut App, tx: &mut Tx, thread: &ThreadRef, script: &ProjectScrip
     launch(app, tx, thread, &script.command, Some(script));
 }
 
-/// A command from chat uses the same terminal, but never replaces the last project script.
+/// A command from chat never replaces the last project script.
 pub(super) fn launch(
     app: &mut App,
     tx: &mut Tx,
@@ -38,7 +38,11 @@ pub(super) fn launch(
     let (worktree, project) = (found.worktree_path.clone(), project.id.clone());
     let ends_with_thread = script.is_some_and(|script| script.stop_on_settle == Some(true));
 
-    let terminal = t3_terminal::script_terminal(app, thread, ends_with_thread);
+    let terminal = if script.is_some() {
+        t3_terminal::script_terminal(app, thread, ends_with_thread)
+    } else {
+        t3_terminal::command_terminal(app, thread)
+    };
     if let Some(script) = script {
         let ran_in = &mut app.get_mut::<Header>().scripts.ran_in;
         ran_in.insert((thread.clone(), script.id.clone()), terminal.clone());

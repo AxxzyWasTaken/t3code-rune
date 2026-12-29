@@ -29,12 +29,16 @@ pub fn shell(language: &str) -> bool {
 /// Rune removes a closed fence's final newline. Any remaining control character
 /// (including another newline) or invisible formatting could disguise the command.
 fn shell_command<'a>(language: &str, source: &'a str, open: bool) -> Option<&'a str> {
-    static HIDDEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{Cc}\p{Cf}]").unwrap());
+    static HIDDEN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]").unwrap());
     let command = source.trim();
     if open
         || !shell(language)
         || command.is_empty()
         || command.ends_with('\\')
+        || (command.ends_with('`')
+            && (language.eq_ignore_ascii_case("pwsh")
+                || language.eq_ignore_ascii_case("powershell")))
         || HIDDEN.is_match(source)
     {
         return None;
@@ -276,11 +280,21 @@ mod shell_tests {
     fn only_complete_visible_single_shell_commands_can_run() {
         assert_eq!(shell_command("Bash", "  git status  ", false), Some("git status"));
         assert_eq!(shell_command("pwsh", "Get-Location", false), Some("Get-Location"));
+        assert_eq!(shell_command("pwsh", "Get-Location `", false), None);
         assert_eq!(shell_command("sh", "pwd", true), None);
         assert_eq!(shell_command("rust", "pwd", false), None);
-        for source in
-            [" ", "pwd\n", "pwd\nls", "pwd\r", "pwd \\ ", "pwd\t", "pwd\u{202e}", "pwd\u{200b}"]
-        {
+        for source in [
+            " ",
+            "pwd\n",
+            "pwd\nls",
+            "pwd\r",
+            "pwd \\ ",
+            "pwd\t",
+            "pwd\u{202e}",
+            "pwd\u{200b}",
+            "pwd\u{2028}ls",
+            "pwd\u{2029}ls",
+        ] {
             assert_eq!(shell_command("sh", source, false), None);
         }
     }
