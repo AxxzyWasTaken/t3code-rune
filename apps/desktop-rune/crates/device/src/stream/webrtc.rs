@@ -23,7 +23,7 @@ use webrtc::peer_connection::{
 };
 use webrtc::rtp_transceiver::{RTCRtpTransceiverDirection, RTCRtpTransceiverInit};
 
-use super::{End, FIRST_FRAME, Shared, Video, Wire, net, protocol};
+use super::{End, FIRST_FRAME, Shared, Video, Wire, protocol};
 
 #[derive(Default)]
 pub(super) struct Controls {
@@ -61,11 +61,21 @@ impl PeerConnectionEventHandler for Handler {
 // Peer errors can include SDP, credentials or a URL. Never forward them to the UI or logs.
 impl From<webrtc::error::Error> for End {
     fn from(_: webrtc::error::Error) -> Self {
-        End::Retry(Some("Device stream connection failed. Reconnecting…".into()))
+        End::Retry(Some("Device stream connection failed.".into()))
     }
 }
 
-fn configuration(settings: &Value) -> RTCConfiguration {
+// The library's derived Debug includes the TURN password.
+#[derive(Default)]
+pub(super) struct Settings(RTCConfiguration);
+
+impl std::fmt::Debug for Settings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WebRTC settings (redacted)")
+    }
+}
+
+fn configuration(settings: &Value) -> Settings {
     let mut servers = Vec::new();
     for server in settings["iceServers"].as_array().into_iter().flatten() {
         let urls = match &server["urls"] {
@@ -84,10 +94,12 @@ fn configuration(settings: &Value) -> RTCConfiguration {
     } else {
         RTCIceTransportPolicy::All
     };
-    RTCConfigurationBuilder::new()
-        .with_ice_servers(servers)
-        .with_ice_transport_policy(policy)
-        .build()
+    Settings(
+        RTCConfigurationBuilder::new()
+            .with_ice_servers(servers)
+            .with_ice_transport_policy(policy)
+            .build(),
+    )
 }
 
 async fn connect(
@@ -115,6 +127,7 @@ async fn connect(
     let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     let tls = TurnTlsConfig::new(TurnTlsTrust::Roots(Arc::new(roots)))
         .map_err(|_| End::Fail("Could not set up a secure video relay.".into()))?;
+    let relay_only = config.ice_transport_policy() == RTCIceTransportPolicy::Relay;
     let peer = PeerConnectionBuilder::new()
         .with_configuration(config)
         .with_setting_engine(SettingEngineBuilder::new().with_turn_tls(tls).build())
@@ -123,7 +136,14 @@ async fn connect(
         .with_handler(handler)
         .with_udp_addrs(vec!["0.0.0.0:0", "[::]:0"])
         .build()
-        .await?;
+        .await
+        .map_err(|error| {
+            if relay_only {
+                End::Fail("Could not set up the device video relay.".into())
+            } else {
+                End::from(error)
+            }
+        })?;
     Ok(peer)
 }
 
@@ -147,16 +167,23 @@ async fn gather(
         .await
         .ok_or_else(|| End::Retry(Some("Could not start the video connection.".into())))?;
     if !offer.sdp.lines().any(|line| line.starts_with("a=candidate:")) {
-        return Err(End::Retry(Some(
-            "Device stream found no network candidates yet. Retrying…".into(),
-        )));
+        return Err(End::Retry(Some("Device stream found no network candidates yet.".into())));
     }
     Ok(offer)
 }
 
+// These are finite JSON requests, so limit the whole exchange even on a slow trickle.
+fn signalling_agent(limit: Duration) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(limit))
+        .build()
+        .into()
+}
+
 impl Shared {
-    pub(super) fn webrtc_settings(&self) -> Option<RTCConfiguration> {
-        let agent = net::agent(Duration::from_secs(5));
+    pub(super) fn webrtc_settings(&self) -> Option<Settings> {
+        let agent = signalling_agent(Duration::from_secs(5));
         if !self.halt.guard(&agent) {
             return None;
         }
@@ -178,7 +205,7 @@ impl Shared {
         id: &str,
         offer: RTCSessionDescription,
     ) -> Result<RTCSessionDescription, End> {
-        let agent = net::agent(FIRST_FRAME);
+        let agent = signalling_agent(FIRST_FRAME);
         if !self.halt.guard(&agent) {
             return Err(End::Stopped);
         }
@@ -186,14 +213,12 @@ impl Shared {
         let mut response = self
             .hub
             .post(&agent, &self.signal_path("offer"), Some(&body))
-            .map_err(|_| End::Retry(Some("Could not reach the device. Retrying…".into())))?;
+            .map_err(|_| End::Retry(Some("Could not reach the device.".into())))?;
         match response.status().as_u16() {
             200..=299 => {}
             401 | 403 => return Err(End::Unauthorized),
             status => {
-                return Err(End::Retry(Some(format!(
-                    "Device stream offer failed ({status}). Retrying…"
-                ))));
+                return Err(End::Retry(Some(format!("Device stream offer failed ({status})."))));
             }
         }
         response
@@ -201,12 +226,10 @@ impl Shared {
             .read_json::<RTCSessionDescription>()
             .ok()
             .filter(|answer| answer.sdp_type == RTCSdpType::Answer)
-            .ok_or_else(|| {
-                End::Retry(Some("Device stream returned an invalid answer. Retrying…".into()))
-            })
+            .ok_or_else(|| End::Retry(Some("Device stream returned an invalid answer.".into())))
     }
 
-    pub(super) fn webrtc(&self, config: RTCConfiguration) {
+    pub(super) fn webrtc(&self, Settings(config): Settings) {
         self.peer.active.store(true, Ordering::Relaxed);
         while !self.halt.stopped() {
             let Err(end) = self.session(config.clone()) else { return };
@@ -232,20 +255,22 @@ impl Shared {
             let offer = gather(&peer, &handler.gathered).await?;
             offered = true;
             let answer = self.exchange(&id, offer)?;
-            peer.set_remote_description(answer).await?;
+            peer.set_remote_description(answer).await.map_err(|_| {
+                End::Retry(Some("Device stream returned an invalid answer.".into()))
+            })?;
             self.push(Video::Restart(None));
             if let Some(track) = tracks.recv().await {
                 self.receive(track).await?;
             }
-            Err(End::Retry(Some("Device stream ended. Reconnecting…".into())))
+            Err(End::Retry(Some("Device stream ended.".into())))
         };
         let stalled =
             async { while timeout(FIRST_FRAME, self.peer.presented.notified()).await.is_ok() {} };
         let result = runtime.block_on(async {
             tokio::select! {
                 _ = self.peer.stop.notified() => Ok(()),
-                _ = handler.failed.notified() => Err(End::Retry(Some("Device stream connection failed. Reconnecting…".into()))),
-                _ = stalled => Err(End::Retry(Some("Device stream stalled. Reconnecting…".into()))),
+                _ = handler.failed.notified() => Err(End::Retry(Some("Device stream connection failed.".into()))),
+                _ = stalled => Err(End::Retry(Some("Device stream stalled.".into()))),
                 end = play => end,
             }
         });
@@ -253,10 +278,7 @@ impl Shared {
         drop(runtime);
         if offered {
             // Release the capture even if the panel closed while the offer was in flight.
-            let agent = ureq::Agent::config_builder()
-                .timeout_global(Some(Duration::from_secs(2)))
-                .build()
-                .into();
+            let agent = signalling_agent(Duration::from_secs(2));
             let _ =
                 self.hub.post(&agent, &self.signal_path("close"), Some(&json!({"sessionId": id})));
         }
@@ -316,7 +338,7 @@ impl Shared {
             };
             frame.extend_from_slice(&nals);
             if frame.len() > 64 << 20 || self.behind() {
-                return Err(End::Retry(Some("Video decoder fell behind. Reconnecting…".into())));
+                return Err(End::Retry(Some("Video decoder fell behind.".into())));
             }
             if !header.marker || frame.is_empty() {
                 continue;
@@ -351,6 +373,8 @@ mod tests {
                 {"urls": ["turn:example.org", "turns:example.org?transport=tcp"], "username": "viewer", "credential":"test"}
             ]
         }));
+        assert_eq!(format!("{config:?}"), "WebRTC settings (redacted)");
+        let Settings(config) = config;
         assert_eq!(config.ice_transport_policy(), RTCIceTransportPolicy::Relay);
         let servers = config.ice_servers();
         assert_eq!(servers[0].urls, ["stun:example.org"]);

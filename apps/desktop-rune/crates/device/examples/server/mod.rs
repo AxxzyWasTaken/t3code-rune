@@ -68,6 +68,11 @@ impl Fake {
             return respond(&mut stream, 401, "text/plain", b"");
         }
         if request.to_lowercase().contains("upgrade: websocket") {
+            if path.contains("video=0") && self.state.lock().unwrap()["stallInput"] == true {
+                self.hear("waiting for upgrade");
+                let _ = std::io::copy(&mut stream, &mut std::io::sink());
+                return;
+            }
             let Ok(socket) = tungstenite::accept(stream) else { return };
             if path.contains("serve-sim") {
                 self.sim_input(socket);

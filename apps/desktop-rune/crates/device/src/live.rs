@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use t3_core::{App, ThreadRef};
 use t3_prefs::t;
 use t3_ui::Toast;
+use uuid::Uuid;
 
 use crate::codec;
 use crate::model::{
@@ -44,8 +45,8 @@ pub struct Live {
     /// Keeps the last frame while the stream reconnects.
     pub pixels: Pixels,
     stream: Option<Stream>,
-    /// Counts streams, so events still on their way from an old one are ignored.
-    generation: u64,
+    /// Unique across panel remounts, so a late event cannot change the next device.
+    generation: Uuid,
     pub status: Status,
     pub framed: bool,
     /// The stream has been silent long enough to say so.
@@ -149,7 +150,7 @@ pub fn start(app: &mut App, thread: &ThreadRef) {
         hub,
         pixels: Pixels::new(),
         stream: None,
-        generation: 0,
+        generation: Uuid::nil(),
         status: Status::Connecting,
         framed: false,
         waiting: false,
@@ -197,8 +198,9 @@ pub fn end(app: &mut App, thread: &ThreadRef, device: &DeviceKey) {
 pub fn connect(app: &mut App, thread: &ThreadRef) {
     let Some(handle) = app.handle.clone() else { return };
     let Some(live) = live_mut(app, thread) else { return };
-    live.generation += 1;
+    live.generation = Uuid::new_v4();
     live.status = Status::Connecting;
+    live.recording = Recording::Off;
     live.framed = false;
     live.input = false;
     live.input_detail = None;
@@ -221,21 +223,22 @@ pub fn connect(app: &mut App, thread: &ThreadRef) {
     });
 }
 
-fn current<'a>(app: &'a mut App, thread: &ThreadRef, generation: u64) -> Option<&'a mut Live> {
+fn current<'a>(app: &'a mut App, thread: &ThreadRef, generation: Uuid) -> Option<&'a mut Live> {
     live_mut(app, thread).filter(|live| live.generation == generation)
 }
 
 /// Ends every stream on screen.
 pub fn codec_off(app: &mut App) {
     for live in app.get_mut::<Devices>().live.values_mut() {
-        live.generation += 1;
+        live.generation = Uuid::nil();
         live.stream = None;
+        live.recording = Recording::Off;
         live.input = false;
         live.status = Status::Failed(CODEC_OFF.into());
     }
 }
 
-fn open(app: &mut App, thread: &ThreadRef, generation: u64) {
+fn open(app: &mut App, thread: &ThreadRef, generation: Uuid) {
     let Some(handle) = app.handle.clone() else { return };
     let Some(live) = current(app, thread, generation) else { return };
     let of = thread.clone();
@@ -254,10 +257,13 @@ fn open(app: &mut App, thread: &ThreadRef, generation: u64) {
     }
 }
 
-fn hear(app: &mut App, tx: &mut Tx, thread: &ThreadRef, generation: u64, event: Event) {
+fn hear(app: &mut App, tx: &mut Tx, thread: &ThreadRef, generation: Uuid, event: Event) {
     // The recording is the person's even if they have left the device since.
     if let Event::Recorded(result) = event {
-        return recorded(app, tx, thread, result);
+        if let Some(live) = current(app, thread, generation) {
+            live.recording = Recording::Off;
+        }
+        return recorded(app, tx, result);
     }
     let Some(live) = current(app, thread, generation) else {
         return tx.live_only();
@@ -268,7 +274,7 @@ fn hear(app: &mut App, tx: &mut Tx, thread: &ThreadRef, generation: u64, event: 
             live.waiting = false;
             let of = thread.clone();
             t3_ui::after(app, Duration::from_secs(2), move |app, _| {
-                if let Some(live) = live_mut(app, &of) {
+                if let Some(live) = current(app, &of, generation) {
                     live.waiting = live.status == Status::Connecting;
                 }
             });
@@ -524,10 +530,7 @@ fn record_to(app: &mut App, thread: &ThreadRef, path: PathBuf) {
     }
 }
 
-fn recorded(app: &mut App, tx: &mut Tx, thread: &ThreadRef, result: Result<PathBuf, String>) {
-    if let Some(live) = live_mut(app, thread) {
-        live.recording = Recording::Off;
-    }
+fn recorded(app: &mut App, tx: &mut Tx, result: Result<PathBuf, String>) {
     let toast = match result {
         Ok(path) => {
             Toast::success(t(app, "Recording saved", &[])).description(path.display().to_string())

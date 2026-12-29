@@ -71,6 +71,14 @@ impl Fake {
         }
         assert_eq!(body["codec"], "h264");
         *self.session.lock().unwrap() = Some(id);
+        if self.state.lock().unwrap()["badAnswer"] == true {
+            return respond(
+                stream,
+                200,
+                "application/json",
+                br#"{"type":"answer","sdp":"invalid private description"}"#,
+            );
+        }
         let offer: RTCSessionDescription = serde_json::from_value(body).unwrap();
         assert_eq!(offer.sdp_type, RTCSdpType::Offer);
         assert!(offer.sdp.contains("a=recvonly") && offer.sdp.contains("a=candidate:"));
