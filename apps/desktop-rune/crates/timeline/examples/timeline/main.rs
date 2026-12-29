@@ -12,6 +12,7 @@
 //! `SHOW=bulk MEASURE=append` times streamed text updates separately from drawing frames.
 //! `T3_MODE=light` draws it on the light theme.
 //! `loading` and `syncing` leave the message stream pending, without and with cached messages.
+//! `sync-error` keeps saved messages visible after the stream fails.
 //! `REVEAL=<item id>` jumps to an item, and `STREAM=1` writes to the long thread.
 
 mod after;
@@ -94,7 +95,7 @@ fn setup(app: &mut App) {
         };
         app.environments.insert(thread.environment.clone(), connected);
     }
-    if after::shows(&show) || matches!(show.as_str(), "loading" | "syncing") {
+    if after::shows(&show) || matches!(show.as_str(), "loading" | "syncing" | "sync-error") {
         after::connect(app, &thread);
     }
     if let Some(problem) = agent::problem(&show) {
