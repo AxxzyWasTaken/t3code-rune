@@ -62,6 +62,11 @@ pub struct OpenFileLink {
     pub path: String,
     pub line: Option<u32>,
 }
+/// Whether the system rejected Drift's shortcut because another app holds it.
+pub struct DriftShortcutTaken(pub bool);
+
+/// Let the shortcut recorder receive the current global chord without starting the microphone.
+pub struct RecordingDriftShortcut(pub bool);
 
 /// Shows something in the right panel, opening the panel if it is closed.
 pub struct OpenPanel {

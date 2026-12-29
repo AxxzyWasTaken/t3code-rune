@@ -331,7 +331,7 @@ pub fn has_computer_use(app: &App, environment: &str) -> bool {
     let is_mac = config(app, environment)
         .and_then(|config| config.get("environment"))
         .is_some_and(|environment| environment["platform"]["os"] == "darwin");
-    is_mac && has_setting(app, environment, "enableAgentComputerUse")
+    is_mac && confirmed_bool(app, environment, "enableAgentComputerUse").is_some()
 }
 
 /// Whether any connected server has a setting.
@@ -788,6 +788,7 @@ mod tests {
             let mut app = App::default();
             app.insert(Servers::default());
             let server = Server {
+                fresh: true,
                 loaded: true,
                 config: object(json!({"environment": {"platform": {"os": os}}})),
                 confirmed: object(settings),
@@ -795,6 +796,8 @@ mod tests {
             };
             app.get_mut::<Servers>().by_id.insert("one".into(), server);
             assert_eq!(has_computer_use(&app, "one"), expected);
+            app.get_mut::<Servers>().by_id.get_mut("one").unwrap().fresh = false;
+            assert!(!has_computer_use(&app, "one"));
         }
     }
 }
