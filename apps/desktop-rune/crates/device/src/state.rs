@@ -8,11 +8,25 @@ use t3_core::{
     App, EnvironmentId, ThreadRef,
     intent::{Connected, Disconnected},
 };
+use t3_prefs::server;
 use t3_rpc::{RpcError, StreamEvent, Subscription};
 use t3_ui::Toast;
 
 use crate::live::Live;
 use crate::model::{self, Device, DeviceKey, HostStatus, ServiceState, Session};
+
+/// A new session opened outside this client's picker.
+pub struct Revealed {
+    pub thread: ThreadRef,
+    pub device: DeviceKey,
+}
+
+pub struct Ended {
+    pub thread: ThreadRef,
+    pub device: DeviceKey,
+}
+
+pub struct FloatRequested(pub ThreadRef);
 
 /// The setup dialog's key.
 pub const SETUP: &str = "device-setup";
@@ -23,6 +37,7 @@ pub struct Devices {
     threads: HashMap<ThreadRef, Thread>,
     /// The device on screen in each thread that shows one.
     pub live: HashMap<ThreadRef, Live>,
+    pub next_stream: u64,
 }
 
 /// What setup is waiting for.
@@ -43,6 +58,7 @@ pub struct Environment {
     /// Asking for the list also starts the hub, so it happens once each time a panel appears.
     listed: bool,
     seen: HashSet<Session>,
+    baseline: bool,
     pub stopping: HashSet<DeviceKey>,
     pub stop_error: Option<String>,
     /// The discovery warning closed for each host. A different one shows again.
@@ -55,6 +71,7 @@ pub struct Environment {
 #[derive(Default)]
 pub struct Thread {
     pub shown: bool,
+    floating: bool,
     target: Option<DeviceKey>,
     pub opening: Option<Device>,
     pub error: Option<String>,
@@ -86,15 +103,44 @@ impl Environment {
 pub fn register(app: &mut App) {
     app.insert(Devices::default());
     app.on(|app, _, Connected(id): &Connected| {
-        if is_shown(app, id) {
-            follow(app, id);
-        }
+        watch(app, id);
+    });
+    app.on::<server::ServerSettingsChanged>(|app, _, settings| {
+        watch(app, &settings.environment);
     });
     app.on(|app, _, Disconnected(id): &Disconnected| {
         if let Some(environment) = app.get_mut::<Devices>().environments.get_mut(id) {
             environment.updates = None;
         }
     });
+}
+
+fn agent_access(app: &App, id: &EnvironmentId) -> bool {
+    let settings = server::settings(app, id);
+    settings.enable_device_support && settings.enable_agent_device_access
+}
+
+fn watch(app: &mut App, id: &EnvironmentId) {
+    let needed = is_shown(app, id)
+        || agent_access(app, id)
+        || app
+            .get::<Devices>()
+            .threads
+            .iter()
+            .any(|(thread, state)| thread.environment == *id && state.floating);
+    if needed {
+        if environment(app, id).is_none_or(|env| env.updates.is_none()) {
+            follow(app, id);
+        }
+    } else if let Some(env) = app.get_mut::<Devices>().environments.get_mut(id) {
+        env.updates = None;
+        env.baseline = false;
+    }
+}
+
+pub fn set_floating(app: &mut App, thread: &ThreadRef, floating: bool) {
+    thread_mut(app, thread).floating = floating;
+    watch(app, &thread.environment);
 }
 
 pub fn environment<'a>(app: &'a App, id: &str) -> Option<&'a Environment> {
@@ -143,6 +189,7 @@ pub fn hidden(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     thread_mut(app, thread).shown = false;
     environment_mut(app, &thread.environment).setup_step = 0;
     t3_ui::close(app, tx, SETUP);
+    watch(app, &thread.environment);
 }
 
 fn is_shown(app: &App, id: &EnvironmentId) -> bool {
@@ -156,7 +203,7 @@ pub fn follow(app: &mut App, id: &EnvironmentId) {
     let updates =
         app.subscribe(id, "subscribeDeviceState", json!({}), move |app, tx, event| match event {
             StreamEvent::Values(values) => {
-                if let Some(value) = values.into_iter().next_back() {
+                for value in values {
                     update(app, tx, &theirs, value);
                 }
             }
@@ -184,25 +231,75 @@ fn update(app: &mut App, tx: &mut Tx, id: &EnvironmentId, value: Value) {
             return;
         }
     }
-    let sessions: HashSet<Session> = environment.state.sessions.iter().cloned().collect();
-    let mut new: Vec<Session> = sessions.difference(&environment.seen).cloned().collect();
-    new.sort_by(|a, b| a.opened_at.cmp(&b.opened_at));
-    environment.seen = sessions;
-    // A device an agent or another window opened takes the panel when nothing else has it.
-    for session in new {
-        let of = ThreadRef { environment: id.clone(), thread: session.thread_id.as_str().into() };
-        if active(app, &of).is_none() {
-            let thread = thread_mut(app, &of);
-            if thread.opening.is_none() {
-                thread.target = Some((session.host_id, session.device_id));
-            }
-        }
-    }
+    sessions_changed(app, tx, id, agent_access(app, id));
     tx.animated();
-    list_once(app, id);
+    if is_shown(app, id) {
+        list_once(app, id);
+    }
     let needs_setup = environment_mut(app, id).needs_setup();
     if is_shown(app, id) && needs_setup == set_up {
         if needs_setup { t3_ui::open(app, tx, SETUP) } else { t3_ui::close(app, tx, SETUP) }
+    }
+}
+
+fn sessions_changed(app: &mut App, tx: &mut Tx, id: &EnvironmentId, reveal: bool) {
+    let environment = environment_mut(app, id);
+    // An opening session can arrive before its device summary. Wait for both.
+    let sessions: HashSet<_> = environment
+        .state
+        .sessions
+        .iter()
+        .filter(|session| {
+            environment.seen.contains(*session)
+                || environment.state.devices.iter().any(|device| {
+                    device.id == session.device_id && device.host_id == session.host_id
+                })
+        })
+        .cloned()
+        .collect();
+    let mut new: Vec<_> = sessions.difference(&environment.seen).cloned().collect();
+    new.sort_by(|a, b| a.opened_at.cmp(&b.opened_at));
+    let previous = std::mem::replace(&mut environment.seen, sessions);
+    let baseline = std::mem::replace(&mut environment.baseline, true);
+    let thread_ref = |session: &Session| ThreadRef {
+        environment: id.clone(),
+        thread: session.thread_id.as_str().into(),
+    };
+    let ended: Vec<_> = previous
+        .into_iter()
+        .filter(|old| {
+            !environment.state.sessions.iter().any(|now| {
+                now.thread_id == old.thread_id
+                    && now.host_id == old.host_id
+                    && now.device_id == old.device_id
+            })
+        })
+        .collect();
+    for session in ended {
+        app.emit(
+            tx,
+            Ended { thread: thread_ref(&session), device: (session.host_id, session.device_id) },
+        );
+    }
+    for session in new {
+        let of = thread_ref(&session);
+        let key = (session.host_id, session.device_id);
+        let picker = thread(app, &of).is_some_and(|state| {
+            state.opening.as_ref().is_some_and(|device| {
+                device.host_id == key.0
+                    && device.id == session.opened_as.as_ref().unwrap_or(&key.1).as_str()
+            })
+        });
+        if picker {
+            continue;
+        }
+        if baseline && reveal {
+            app.emit(tx, Revealed { thread: of, device: key });
+        } else if active(app, &of).is_none()
+            && thread(app, &of).is_none_or(|state| state.opening.is_none())
+        {
+            select(app, &of, key);
+        }
     }
 }
 
@@ -260,11 +357,19 @@ pub fn open(app: &mut App, thread: &ThreadRef, device: Device) {
             Ok(session) => {
                 let id = |name: &str| session[name].as_str().unwrap_or_default().to_owned();
                 state.target = Some((id("hostId"), id("deviceId")));
+                // Some servers acknowledge an open before publishing the snapshot.
+                if let Ok(opened) = serde_json::from_value::<Session>(session) {
+                    environment_mut(app, &of.environment).seen.insert(opened);
+                }
             }
             Err(error) => state.error = Some(model::error_text(&error)),
         }
         tx.animated();
     });
+}
+
+pub fn select(app: &mut App, thread: &ThreadRef, key: DeviceKey) {
+    thread_mut(app, thread).target = Some(key);
 }
 
 /// Back to the list. The device keeps running and stays open for the thread.
@@ -334,4 +439,50 @@ pub fn check_support(app: &mut App, id: &EnvironmentId) {
     app.call(id, "device.list", json!({}), move |app, _, _| {
         environment_mut(app, &theirs).setup_work = None;
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_new_sessions_with_a_device_and_no_picker_reveal() {
+        let mut app = App::default();
+        register(&mut app);
+        app.insert(Vec::<(ThreadRef, DeviceKey)>::new());
+        app.on::<Revealed>(|app, _, shown| {
+            app.get_mut::<Vec<(ThreadRef, DeviceKey)>>()
+                .push((shown.thread.clone(), shown.device.clone()))
+        });
+        let id: EnvironmentId = "studio".into();
+        let thread = ThreadRef { environment: id.clone(), thread: "one".into() };
+        let mut snapshot = json!({
+            "sessions":[{"threadId":"one","hostId":"local","deviceId":"live","openedAt":"1"}],
+            "devices":[{"hostId":"local","id":"live","name":"Phone","platform":"android"}]
+        });
+        let apply = |app: &mut App, value: &Value| {
+            environment_mut(app, &id).state = ServiceState::read(value.clone()).unwrap();
+            sessions_changed(app, &mut Tx::default(), &id, true);
+        };
+        apply(&mut app, &snapshot);
+        snapshot["sessions"][0]["openedAt"] = json!("2");
+        snapshot["sessions"][0]["openedAs"] = json!("avd");
+        let mut requested = active(&app, &thread).unwrap().clone();
+        requested.id = "avd".into();
+        thread_mut(&mut app, &thread).opening = Some(requested);
+        apply(&mut app, &snapshot);
+        thread_mut(&mut app, &thread).opening = None;
+        snapshot["sessions"][0]["threadId"] = json!("two");
+        snapshot["sessions"][0]["hostId"] = json!("other");
+        apply(&mut app, &snapshot);
+        assert!(app.get::<Vec<(ThreadRef, DeviceKey)>>().is_empty());
+        snapshot["devices"][0]["hostId"] = json!("other");
+        apply(&mut app, &snapshot);
+        apply(&mut app, &snapshot);
+        let expected = ThreadRef { environment: id, thread: "two".into() };
+        assert_eq!(
+            app.get::<Vec<(ThreadRef, DeviceKey)>>(),
+            &[(expected, ("other".into(), "live".into()))]
+        );
+    }
 }

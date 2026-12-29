@@ -40,6 +40,7 @@ pub enum Recording {
 
 pub struct Live {
     pub device: Device,
+    views: usize,
     pub kind: HostKind,
     hub: Hub,
     /// Keeps the last frame while the stream reconnects.
@@ -129,6 +130,10 @@ pub fn live_mut<'a>(app: &'a mut App, thread: &ThreadRef) -> Option<&'a mut Live
 /// Runs when a thread's active device appears on screen.
 pub fn start(app: &mut App, thread: &ThreadRef) {
     let Some(device) = state::active(app, thread).cloned() else { return };
+    if let Some(live) = live_mut(app, thread).filter(|live| live.device.is(&device.key())) {
+        live.views += 1;
+        return;
+    }
     let Some(server) = app.environments.get(&thread.environment) else { return };
     let service = &state::environment(app, &thread.environment).expect("it has a device").state;
     let kind = service.host(&device.host_id).map(|host| host.kind).unwrap_or_default();
@@ -146,6 +151,7 @@ pub fn start(app: &mut App, thread: &ThreadRef) {
         wire: if leased || device.platform == Platform::Ios { Wire::Sim } else { Wire::Emu },
     };
     let live = Live {
+        views: 1,
         kind,
         hub,
         pixels: Pixels::new(),
@@ -187,18 +193,34 @@ pub fn start(app: &mut App, thread: &ThreadRef) {
     }
 }
 
-/// Runs when the device leaves the screen, which can be after the next one has started.
+/// Rune unmounts the old view before mounting the new one. Give a panel or
+/// floating player taking over this device the rest of the frame to claim it.
 pub fn end(app: &mut App, thread: &ThreadRef, device: &DeviceKey) {
-    if live(app, thread).is_some_and(|live| live.device.is(device)) {
-        app.get_mut::<Devices>().live.remove(thread);
+    let Some(view) = live_mut(app, thread).filter(|live| live.device.is(device)) else { return };
+    view.views -= 1;
+    if view.views != 0 {
+        return;
     }
+    let Some(handle) = app.handle.clone() else {
+        app.get_mut::<Devices>().live.remove(thread);
+        return;
+    };
+    let thread = thread.clone();
+    handle.update(move |app: &mut App, _: &mut Tx| {
+        if live(app, &thread).is_some_and(|live| live.views == 0) {
+            app.get_mut::<Devices>().live.remove(&thread);
+        }
+    });
 }
 
 /// Opens the stream, or opens it again after it failed.
 pub fn connect(app: &mut App, thread: &ThreadRef) {
     let Some(handle) = app.handle.clone() else { return };
-    let Some(live) = live_mut(app, thread) else { return };
-    live.generation = Uuid::new_v4();
+    // A replaced device can still have decoder callbacks queued for this thread.
+    let devices = app.get_mut::<Devices>();
+    let Some(live) = devices.live.get_mut(thread) else { return };
+    devices.next_stream += 1;
+    live.generation = devices.next_stream;
     live.status = Status::Connecting;
     live.recording = Recording::Off;
     live.framed = false;
@@ -230,7 +252,7 @@ fn current<'a>(app: &'a mut App, thread: &ThreadRef, generation: Uuid) -> Option
 /// Ends every stream on screen.
 pub fn codec_off(app: &mut App) {
     for live in app.get_mut::<Devices>().live.values_mut() {
-        live.generation = Uuid::nil();
+        live.generation = 0;
         live.stream = None;
         live.recording = Recording::Off;
         live.input = false;

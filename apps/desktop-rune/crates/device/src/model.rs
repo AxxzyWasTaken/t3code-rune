@@ -141,6 +141,7 @@ pub struct Session {
     pub host_id: String,
     pub device_id: String,
     pub opened_at: String,
+    pub opened_as: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
