@@ -324,6 +324,18 @@ impl WebView {
         self.page.take_picture(request);
     }
 
+    /// Reads presses since the last recorded frame. Returns JSON through the same script
+    /// callback as the picker, identified by the recording's request id.
+    pub fn recording_input(&self, request: Arc<str>, keys: bool, clicks: bool) {
+        let script = include_str!("recording.js");
+        let id = json!(request);
+        self.page.evaluate(request, &format!("{script}({id}, {keys}, {clicks})"));
+    }
+
+    pub fn stop_recording_input(&self) {
+        self.page.run("window.__t3RecordingInput?.stop()");
+    }
+
     /// Finds the element at a point, in the page's own pixels. Answers with [`Event::Picked`].
     pub fn pick(&self, request: Arc<str>, [x, y]: [f32; 2]) {
         let script = include_str!("pick.js").trim_end().trim_end_matches(';');

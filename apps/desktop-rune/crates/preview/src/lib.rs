@@ -12,6 +12,7 @@ mod float;
 mod float_layout;
 mod frames;
 mod history;
+mod indicators;
 mod keyboard;
 mod live;
 mod note;
