@@ -6,7 +6,7 @@ use std::rc::Rc;
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::ProgressCircle;
 use t3_core::{App, Route, intent};
-use t3_prefs::{client, t, t_in};
+use t3_prefs::{client, now_ms, t, t_in};
 use t3_ui::{Button, Empty, Icon, Tone, font, icon, outline_badge};
 
 use crate::catalog::Model;
@@ -110,7 +110,7 @@ fn models<'a>(subject: &Subject<'a>, entry: &'a Entry<'a>) -> Vec<ModelRow> {
         !is_alias && (entry.is_ready() || entry.enabled && it.is_unavailable)
     };
     let mark = Mark::of(&subject.catalog.entries, entry);
-    let windows = limits::windows(entry.it);
+    let (windows, now) = (limits::windows(entry.it), now_ms());
     let is_selected = |slug: &str| {
         let is_it = |instance: &str, model: &str| instance == entry.id() && model == slug;
         match subject.several {
@@ -137,7 +137,7 @@ fn models<'a>(subject: &Subject<'a>, entry: &'a Entry<'a>) -> Vec<ModelRow> {
             is_favorite: subject.catalog.is_favorite(entry.id(), model.slug()),
             is_selected: is_selected(model.slug()),
             star_on_hover: false,
-            limit: limits::first(entry.it, &windows, model.slug()),
+            limit: limits::first(entry.it, &windows, model.slug(), now),
         })
         .collect()
 }

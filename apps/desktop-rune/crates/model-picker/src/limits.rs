@@ -69,13 +69,17 @@ pub struct Limit {
     pub left: i64,
 }
 
-/// The session's allowance, or the week's for a plan without one.
-pub fn first(provider: &ServerProvider, windows: &[Window], model: &str) -> Option<Limit> {
-    let of_kind = |kind: &str| {
-        windows
-            .iter()
-            .find(|it| it.kind == kind && it.is_for(model) && in_scope(provider, model, &it.id))
-    };
+/// The session's allowance, or the week's for a plan without one. A figure from before a reset
+/// says nothing about what is left now, so it does not count.
+pub fn first(
+    provider: &ServerProvider,
+    windows: &[Window],
+    model: &str,
+    now: i64,
+) -> Option<Limit> {
+    let applies =
+        |it: &Window| it.is_current(now) && it.is_for(model) && in_scope(provider, model, &it.id);
+    let of_kind = |kind: &str| windows.iter().find(|it| it.kind == kind && applies(it));
     let window = of_kind("session").or_else(|| of_kind("weekly"))?;
     let left = (100.0 - window.used_percent?.clamp(0.0, 100.0)).round() as i64;
     Some(Limit { label: window.label.clone(), left })
@@ -87,6 +91,11 @@ pub fn windows(provider: &ServerProvider) -> Vec<Window> {
 }
 
 impl Window {
+    /// Whether it has not reset since it was read.
+    fn is_current(&self, now: i64) -> bool {
+        self.resets_at.as_deref().and_then(parse_time).is_none_or(|at| at > now)
+    }
+
     /// Whether the server lets it count for `model`.
     fn is_for(&self, model: &str) -> bool {
         let maker = model.split('/').next().unwrap_or_default();
@@ -131,7 +140,7 @@ fn blocking(provider: &ServerProvider, model: &str, now: i64) -> Option<UsedUp> 
             !it.overage_allowed && it.id != ignored && it.used_percent.unwrap_or(0.0) >= 100.0
         })
         .filter(|it| it.is_for(model))
-        .filter(|it| it.resets_at.as_deref().and_then(parse_time).is_none_or(|at| at > now))
+        .filter(|it| it.is_current(now))
         .collect();
     let first = |blocks: &dyn Fn(&str) -> bool| used_up.iter().find(|it| blocks(&it.id));
     let out = |id: &str| used_up.iter().any(|it| it.id == id);

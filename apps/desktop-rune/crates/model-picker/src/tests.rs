@@ -341,7 +341,7 @@ fn a_row_shows_the_session_or_else_the_week_that_counts_for_its_model() {
         let limits = json!({ "usageLimits": { "windows": windows.collect::<Vec<_>>() } });
         let server = Server::new(json!([with(provider("one", driver, json!([])), limits)]));
         let it = &server.providers[0];
-        limits::first(it, &limits::windows(it), model).map(|it| (it.label, it.left))
+        limits::first(it, &limits::windows(it), model, 0).map(|it| (it.label, it.left))
     };
     let claude = [("seven_day_opus", "weekly", 90), ("seven_day", "weekly", 40)];
     assert_eq!(shown("claudeAgent", &claude, "claude-sonnet-5"), Some(("seven_day".into(), 60)));
@@ -350,6 +350,23 @@ fn a_row_shows_the_session_or_else_the_week_that_counts_for_its_model() {
     let families = [("gemini-5h", "session", 10), ("3p-5h", "session", 80)];
     assert_eq!(shown("antigravity", &families, "claude-opus-5"), Some(("3p-5h".into(), 20)));
     assert_eq!(shown("cursor", &[("totalPercentUsed", "monthly", 50)], "auto"), None);
+}
+
+#[test]
+fn a_row_skips_a_limit_that_has_reset_since_it_was_read() {
+    let limits = json!({ "usageLimits": { "windows": [
+        { "id": "five_hour", "kind": "session", "label": "5h", "usedPercent": 100,
+            "resetsAt": "2030-01-01T00:00:00.000Z" },
+        { "id": "seven_day", "kind": "weekly", "label": "Weekly", "usedPercent": 40 },
+    ] } });
+    let server = Server::new(json!([with(provider("one", "claudeAgent", json!([])), limits)]));
+    let it = &server.providers[0];
+    let left_at = |time: &str| {
+        let now = t3_prefs::parse_time(time).unwrap();
+        limits::first(it, &limits::windows(it), "claude-opus-5", now).map(|it| it.left)
+    };
+    assert_eq!(left_at("2029-12-31T23:00:00.000Z"), Some(0));
+    assert_eq!(left_at("2030-01-01T00:00:00.000Z"), Some(60));
 }
 
 #[test]
