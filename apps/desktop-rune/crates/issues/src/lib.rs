@@ -21,6 +21,7 @@ mod threads;
 mod words;
 
 use rune::{Cx, El, Tx};
+use t3_core::intent::Panel;
 use t3_core::{App, EnvironmentId, Route, Slot};
 use t3_pr_detail::ShowPullRequest;
 use t3_prefs::server::ServerConfigChanged;
@@ -75,4 +76,32 @@ pub fn introduce(app: &mut App, environment: &EnvironmentId, url: &str, referenc
 /// Reads an issue again after it was changed elsewhere.
 pub fn refresh(app: &mut App, tx: &mut Tx, environment: &EnvironmentId, url: &str) {
     detail_state::read(app, tx, &(environment.clone(), url.to_owned()), true);
+}
+
+/// A pull request opened from the issue takes the issue's place.
+pub fn selected_panel(app: &App) -> Option<Panel> {
+    let issues = app.try_get::<state::Issues>()?;
+    let (environment, url) = issues.selected.clone()?;
+    match issues.pull_request.clone() {
+        Some((environment, url)) => Some(Panel::PullRequest { environment, url }),
+        None => Some(Panel::Issue { environment, url }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn follows_the_detail_opened_from_an_issue() {
+        let mut app = App::default();
+        app.insert(state::Issues::default());
+        assert!(selected_panel(&app).is_none());
+        state::issues_mut(&mut app).selected = Some(("local".into(), "issue".into()));
+        assert!(matches!(selected_panel(&app), Some(Panel::Issue { url, .. }) if url == "issue"));
+        state::issues_mut(&mut app).pull_request = Some(("remote".into(), "pr".into()));
+        assert!(
+            matches!(selected_panel(&app), Some(Panel::PullRequest { url, .. }) if url == "pr")
+        );
+    }
 }

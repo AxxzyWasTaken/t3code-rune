@@ -6,6 +6,7 @@ mod frame;
 mod linked;
 mod page_notes;
 mod proactive;
+mod reference;
 mod reopen;
 mod state;
 mod subagents;
@@ -21,6 +22,7 @@ use t3_core::{App, ChatPane, Route, Slot, Split, ThreadRef};
 use t3_prefs::{keys, ui_state};
 
 pub use frame::{Drawer, HALF_WIDTH, drawer, drawer_width, leaves_card};
+pub use reference::{Reference, active_reference};
 use state::{Surface, Tabs};
 
 const THREADS: &str = "rightPanel.thread.";
