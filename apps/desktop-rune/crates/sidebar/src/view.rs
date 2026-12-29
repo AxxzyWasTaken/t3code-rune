@@ -33,6 +33,8 @@ pub fn sidebar(app: &App, cx: &mut Cx<App>) -> El {
     menus::draw(app);
     // A narrow header would otherwise show past the edge of a hidden pane.
     let content = col()
+        .role("navigation")
+        .label(t(app, "Threads", &[]))
         .w_full()
         .h_full()
         .clip_x()
@@ -79,6 +81,8 @@ fn body(app: &App) -> El {
     let rows = viewport(col().w_full().children(above).child(rows))
         .key(LIST)
         .focusable(true)
+        .landmark_entry()
+        .focus_ring(1.5, -1.5, app.colors.focus)
         .on_key(on_key)
         .label(t(app, "Threads", &[]));
     if settled_only

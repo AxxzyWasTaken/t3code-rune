@@ -101,6 +101,9 @@ fn typed(app: &mut App, key: &Key, data: &str) {
 }
 
 pub fn key(app: &mut App, tx: &mut Tx, key: &Key, event: &KeyEvent) -> bool {
+    if event.key == Press::Function(6) {
+        return false;
+    }
     let Some(session) = session::get(app, key) else { return false };
     let platform = tx.key_platform();
     let mac = platform == KeyPlatform::Mac;
@@ -127,6 +130,9 @@ pub fn key(app: &mut App, tx: &mut Tx, key: &Key, event: &KeyEvent) -> bool {
 }
 
 pub fn key_up(app: &mut App, tx: &mut Tx, key: &Key, event: &KeyEvent) -> bool {
+    if event.key == Press::Function(6) {
+        return false;
+    }
     let Some(session) = session::get(app, key) else { return false };
     let mode = session.shared.engine.lock().mode();
     let mac = tx.key_platform() == KeyPlatform::Mac;

@@ -399,6 +399,58 @@ mod tests {
         }
     }
 
+    fn f6(rt: &mut Runtime<App>, shift: bool) {
+        let event = KeyEvent { key: Key::Function(6), mods: Mods { shift, ..Mods::NONE } };
+        rt.key(event.clone());
+        rt.key_up(event);
+        frames(rt);
+    }
+
+    #[test]
+    fn workspace_keys_wrap_and_restore_the_control_in_each_area() {
+        let mut rt = start();
+        let here = open(&rt);
+        let timeline = t3_timeline::viewport_key(&here);
+        let row = t3_sidebar_row::row_key(&here);
+        rt.update(|_, tx| tx.focus(row.clone(), true));
+        frames(&mut rt);
+        rt.update(|_, tx| assert_eq!(tx.focused(), Some(row.as_str())));
+        f6(&mut rt, false);
+        rt.update(|_, tx| assert_eq!(tx.focused(), Some(timeline.as_str())));
+        f6(&mut rt, false);
+        rt.update(|_, tx| assert!(tx.text_focused()));
+        f6(&mut rt, false);
+        rt.update(|_, tx| assert_eq!(tx.focused(), Some(row.as_str())));
+        command(&mut rt, "workspace.focusPrevious");
+        rt.update(|_, tx| assert!(tx.text_focused()));
+        rt.update(|app, tx| open_pull(app, tx, &here));
+        frames(&mut rt);
+        f6(&mut rt, true);
+        rt.update(|_, tx| assert!(tx.text_focused()));
+        f6(&mut rt, false);
+        assert!(t3_right_panel::has_focus(&rt.state));
+    }
+
+    #[test]
+    fn workspace_keys_skip_a_hidden_sidebar_and_leave_the_palette() {
+        let mut rt = start_at((1050.0, 820.0));
+        let here = open(&rt);
+        let timeline = t3_timeline::viewport_key(&here);
+        rt.update(|app, tx| {
+            t3_sidebar_chrome::toggle(app, tx);
+            t3_composer::focus(app, tx, &here);
+        });
+        frames(&mut rt);
+        f6(&mut rt, false);
+        rt.update(|_, tx| assert_eq!(tx.focused(), Some(timeline.as_str())));
+        rt.update(|app, tx| t3_palette::open_search(app, tx, ">Focus Next Workspace Area"));
+        frames(&mut rt);
+        tap(&mut rt, Key::Enter);
+        frames(&mut rt);
+        assert!(!t3_palette::is_open(&rt.state));
+        rt.update(|_, tx| assert!(tx.text_focused(), "{:?}", tx.focused_path()));
+    }
+
     #[test]
     fn the_chat_and_panel_cycle_without_a_split() {
         let mut rt = start();

@@ -208,8 +208,22 @@ fn list(
         .pt(16.0)
         .pb(28.0)
         .child(lane.child(rows).children(now).children(t3_guest_share::waiting(app, thread)));
-    col()
-        .key(viewport_key(thread))
+    // A split's other half already has a focusable background. A second one
+    // here would intercept clicks on messages before the half can activate.
+    let viewport = col().key(viewport_key(thread));
+    let viewport = if t3_core::Split::thread(app) == Some(thread) {
+        viewport
+    } else {
+        viewport
+            .role("region")
+            .label(t(app, "Conversation", &[]))
+            .landmark_entry()
+            .focusable(true)
+            .keyboard_focus_only()
+            .tab_index(-1)
+            .focus_ring(1.5, -1.5, app.colors.focus)
+    };
+    viewport
         .w_full()
         .grow(1.0)
         .min_h(0.0)

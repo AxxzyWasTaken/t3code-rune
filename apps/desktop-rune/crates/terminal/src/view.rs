@@ -53,6 +53,8 @@ pub fn drawer(app: &App, cx: &mut Cx<App>) -> El {
     };
     let inner = col()
         .key(Surface::Drawer.name())
+        .role("region")
+        .label(t(app, "Terminal", &[]))
         .pin(Some(0.0), Some(0.0), Some(0.0), None)
         .h(height)
         .fill(app.colors.terminal)

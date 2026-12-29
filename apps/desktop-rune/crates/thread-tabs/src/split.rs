@@ -275,5 +275,14 @@ fn half(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> El {
         .focusable(true)
         .w_full()
         .h_full();
+    let side = if is_unsent || is_popped {
+        side
+    } else {
+        side.role("region").label(t(app, "Conversation", &[])).landmark_entry().focus_ring(
+            1.5,
+            -1.5,
+            app.colors.focus,
+        )
+    };
     body.child(side.child(content))
 }
