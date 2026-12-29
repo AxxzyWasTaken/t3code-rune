@@ -41,7 +41,7 @@ pub fn follow(app: &mut App, tx: &mut Tx, look: &Look, href: &str) {
             let Some(thread) = thread else { return };
             let root = root(app, Some(thread));
             let path = paths::relative_to(&file.path, root.as_deref()).to_owned();
-            show(app, tx, thread, Panel::File { path, line: file.line });
+            open_file(app, tx, thread, path, file.line, look.message);
         }
         Target::Thread(thread) => app.emit(tx, Navigate(Route::Thread(thread))),
         Target::Image(source) => enlarge(app, tx, look, &source, ""),
@@ -102,6 +102,25 @@ fn in_app(url: &str) -> bool {
 
 fn show(app: &mut App, tx: &mut Tx, thread: &ThreadRef, panel: Panel) {
     app.emit(tx, OpenPanel { thread: thread.clone(), panel });
+}
+
+fn open_file(
+    app: &mut App,
+    tx: &mut Tx,
+    thread: &ThreadRef,
+    path: String,
+    line: Option<u32>,
+    message: bool,
+) {
+    if message
+        && settings(app).file_link_open_target == t3_prefs::client::FileLinkTarget::Dialog
+        && path != "."
+        && !path.ends_with(['/', '\\'])
+    {
+        app.emit(tx, crate::PreviewFile { thread: thread.clone(), path, line });
+    } else {
+        show(app, tx, thread, Panel::File { path, line });
+    }
 }
 
 /// The key of a heading or footnote a link in message `key` can point at.
@@ -277,4 +296,44 @@ fn preview(app: &App, cx: &mut Cx<App>, viewer: &Viewer) -> Option<El> {
     // The preview fills whatever holds it, and the popup layer has no size of its own.
     let window = el().key("markdown-viewer").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
     Some(window.fill(app.kit.c.scrim).transition(rune::Transition::opacity()).child(preview))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use t3_prefs::client::{self, FileLinkTarget};
+
+    #[test]
+    fn chat_previews_files_at_the_requested_line_until_the_panel_is_preferred() {
+        let mut app = App::default();
+        let dir = std::env::temp_dir().join(format!("file-link-{}", t3_store::new_id()));
+        t3_prefs::register_in(&mut app, &dir);
+        let mut tx = Tx::default();
+        let thread = ThreadRef { environment: "local".into(), thread: "chat".into() };
+        app.insert(Vec::<Panel>::new());
+        app.on::<OpenPanel>(|app, _, open| app.get_mut::<Vec<Panel>>().push(open.panel.clone()));
+        app.on::<crate::PreviewFile>(|app, _, file| app.insert(file.clone()));
+        open_file(&mut app, &mut tx, &thread, "src/main.rs".into(), Some(19), true);
+        let preview = app.get::<crate::PreviewFile>();
+        assert_eq!(preview.thread, thread);
+        assert_eq!(preview.path, "src/main.rs");
+        assert_eq!(preview.line, Some(19));
+        assert!(app.get::<Vec<Panel>>().is_empty());
+        open_file(&mut app, &mut tx, &thread, "src/".into(), None, true);
+        open_file(&mut app, &mut tx, &thread, "from-doc.rs".into(), None, false);
+        client::update(&mut app, &mut tx, |settings| {
+            settings.file_link_open_target = FileLinkTarget::Panel
+        });
+        open_file(&mut app, &mut tx, &thread, "src/main.rs".into(), Some(19), true);
+        assert_eq!(
+            app.get::<Vec<Panel>>(),
+            &[
+                Panel::File { path: "src/".into(), line: None },
+                Panel::File { path: "from-doc.rs".into(), line: None },
+                Panel::File { path: "src/main.rs".into(), line: Some(19) },
+            ]
+        );
+        t3_prefs::flush(&app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

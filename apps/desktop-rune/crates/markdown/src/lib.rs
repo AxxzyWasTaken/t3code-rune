@@ -46,6 +46,14 @@ pub fn register(app: &mut App) {
     app.fill(Slot::Overlay("markdown"), open::overlay);
 }
 
+/// A file requested over the chat, leaving the current side panel in place.
+#[derive(Clone)]
+pub struct PreviewFile {
+    pub thread: ThreadRef,
+    pub path: String,
+    pub line: Option<u32>,
+}
+
 /// Draws a message. `key` must be stable for the message, and `streaming` true while it grows.
 /// File links open against `thread`.
 ///

@@ -16,6 +16,7 @@ mod archive;
 mod asset;
 mod attachment;
 mod database;
+mod dialog;
 mod editor;
 mod explorer;
 mod find;
@@ -45,6 +46,7 @@ pub struct Editing(pub ThreadRef);
 pub fn register(app: &mut App) {
     app.insert(Files::default());
     app.get_mut::<Files>().explorer = explorer::Explorer::saved(app);
+    dialog::register(app);
     app.on::<Connected>(|app, tx, Connected(environment)| {
         let files = app.get_mut::<Files>();
         files.grants.remove(environment);
@@ -116,21 +118,21 @@ pub fn flush(app: &mut App, thread: &ThreadRef, path: &str) {
 
 pub fn panel(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, path: &str) -> El {
     match locate(app, thread, path) {
-        Some(key) => page(app, cx, thread, key),
+        Some(key) => page(app, cx, thread, key, false),
         None => blank(app).child(states::loading(app)),
     }
 }
 
 /// A file on one of the thread's messages.
 pub fn attachment(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, file: AttachedFile) -> El {
-    page(app, cx, thread, FileKey::attachment(thread, file))
+    page(app, cx, thread, FileKey::attachment(thread, file), false)
 }
 
 fn blank(app: &App) -> El {
     col().w_full().h_full().min_h(0.0).fill(app.colors.canvas)
 }
 
-fn page(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: FileKey) -> El {
+fn page(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: FileKey, dialog: bool) -> El {
     let page = blank(app);
     let files = app.get::<Files>();
     if files.touch(&key)
@@ -151,7 +153,7 @@ fn page(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: FileKey) -> El {
         let message = t3_prefs::t(app, "This connection cannot read host files.", &[]);
         return page.child(states::failure(app, &key, message, false));
     }
-    let header = header::view(app, cx, thread, &key, file);
+    let header = (!dialog).then(|| header::view(app, cx, thread, &key, file));
     let strips = file.map(|file| states::strips(app, &key, file)).unwrap_or_default();
     let content = match file {
         Some(file) => {
@@ -176,18 +178,18 @@ fn page(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: FileKey) -> El {
             if let Some(file) = file.filter(|file| !file.loading) {
                 file.outdate(&shown);
             }
-            if !shown.is_host() {
+            if !dialog && !shown.is_host() {
                 t3_files::follow(app, tx, &of, &shown.path);
             }
         })
         .on_unmount(move |app: &mut App, _| app.get_mut::<Files>().unmount(&hidden))
         .child(content);
     // Outside the file's own key, so it holds still from one file to the next.
-    let tree = explorer::beside(app, cx, thread, &key);
+    let tree = if dialog { None } else { explorer::beside(app, cx, thread, &key) };
     let main = row().key(explorer::ROW).w_full().grow(1.0).min_h(0.0);
     let main = main.child(content).children(tree);
     let keys = key.clone();
-    page.child(header).children(strips).child(main).on_key(
+    page.children(header).children(strips).child(main).on_key(
         move |app: &mut App, event, tx: &mut Tx| {
             let has_text = app.get::<Files>().file(&keys).is_some_and(|file| {
                 matches!(file.content, Content::Large(_))
