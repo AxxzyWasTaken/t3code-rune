@@ -28,7 +28,7 @@ pub struct GroupDialog {
 
 enum Task {
     Add(Vec<ThreadRef>),
-    Edit(ThreadGroup, Box<Draft>),
+    Edit { group: ThreadGroup, draft: Box<Draft>, count: usize },
 }
 
 /// The name as a server stores it, `None` when nothing is left of it.
@@ -65,18 +65,24 @@ pub fn add(app: &mut App, tx: &mut Tx, threads: Vec<ThreadRef>) {
 /// Opens the name and icon editor for a group.
 pub fn edit(app: &mut App, tx: &mut Tx, group: ThreadGroup) {
     let name = TextEdit::new(&group.name);
-    let icon = group
-        .icon
-        .clone()
-        .or_else(|| listed(app).into_iter().find(|it| it.id == group.id).and_then(|it| it.icon));
-    let draft = icon_picker::draft(&group.name, icon);
-    show(app, tx, GroupDialog { task: Task::Edit(group, Box::new(draft)), name });
+    // Snapshot the preview on open. Saving still reads current membership.
+    let mut icon = group.icon.clone();
+    let mut count = 0;
+    for (_, thread) in app.get::<Store>().threads() {
+        let Some(member) = thread.group.as_ref().filter(|it| it.id == group.id) else { continue };
+        count += 1;
+        if icon.is_none() {
+            icon.clone_from(&member.icon);
+        }
+    }
+    let draft = Box::new(icon_picker::draft(&group.name, icon));
+    show(app, tx, GroupDialog { task: Task::Edit { group, draft, count }, name });
 }
 
 fn edit_icon(app: &mut App) -> Option<&mut Draft> {
     let state = app.get_mut::<Rows>().group_dialog.as_mut()?;
     match &mut state.task {
-        Task::Edit(_, draft) => Some(draft),
+        Task::Edit { draft, .. } => Some(draft),
         Task::Add(_) => None,
     }
 }
@@ -132,7 +138,7 @@ fn submit(app: &mut App, tx: &mut Tx) {
             let new = || ThreadGroup { id: t3_store::new_id(), name, icon: None };
             set(app, tx, &threads, Some(known.unwrap_or_else(new)));
         }
-        Task::Edit(group, draft) => {
+        Task::Edit { group, draft, .. } => {
             let members = members(app, &group.id);
             let icon = if draft.selected {
                 let Some(icon) = draft.result() else { return };
@@ -156,12 +162,15 @@ pub fn dialog(app: &App) {
     let Some(state) = &rows(app).group_dialog else { return };
     let title = match state.task {
         Task::Add(_) => "Add to group",
-        Task::Edit(..) => "Edit group",
+        Task::Edit { .. } => "Edit group",
     };
     Dialog::new(DIALOG, t(app, title, &[])).width(448.0).build(app, |dialog| {
         let name = clean_name(&state.name.text);
-        let label =
-            t(app, if matches!(state.task, Task::Edit(..)) { "Name" } else { "Group name" }, &[]);
+        let label = t(
+            app,
+            if matches!(state.task, Task::Edit { .. }) { "Name" } else { "Group name" },
+            &[],
+        );
         let field = input(&state.name, label.clone(), FieldSize::Md)
             .on_edit_opt(|app: &mut App| {
                 app.get_mut::<Rows>().group_dialog.as_mut().map(|dialog| &mut dialog.name)
@@ -173,12 +182,11 @@ pub fn dialog(app: &App) {
         let mut dialog = dialog.child(labelled(app, label, field, None));
         let mut valid = name.is_some();
         let action = match &state.task {
-            Task::Edit(group, draft) => {
+            Task::Edit { group, draft, count } => {
                 let icon = draft.result();
                 valid &= !draft.selected || icon.is_some();
                 let title = name.as_deref().unwrap_or(&group.name);
-                let count = members(app, &group.id).len();
-                dialog = dialog.child(preview(app, title, count, draft.selected, icon.as_ref()));
+                dialog = dialog.child(preview(app, title, *count, draft.selected, icon.as_ref()));
                 dialog = icon_picker::fields(app, dialog, draft, edit_icon, submit);
                 "Save"
             }
@@ -296,7 +304,48 @@ fn matching(app: &App, groups: &[ThreadGroup], typed: &str, threads: &[ThreadRef
 
 #[cfg(test)]
 mod tests {
-    use super::clean_name;
+    use super::*;
+    use serde_json::json;
+    use t3_store::fixtures;
+
+    #[test]
+    fn an_older_group_uses_only_its_own_members_for_the_preview() {
+        let mut app = App::default();
+        let mut tx = Tx::default();
+        t3_ui::register(&mut app);
+        t3_store::register(&mut app);
+        crate::register(&mut app);
+        fixtures::fill(&mut app);
+        let group = json!({"id":"release", "name":"Release 4.2"});
+        let icon = json!({"kind":"lucide", "name":"flag", "color":"blue"});
+        fixtures::patch(
+            &mut app,
+            &mut tx,
+            "long",
+            json!({
+                "group": {"id":"other", "name":"Release 4.2", "icon":icon}
+            }),
+        );
+        edit(&mut app, &mut tx, serde_json::from_value(group.clone()).unwrap());
+        assert!(!edit_icon(&mut app).unwrap().selected);
+
+        fixtures::patch(
+            &mut app,
+            &mut tx,
+            "settled",
+            json!({
+                "group": {"id":"release", "name":"Release 4.2", "icon":icon}
+            }),
+        );
+        edit(&mut app, &mut tx, serde_json::from_value(group).unwrap());
+        let Task::Edit { draft, count, .. } = &rows(&app).group_dialog.as_ref().unwrap().task
+        else {
+            panic!("expected the group editor");
+        };
+        assert_eq!(*count, 3);
+        assert!(draft.selected);
+        assert_eq!(draft.result().unwrap().name.as_deref(), Some("flag"));
+    }
 
     #[test]
     fn names_are_stored_as_one_short_line() {
