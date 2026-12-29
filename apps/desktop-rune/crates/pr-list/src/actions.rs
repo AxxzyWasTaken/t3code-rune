@@ -348,28 +348,39 @@ pub fn follow(app: &mut App, tx: &mut Tx, url: &str) -> bool {
     }
     let Some(source) = state(app).selected.clone() else { return false };
     let environment = &source.environment;
+    if !app.environments.contains_key(environment) {
+        return false;
+    }
     if t3_pr_detail::project_for_url(app, environment, url).is_some() {
         select(app, tx, environment, url);
         return true;
     }
     // GitHub writes #12 as an issue link even when it names a pull request.
     let Some((host, repository, number)) = t3_markdown::bare_issue(url) else { return false };
-    if !source.url.split_once("://").is_some_and(|(_, rest)| rest.split('/').next() == Some(host)) {
+    if !source.url.split_once("://").is_some_and(|(_, rest)| {
+        rest.split('/').next().is_some_and(|name| name.eq_ignore_ascii_case(host))
+    }) {
         return false;
     }
-    let Some(project) = t3_pr_detail::project_for_url(app, environment, &source.url) else {
+    let pull = format!("https://{host}/{repository}/pull/{number}");
+    let Some(project) = t3_pr_detail::project_for_url(app, environment, &pull) else {
         return false;
     };
     let which =
         json!({"projectId": project, "host": host, "repository": repository, "number": number});
     let original = url.to_owned();
+    let list = state_mut(app);
+    list.link_turn += 1;
+    let turn = list.link_turn;
     app.call(&environment.clone(), "pullRequests.preview", which, move |app, tx, reply| {
-        if app.route != Route::Page(crate::PAGE) || state(app).selected.as_ref() != Some(&source) {
+        if app.route != Route::Page(crate::PAGE) || state(app).link_turn != turn {
             return;
         }
         let found = reply.ok();
         let url = found.as_ref().and_then(|it| it["url"].as_str()).unwrap_or(&original);
-        if t3_pr_detail::project_for_url(app, &source.environment, url).is_some() {
+        if app.environments.contains_key(&source.environment)
+            && t3_pr_detail::project_for_url(app, &source.environment, url).is_some()
+        {
             select(app, tx, &source.environment, url);
         } else {
             t3_ui::open_link(app, tx, url);
@@ -383,6 +394,7 @@ pub fn select(app: &mut App, tx: &mut Tx, environment: &EnvironmentId, url: &str
     let selection =
         crate::state::Selection { environment: environment.clone(), url: url.to_owned() };
     let list = state_mut(app);
+    list.link_turn += 1;
     if list.selected.as_ref() != Some(&selection) {
         list.selected = Some(selection);
     }
@@ -391,6 +403,7 @@ pub fn select(app: &mut App, tx: &mut Tx, environment: &EnvironmentId, url: &str
 
 pub fn close_detail(app: &mut App, tx: &mut Tx) {
     let list = state_mut(app);
+    list.link_turn += 1;
     list.selected = None;
     list.maximized = false;
     if let Some(key) = &list.at {
@@ -408,12 +421,27 @@ mod tests {
         let mut app = App::default();
         t3_store::register(&mut app);
         let server = t3_store::fixtures::fill(&mut app).long.environment;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://{}/ws", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let mut socket = tungstenite::accept(listener.accept().unwrap().0).unwrap();
+            while socket.read().is_ok() {}
+        });
+        app.environments.insert(
+            server.clone(),
+            t3_core::Environment {
+                label: "Remote".into(),
+                http_base: String::new(),
+                access_token: String::new(),
+                client: t3_rpc::Client::connect(&url, |_| {}).unwrap(),
+            },
+        );
         t3_ui::register(&mut app);
         t3_markdown::register(&mut app);
         crate::register(&mut app);
         app.route = Route::Page(crate::PAGE);
         const SOURCE: &str = "https://github.com/acme/atlas/pull/412";
-        const TARGET: &str = "https://github.com/acme/atlas/pull/409/files";
+        const TARGET: &str = "https://github.com/acme/harbor/pull/409";
         select(&mut app, &mut Tx::default(), &server, SOURCE);
         state_mut(&mut app).sent = "avatars".into();
         let mut rt = rune::Runtime::new(
@@ -441,6 +469,21 @@ mod tests {
         assert_eq!(selected.environment, server);
         assert_eq!(selected.url, TARGET);
         assert_eq!(list.sent, "avatars");
+        assert_eq!(
+            t3_pr_detail::project_for_url(&rt.state, &server, TARGET).as_deref(),
+            Some("harbor")
+        );
+        assert!(!follow(
+            &mut rt.state,
+            &mut Tx::default(),
+            "https://gitlab.com/acme/harbor/-/merge_requests/409",
+        ));
+        select(&mut rt.state, &mut Tx::default(), &server, SOURCE);
+        rt.state.environments.remove(&server);
+        rt.click(TARGET);
+        rt.frame(1.0);
+        assert_eq!(rt.take_url_requests(), [TARGET]);
+        assert_eq!(state(&rt.state).selected.as_ref().unwrap().url, SOURCE);
     }
 
     #[test]
