@@ -13,6 +13,9 @@
 // Each system uses a part of it, and the stand-in the least.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
+mod certificate;
+pub use certificate::{Certificate, clear as forget_certificates};
+
 #[cfg(any(windows, test))]
 mod framed;
 mod live;
@@ -148,6 +151,11 @@ pub enum Event {
     /// The pointer came over the page or left it, which the element under it may not hear.
     Hovered(bool),
     State(State),
+    /// A rejected self-signed certificate for a browser navigation.
+    Untrusted {
+        url: String,
+        certificate: Certificate,
+    },
     Failed {
         url: String,
         message: String,

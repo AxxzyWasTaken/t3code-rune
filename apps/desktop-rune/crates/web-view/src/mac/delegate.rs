@@ -12,7 +12,8 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_clas
 use objc2_app_kit::NSEventModifierFlags;
 use objc2_foundation::{
     NSArray, NSDictionary, NSError, NSHTTPURLResponse, NSKeyValueChangeKey, NSObject,
-    NSObjectProtocol, NSString, NSURL, NSURLResponse, ns_string,
+    NSObjectProtocol, NSString, NSURL, NSURLAuthenticationChallenge, NSURLCredential,
+    NSURLResponse, NSURLSessionAuthChallengeDisposition, ns_string,
 };
 use objc2_web_kit::{
     WKDownload, WKDownloadDelegate, WKFrameInfo, WKMediaCaptureType, WKNavigation,
@@ -32,6 +33,7 @@ pub struct Ivars {
     /// Our own document around the page loads once and never again.
     shell_loaded: Cell<bool>,
     last_opened: RefCell<String>,
+    profile: Option<crate::Profile>,
     downloads: RefCell<Vec<(Retained<WKDownload>, PathBuf)>>,
 }
 
@@ -71,6 +73,20 @@ define_class!(
     }
 
     unsafe impl WKNavigationDelegate for Delegate {
+        #[unsafe(method(webView:didReceiveAuthenticationChallenge:completionHandler:))]
+        fn authenticate(
+            &self,
+            _: &WKWebView,
+            challenge: &NSURLAuthenticationChallenge,
+            done: &DynBlock<dyn Fn(NSURLSessionAuthChallengeDisposition, *mut NSURLCredential)>,
+        ) {
+            let url = self.last_opened();
+            let profile = self.ivars().profile.as_ref();
+            super::certificate::answer(profile, &url, challenge, done, |certificate| {
+                self.ivars().shared.tell(Event::Untrusted { url: url.clone(), certificate });
+            });
+        }
+
         #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
         fn decide_action(
             &self,
@@ -264,14 +280,21 @@ define_class!(
 );
 
 impl Delegate {
-    pub fn new(mtm: MainThreadMarker, shared: Rc<Shared>, content: &Content) -> Retained<Self> {
-        let page = match content {
-            Content::Framed(framed) => without_fragment(&framed.url),
-            Content::Browser(_) => String::new(),
+    pub fn new(
+        mtm: MainThreadMarker,
+        shared: Rc<Shared>,
+        content: Option<&Content>,
+    ) -> Retained<Self> {
+        let (page, profile) = match content {
+            Some(Content::Framed(framed)) => (without_fragment(&framed.url), None),
+            Some(Content::Browser(browser)) => (String::new(), Some(browser.profile.clone())),
+            // A popup inherits WebKit's configuration but has no profile of its own.
+            None => (String::new(), None),
         };
         let ivars = Ivars {
             shared,
             page,
+            profile,
             shell_loaded: Cell::new(false),
             last_opened: RefCell::default(),
             downloads: RefCell::default(),

@@ -430,6 +430,7 @@ fn hear(app: &mut App, tx: &mut Tx, key: &str, event: Event) {
         },
         // Only pages in the browser panel say these.
         Event::State(_)
+        | Event::Untrusted { .. }
         | Event::OpenElsewhere(_)
         | Event::Popup(_)
         | Event::Closed

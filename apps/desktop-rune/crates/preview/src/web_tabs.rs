@@ -254,6 +254,9 @@ fn hear(app: &mut App, tx: &mut Tx, thread: &ThreadRef, tab: &TabId, event: Even
             }
             state::sync(app, tx);
         }
+        Event::Untrusted { url, certificate } => {
+            offer_certificate(app, tx, thread, tab, url, certificate);
+        }
         Event::Failed { url, message } => {
             session.nav_status = failure(url, message);
             settle_history(session, &view.last);
@@ -427,6 +430,72 @@ pub fn go_through_history(app: &mut App, tx: &mut Tx, delta: i32) {
     }
 }
 
+fn offer_certificate(
+    app: &mut App,
+    tx: &mut Tx,
+    thread: &ThreadRef,
+    tab: &TabId,
+    url: String,
+    certificate: t3_web_view::Certificate,
+) {
+    let thread = thread.clone();
+    let tab = tab.clone();
+    let current = move |app: &App, cert: &t3_web_view::Certificate, url: &str| {
+        let browser = browser(app);
+        browser.shown.as_ref() == Some(&thread)
+            && browser.tab().is_some_and(|session| {
+                session.tab_id == tab
+                    && session.url() == Some(url)
+                    && cert.matches(&profile(app, session.profile_id.as_deref()), url)
+            })
+            && is_shown_in_this_window(app)
+            && shown(app).is_some()
+    };
+    if !current(app, &certificate, &url) {
+        return;
+    }
+    let reason = t(app, "No trusted authority issued this certificate.", &[]);
+    if let Some(session) = tab_mut(app) {
+        session.nav_status = failure(url.clone(), reason.clone());
+        state::sync(app, tx);
+    }
+    if t3_ui::is_confirming(app) {
+        return;
+    }
+    let title = t(app, "Untrusted certificate", &[]);
+    let fingerprint = certificate
+        .fingerprint()
+        .as_bytes()
+        .chunks(8)
+        .filter_map(|bytes| std::str::from_utf8(bytes).ok())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let words = t(
+        app,
+        "Trust it only if you know it belongs to this site. Clearing this browser profile’s cookies forgets it.",
+        &[],
+    );
+    let body =
+        format!("{}\n{}\n\nSHA-256\n{}\n\n{}", certificate.origin(), reason, fingerprint, words);
+    let question = t3_ui::Confirm::new(title)
+        .unasked()
+        .body(body)
+        .action(t(app, "Trust and Remember", &[]))
+        .cancel_label(t(app, "Cancel", &[]))
+        .on_confirm(move |app, tx| {
+            if !current(app, &certificate, &url) {
+                return;
+            }
+            if certificate.remember().is_err() {
+                let error = t(app, "Could not remember this certificate.", &[]);
+                return t3_ui::toast(app, tx, t3_ui::Toast::error(error));
+            }
+            go(app, &url);
+            state::sync(app, tx);
+        });
+    t3_ui::confirm(app, tx, question);
+}
+
 pub fn go(app: &mut App, url: &str) {
     if let Some(page) = shown(app) {
         page.open(url);
@@ -451,7 +520,15 @@ pub fn reload(app: &mut App, fresh: bool) {
 /// Does what `preview.adjust` does on the server, if the tab on screen is one of these.
 pub fn adjust(app: &mut App, change: &Value) -> bool {
     match change["clear"].as_str().zip(shown(app)) {
-        Some(("cookies", page)) => page.clear(Stored::Cookies),
+        Some(("cookies", page)) => {
+            if let Some(tab) = browser(app).tab()
+                && t3_web_view::forget_certificates(&profile(app, tab.profile_id.as_deref()))
+                    .is_err()
+            {
+                return false;
+            }
+            page.clear(Stored::Cookies);
+        }
         Some((_, page)) => page.clear(Stored::Cache),
         None => {}
     }

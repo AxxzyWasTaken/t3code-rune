@@ -7,6 +7,9 @@ publish = false
 [dependencies]
 rune = { workspace = true }
 serde_json = { workspace = true }
+sha2 = "0.11"
+url = "2"
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"] }
 t3-core = { path = "../core" }
 t3-prefs = { path = "../prefs" }
 
@@ -73,6 +76,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
   "NSSet",
   "NSString",
   "NSURL",
+  "NSURLProtectionSpace",
   "NSURLRequest",
   "NSURLResponse",
   "NSUUID",
