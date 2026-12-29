@@ -4,6 +4,7 @@ use rune::{Cx, El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
 use t3_core::App;
 use t3_pr_code::suggest::{Field, Scope};
 use t3_prefs::t;
+use t3_settings_system::voice;
 use t3_ui::{
     Button, ButtonKind, ButtonSize, Icon, Placement, Popover, Tone, disclosure_chevron, font, icon,
     motion, open_link, text_area, text_button,
@@ -434,6 +435,35 @@ impl<Save: Fn(&mut App, &mut Tx, &state::Key) + Clone + 'static> Editor<Save> {
             .disabled(saving);
         let (detail, can) = (scene.detail, &scene.detail.capabilities);
         let environment = &scene.key.environment;
+        let owner = format!("pr-edit/{environment}/{}/{}", scene.key.url, id);
+        let mic = if !saving && let Some(comment) = id.strip_prefix("comment-") {
+            let (read, write) = (scene.key.clone(), scene.key.clone());
+            let (a, b) = (comment.to_owned(), comment.to_owned());
+            voice::comment::microphone(
+                app,
+                &owner,
+                environment,
+                Some(&detail.project_id),
+                move |app| {
+                    state::pr(app, &read)?
+                        .comment
+                        .as_ref()
+                        .filter(|(id, _)| id == &a)
+                        .map(|(_, edit)| edit)
+                },
+                move |app| {
+                    state::pr_mut(app, &write)?
+                        .comment
+                        .as_mut()
+                        .filter(|(id, _)| id == &b)
+                        .map(|(_, edit)| edit)
+                },
+                |_| {},
+            )
+        } else {
+            None
+        };
+        let busy = voice::busy(app, &owner);
         let area = Field {
             key: format!("{id}-field"),
             edit,
@@ -455,7 +485,7 @@ impl<Save: Fn(&mut App, &mut Tx, &state::Key) + Clone + 'static> Editor<Save> {
                     stop(app, tx, &keyed);
                     true
                 }
-                Key::Enter if event.mods.cmd => {
+                Key::Enter if event.mods.cmd && !busy => {
                     save_now(app, tx, &keyed);
                     true
                 }
@@ -473,10 +503,16 @@ impl<Save: Fn(&mut App, &mut Tx, &state::Key) + Clone + 'static> Editor<Save> {
             .primary()
             .size(ButtonSize::Sm)
             .busy(saving)
-            .disabled(blocked)
+            .disabled(blocked || busy)
             .on_press(scene.on(save));
         col().key(id).w_full().gap(8.0).transition(motion::swap()).child(area).child(
-            row().w_full().gap(6.0).justify_end().child(cancel.build(app)).child(keep.build(app)),
+            row()
+                .w_full()
+                .gap(6.0)
+                .justify_end()
+                .children(mic)
+                .child(cancel.build(app))
+                .child(keep.build(app)),
         )
     }
 }

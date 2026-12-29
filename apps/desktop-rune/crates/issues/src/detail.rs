@@ -359,7 +359,7 @@ fn description(
         let [at, save, cancel] = [(); 3].map(|()| key.clone());
         editor(
             app,
-            ("issue-body", &title),
+            ("issue-body", &title, None),
             people(key, held),
             editing,
             move |app| held_mut(app, &at).body.as_mut(),
@@ -389,7 +389,7 @@ pub fn people(key: &DetailKey, issue: &Issue) -> Option<Scope> {
 /// A many-line editor with Save and Cancel. Ctrl+Enter saves and Escape gives up.
 pub fn editor(
     app: &App,
-    (key, label): (&str, &str),
+    (key, label, microphone): (&str, &str, Option<El>),
     scope: Option<Scope>,
     editing: &Editing,
     edit: impl Fn(&mut App) -> Option<&mut Editing> + Clone + 'static,
@@ -417,6 +417,7 @@ pub fn editor(
         .w_full()
         .gap(8.0)
         .justify_end()
+        .children(microphone)
         .child(
             Button::new(t(app, "Cancel", &[]))
                 .key(format!("{key}-cancel"))

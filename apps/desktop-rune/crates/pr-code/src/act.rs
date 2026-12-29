@@ -57,6 +57,7 @@ pub fn start_comment(app: &mut App, tx: &mut Tx, key: &Key, place: Place, range:
     let drawn = patch::place(&file.diff, patch::side(side), line, unified);
     let renamed = file.diff.old_path.as_deref().filter(|old| *old != file.path());
     review.notes.draft = Some(LineDraft {
+        recording: t3_store::new_id(),
         place,
         path: file.path().to_owned(),
         old_path: renamed.map(str::to_owned),

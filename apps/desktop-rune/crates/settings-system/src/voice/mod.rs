@@ -9,6 +9,7 @@
 //! voice::stop(app);                                  // transcribe and insert
 //! ```
 
+pub mod comment;
 pub mod consent;
 mod insert;
 pub mod languages;
