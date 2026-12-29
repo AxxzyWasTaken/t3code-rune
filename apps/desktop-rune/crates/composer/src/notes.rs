@@ -5,7 +5,7 @@ use t3_core::{App, ThreadRef};
 
 use crate::{Composer, Draft, input, saved, tokens};
 
-/// A failed send put the original chips back. Their source may have moved meanwhile.
+/// The draft returned after a failed send or queue edit. Its source lines may have moved.
 pub struct Restored(pub ThreadRef);
 
 pub fn add(app: &mut App, tx: &mut Tx, thread: &ThreadRef, label: &str, body: &str) -> String {
@@ -27,6 +27,18 @@ pub fn contains(app: &App, thread: &ThreadRef, id: &str) -> bool {
     app.get::<Composer>().drafts.get(thread).is_some_and(|draft| {
         draft.edit.pills().any(|(_, link)| tokens::context_id(link) == Some(id))
     })
+}
+
+/// An idle file still owns line anchors while a chip may return to its draft.
+pub fn pending(app: &App, thread: &ThreadRef, id: &str) -> bool {
+    let composer = app.get::<Composer>();
+    contains(app, thread, id)
+        || composer.aside.get(thread).is_some_and(|aside| !ranges(&aside.draft, id).is_empty())
+        || composer.sending.iter().filter_map(std::sync::Weak::upgrade).any(|context| {
+            context["records"]
+                .as_array()
+                .is_some_and(|records| records.iter().any(|record| record["contextId"] == id))
+        })
 }
 
 pub fn remove(app: &mut App, tx: &mut Tx, thread: &ThreadRef, id: &str) {

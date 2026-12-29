@@ -76,6 +76,27 @@ impl Comments {
         self.entries.push(comment);
     }
 
+    /// A disk reload has no edit history. Only keep anchors on identical rows.
+    pub fn reload(&mut self, edit: &mut TextEdit, next: String) {
+        self.entries.retain_mut(|comment| {
+            let (first, last) = lines(edit, comment.bytes.clone());
+            let bytes = source::line_bytes(&next, first, last);
+            if next[bytes.clone()] != edit.text[comment.bytes.clone()]
+                || (bytes.is_empty() && next.split('\n').nth(first as usize - 1).is_none())
+            {
+                return false;
+            }
+            comment.bytes = bytes;
+            true
+        });
+        edit.replace_text(next);
+        if self.entries.is_empty() {
+            self.previous = String::new();
+        } else {
+            self.track(edit);
+        }
+    }
+
     fn change(&self, edit: &TextEdit) -> (usize, usize, usize) {
         if let Some(delta) = edit.last_edit().filter(|it| it.prev_rev == self.revision) {
             return (delta.at as usize, delta.removed as usize, delta.inserted as usize);

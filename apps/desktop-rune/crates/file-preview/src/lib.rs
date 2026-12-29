@@ -182,7 +182,7 @@ fn page(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: FileKey) -> El {
                 t3_files::follow(app, tx, &of, &shown.path);
             }
         })
-        .on_unmount(move |app: &mut App, _| app.get_mut::<Files>().unmount(&hidden))
+        .on_unmount(move |app: &mut App, _| Files::unmount(app, &hidden))
         .child(content);
     // Outside the file's own key, so it holds still from one file to the next.
     let tree = explorer::beside(app, cx, thread, &key);

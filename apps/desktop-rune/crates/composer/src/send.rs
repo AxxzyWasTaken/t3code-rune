@@ -3,6 +3,7 @@
 mod apart;
 mod tag;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use rune::Tx;
@@ -292,7 +293,7 @@ fn wait(app: &App, thread: ThreadRef) {
 struct Sent {
     prompt: String,
     keys: t3_requests::pasted::Keys,
-    context: Option<Value>,
+    context: Option<Arc<Value>>,
     reply: Option<Value>,
     attachments: Vec<Attachment>,
     fresh: bool,
@@ -309,16 +310,23 @@ impl Sent {
         input::changed(app, tx, thread);
         t3_composer_menus::reset(app, thread);
         tx.animated();
-        let (prompt, context) = (draft.prompt().trim().to_owned(), draft.context());
+        let prompt = draft.prompt().trim().to_owned();
+        let context = draft.context().map(Arc::new);
+        if let Some(context) = &context {
+            let sending = &mut app.get_mut::<Composer>().sending;
+            sending.retain(|it| it.strong_count() > 0);
+            sending.push(Arc::downgrade(context));
+        }
         let (reply, fresh, keys) = (draft.reply, draft.fresh, draft.keys);
         Self { prompt, context, reply, attachments, fresh, keys }
     }
 
     fn message(&self) -> NewMessage {
         let text = if self.prompt.is_empty() { ATTACHMENTS_ONLY } else { &self.prompt };
+        let context = self.context.as_deref().cloned();
         let (text, context) = match &self.reply {
-            Some(to) => (reply::lead(to, text), Some(reply::with_record(self.context.clone(), to))),
-            None => (text.to_owned(), self.context.clone()),
+            Some(to) => (reply::lead(to, text), Some(reply::with_record(context, to))),
+            None => (text.to_owned(), context),
         };
         NewMessage {
             attachments: self.attachments.clone(),
@@ -654,7 +662,7 @@ fn side_chat(app: &mut App, tx: &mut Tx, thread: &ThreadRef, prompt: &str) {
     let first = (!prompt.is_empty()).then(|| NewMessage {
         model_selection: Some(choice.model),
         title_seed: Some(truncated(&plain(prompt))),
-        context: written.context.clone(),
+        context: written.context.as_deref().cloned(),
         ..NewMessage::text(prompt)
     });
     let parent = thread.clone();
@@ -712,10 +720,12 @@ mod tests {
         assert!(sent.prompt.starts_with("Look here [&#91;id&#93;.rs L10]"));
         assert_eq!(sent.context.as_ref().unwrap()["records"][0]["payload"]["text"], "new");
         assert!(!notes::contains(app, &thread, &id));
+        assert!(notes::pending(app, &thread, &id));
         crate::insert(app, tx, &thread, "```\ncode\n```");
         sent.give_back(app, tx, &thread, "offline".into());
         assert!(notes::contains(app, &thread, &id));
         notes::remove(app, tx, &thread, &id);
+        assert!(!notes::pending(app, &thread, &id));
         notes::update(app, &thread, &id, "a.rs L11", "gone");
         let restored = crate::text(app, &thread);
         assert!(restored.starts_with("Look here") && restored.ends_with("```\ncode\n```"));

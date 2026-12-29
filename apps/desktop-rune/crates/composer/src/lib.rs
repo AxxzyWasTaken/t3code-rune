@@ -52,6 +52,8 @@ pub use view::{drop_target, embedded};
 #[derive(Default)]
 pub(crate) struct Composer {
     pub drafts: HashMap<ThreadRef, Draft>,
+    /// The sender owns these records until the message succeeds or goes back into a draft.
+    pub sending: Vec<std::sync::Weak<serde_json::Value>>,
     /// The drafts of threads whose queued message is being edited.
     pub aside: HashMap<ThreadRef, queued::Aside>,
     /// New threads being written, one per project and group. The home page shows the first.
