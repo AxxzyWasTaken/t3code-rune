@@ -1,6 +1,7 @@
 //! Sending: to a thread, to a new one, or to several at once.
 
 mod apart;
+pub(crate) mod approval;
 mod tag;
 
 use std::time::Duration;
@@ -235,6 +236,19 @@ pub(crate) fn send_from_here(app: &mut App, tx: &mut Tx, thread: &ThreadRef, how
         Ok(place) => place,
         Err(reason) => return fail(app, tx, thread, reason),
     };
+    let place = match place {
+        Some(place)
+            if matches!(place.workspace, Workspace::Worktree { .. })
+                || place.choice.several.len() > 1 =>
+        {
+            return approval::check(app, tx, thread, place, how);
+        }
+        other => other,
+    };
+    send_ready(app, tx, thread, how, place);
+}
+
+fn send_ready(app: &mut App, tx: &mut Tx, thread: &ThreadRef, how: How, place: Option<Place>) {
     let attachments = match t3_attachments::take(app, tx, thread) {
         Ok(attachments) => attachments,
         Err(reason) => return not_ready(app, tx, thread, how, reason),
@@ -405,6 +419,7 @@ fn dispatch(app: &mut App, tx: &mut Tx, thread: &ThreadRef, sent: Sent, how: How
     }
 }
 
+#[derive(PartialEq)]
 struct Place {
     project: Id,
     group: Option<t3_store::ThreadGroup>,
