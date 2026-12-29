@@ -133,6 +133,7 @@ fn on_key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn on_modifiers(app: &mut App, mods: Mods, tx: &mut Tx) {
+    app.emit(tx, mods);
     quit::on_modifiers(app, mods, tx);
     menu::on_modifiers(app, mods, tx);
 }
@@ -164,6 +165,7 @@ fn on_focus(app: &mut App, focused: bool, tx: &mut Tx) {
         #[cfg(target_os = "macos")]
         secure_input::window_blurred();
         presence::changed(app);
+        app.emit(tx, Mods::default());
         menu::disarm(app);
         quit::cancel(app, tx);
     }

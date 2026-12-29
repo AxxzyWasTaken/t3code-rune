@@ -6,7 +6,7 @@ use rune::{
     Cx, Drag, DragAutoScroll, El, GrowthSpec, Key, KeyEvent, ScrollSpec, Tx, col, el, text,
 };
 use t3_core::{App, ThreadRef};
-use t3_prefs::t;
+use t3_prefs::{keys, t};
 use t3_sidebar_chrome::{
     clear_scope, footer, header, highlighted_result, recent_searches, scope, search_query,
     set_environments_hidden,
@@ -26,6 +26,58 @@ use crate::{drafts, frame, headings, menus, select};
 const ROW_ESTIMATE: f32 = 52.0;
 const FOLDER_ROW_ESTIMATE: f32 = 28.0;
 
+#[derive(Default)]
+pub struct JumpHints {
+    show_at: i64,
+    labels: Vec<Option<String>>,
+}
+
+pub fn modifiers(app: &mut App, tx: &mut Tx, mods: &rune::Mods) {
+    let mut hints = JumpHints::default();
+    if mods.cmd && !mods.shift && !mods.alt {
+        hints.show_at = tx.unix_ms() + 200;
+        // The same keys may belong to tabs or the model picker instead.
+        for digit in '1'..='9' {
+            let command = format!("thread.jump.{digit}");
+            let label = keys::chord(app, &command).and_then(|chord| {
+                let rune::ChordKey::Char(key) = chord.key() else { return None };
+                let event = KeyEvent { key: Key::Command(key), mods: *mods };
+                let bound = keys::command_for(app, &event, tx).as_deref() == Some(&command);
+                bound.then(|| chord.label())
+            });
+            hints.labels.push(label);
+        }
+    }
+    *app.get_mut::<JumpHints>() = hints;
+    tx.animated();
+}
+
+pub fn hint(app: &App, label: &str, selected: bool) -> El {
+    let c = &app.colors;
+    let badge = rune::row()
+        .h(20.0)
+        .px(5.0)
+        .radius(5.0)
+        .fill(c.raised)
+        .border(1.0, c.border)
+        .center()
+        .child(text(label.to_owned()).font(font::SMALL).color(c.text));
+    // Cover the trailing details without taking any width from the row.
+    let ground = t3_sidebar_chrome::ground(app);
+    let ground = if selected { ground.mix(c.accent, c.accent_soft().a) } else { ground };
+    let stops = [(0.0, ground.alpha(0.0)), (0.24, ground), (1.0, ground)];
+    rune::row()
+        .pin(None, Some(1.0), Some(0.0), Some(1.0))
+        .w(76.0)
+        .radius(8.0)
+        .linear_gradient(std::f32::consts::FRAC_PI_2, stops)
+        .pr(6.0)
+        .items_center()
+        .justify_end()
+        .a11y_hidden()
+        .child(badge)
+}
+
 pub fn sidebar(app: &App, cx: &mut Cx<App>) -> El {
     if !frame::is_shown(app) {
         return el();
@@ -37,13 +89,13 @@ pub fn sidebar(app: &App, cx: &mut Cx<App>) -> El {
         .h_full()
         .clip_x()
         .child(header(app, cx).key("sidebar-header"))
-        .child(body(app))
+        .child(body(app, cx))
         .child(footer(app, cx).key("sidebar-footer"));
     let content = crate::drop_files::sidebar(app, content);
     frame::view(app, cx, content, ghost(app))
 }
 
-fn body(app: &App) -> El {
+fn body(app: &App, cx: &Cx<App>) -> El {
     if let Some(recent) = recent_searches(app) {
         return viewport(el().w_full().child(recent)).key("sidebar-recent");
     }
@@ -51,8 +103,18 @@ fn body(app: &App) -> El {
         return results(app);
     }
     let list = state::list(app);
-    let above: Vec<El> =
-        t3_bots::sidebar_section(app).into_iter().chain(drafts::section(app)).collect();
+    let drafts = drafts::listed(app);
+    let jump = app.get::<JumpHints>();
+    let hints = if jump.show_at > cx.unix_ms() {
+        cx.wake_at_unix(jump.show_at);
+        &[][..]
+    } else {
+        jump.labels.as_slice()
+    };
+    let above: Vec<El> = t3_bots::sidebar_section(app)
+        .into_iter()
+        .chain(drafts::section(app, &drafts, hints))
+        .collect();
     if list.is_empty() {
         let empty = empty(app);
         if above.is_empty() {
@@ -61,6 +123,15 @@ fn body(app: &App) -> El {
         return viewport(col().w_full().children(above).child(empty)).key(LIST);
     }
     let count = list.rows.len();
+    // Skip headings and stop after the last shortcut, even on a long list.
+    let hints: Vec<_> = hints
+        .iter()
+        .skip(drafts.len())
+        .zip(
+            list.rows.iter().enumerate().filter(|(_, row)| matches!(row.kind, Kind::Thread { .. })),
+        )
+        .filter_map(|(label, (i, _))| label.clone().map(|label| (i, label)))
+        .collect();
     let version = list.version;
     let settled_only = list.is_all_settled();
     let estimate = if list.in_folders { FOLDER_ROW_ESTIMATE } else { ROW_ESTIMATE };
@@ -73,7 +144,19 @@ fn body(app: &App) -> El {
             count,
             estimate,
             move |_: &App, index, emit| emit(&keys.rows[index].key),
-            move |app: &App, index| list_row(app, &list, index),
+            move |app: &App, index| {
+                let content = list_row(app, &list, index);
+                match hints.iter().find(|(i, _)| *i == index) {
+                    Some((_, label)) => {
+                        let selected = matches!(
+                            &list.rows[index].kind,
+                            Kind::Thread { thread, .. } if open_thread_of(app) == Some(thread)
+                        );
+                        content.child(hint(app, label, selected))
+                    }
+                    None => content,
+                }
+            },
         )
         .virtual_rows_version(version);
     let rows = viewport(col().w_full().children(above).child(rows))

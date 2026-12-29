@@ -24,6 +24,20 @@ fn command(app: &App, event: &KeyEvent) -> Option<String> {
 #[cfg(not(target_os = "macos"))]
 fn conditions_pick_between_rules_on_the_same_keys() {
     let mut app = app();
+    let jump = ctrl(Key::Command('1'), false);
+    when(&mut app, "threadTabs", |_, _| true);
+    assert_eq!(command(&app, &jump).as_deref(), Some("tabs.jump.1"));
+    when(&mut app, "sidebarOpen", |_, _| true);
+    assert_eq!(command(&app, &jump).as_deref(), Some("thread.jump.1"));
+    assert!(label(&app, "thread.jump.1").is_some());
+    when(&mut app, "modelPickerOpen", |_, _| true);
+    assert_eq!(command(&app, &jump).as_deref(), Some("modelPicker.jump.1"));
+}
+
+#[test]
+#[cfg(not(target_os = "macos"))]
+fn terminal_focus_changes_the_new_shortcut() {
+    let mut app = app();
     let new = ctrl(Key::Command('n'), false);
     assert_eq!(command(&app, &new).as_deref(), Some("chat.new"));
     when(&mut app, "terminalFocus", |_, _| true);
