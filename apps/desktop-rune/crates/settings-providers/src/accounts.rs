@@ -563,13 +563,29 @@ fn open_page(app: &mut App, tx: &mut Tx, target: &Target, url: &str) {
         account_mut(app, target).error = Some(reason);
         return;
     }
+    const FAILED: &str =
+        "Could not open the sign-in page. Copy the link and open it in your browser.";
     let is_web = url.starts_with("https://") || url.starts_with("http://");
     let error = if !is_web {
         Some("This sign-in link is not a web address, so it was not opened.")
-    } else if tx.open_url(url).is_err() {
-        Some("Could not open the sign-in page. Copy the link and open it in your browser.")
+    } else if let Some(listener) = account(app, target).and_then(|row| row.listener.as_ref()) {
+        let live = Arc::downgrade(listener);
+        let to = target.clone();
+        // Rune validates the URL now, but the OS launches the browser on a later frame.
+        let opened = tx.open_url_redacted_then(url, move |app: &mut App, result, _| {
+            if result.is_err()
+                && let Some(current) = account(app, &to).and_then(|row| row.listener.as_ref())
+                && live.ptr_eq(&Arc::downgrade(current))
+            {
+                let error = t!(app, FAILED);
+                let row = account_mut(app, &to);
+                row.listener = None;
+                row.error = Some(error);
+            }
+        });
+        opened.is_err().then_some(FAILED)
     } else {
-        None
+        tx.open_url_redacted(url).is_err().then_some(FAILED)
     };
     if error.is_some() {
         account_mut(app, target).listener = None;
@@ -581,6 +597,34 @@ fn open_page(app: &mut App, tx: &mut Tx, target: &Target, url: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_browser_launch_releases_only_its_listener_and_redacts_the_url() {
+        let target = Target::new(&"remote".into(), "account");
+        let mut app = App::default();
+        app.insert(Accounts::default());
+        let mut rt =
+            rune::Runtime::new(app, |_, _| rune::el(), (80.0, 80.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        for replaced in [false, true] {
+            let mut tx = Tx::default();
+            account_mut(&mut rt.state, &target).listener = Some(Arc::new(()));
+            open_page(&mut rt.state, &mut tx, &target, "https://example.test/?state=private");
+            let links = tx.take_cold(|cold| &mut cold.open_urls);
+            assert_eq!(links.len(), 1);
+            let redacted = links[0].redact_logs;
+            if replaced {
+                account_mut(&mut rt.state, &target).listener = Some(Arc::new(()));
+            }
+            rt.core_mut()
+                .open_urls_with(links, |_, _| Err(rune::OpenUrlError::Failed("blocked".into())));
+            rt.frame(1.0 / 60.0);
+            let row = account(&rt.state, &target).unwrap();
+            assert_eq!(row.listener.is_some(), replaced);
+            assert_eq!(row.error.is_some(), !replaced);
+            assert!(redacted);
+        }
+    }
 
     #[test]
     fn a_sign_in_reads_from_the_wire() {
