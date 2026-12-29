@@ -244,7 +244,7 @@ pub(crate) fn reopen(
     };
     let other = homes.iter().find(own).map(Home::thread_ref);
     if let Some(other) = other {
-        if !crate::is_empty(app, &other) || t3_attachments::count(app, &other) > 0 {
+        if !crate::is_blank(app, &other) {
             return other;
         }
         app.get_mut::<Composer>().homes.retain(|home| home.thread_ref() != other);
@@ -284,6 +284,38 @@ mod tests {
         app.get_mut::<Composer>().finding.insert(thread.clone(), new_id());
         t3_branch::move_draft(&mut app, &mut tx, &thread, &thread.environment, &"two".into());
         assert!(!app.get::<Composer>().finding.contains_key(&thread));
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_drawer_stays_with_its_draft_and_follows_it_to_the_sent_thread() {
+        let mut app = App::default();
+        let tx = &mut Tx::default();
+        let dir = std::env::temp_dir().join(&*new_id());
+        t3_prefs::register_in(&mut app, &dir);
+        t3_store::register(&mut app);
+        t3_attachments::register(&mut app);
+        t3_model_picker::register(&mut app);
+        t3_branch::register(&mut app);
+        t3_terminal::register(&mut app);
+        t3_queue::register(&mut app);
+        t3_requests::register(&mut app);
+        crate::register(&mut app);
+        let fixtures = t3_store::fixtures::fill(&mut app);
+        let first = start_in_tab(&mut app, tx, &fixtures.long.environment, &fixtures.project);
+        app.run_command("terminal.toggle", tx);
+        assert!(t3_terminal::is_open(&app));
+        assert!(crate::keeps_machine(&app, &first));
+        let second = start_in_tab(&mut app, tx, &fixtures.long.environment, &fixtures.project);
+        assert!(!t3_terminal::is_open(&app));
+        assert!(!crate::keeps_machine(&app, &second));
+        crate::discard_if_blank(&mut app, tx, &first);
+        assert!(crate::is_unsent(&app, &first));
+        assert_eq!(crate::unsent(&app)[0].thread, first);
+        finish(&mut app, tx, &first);
+        app.route = Route::Thread(first);
+        assert!(t3_terminal::is_open(&app));
         drop(app);
         let _ = std::fs::remove_dir_all(dir);
     }

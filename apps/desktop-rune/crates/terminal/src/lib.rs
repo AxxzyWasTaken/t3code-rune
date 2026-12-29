@@ -21,7 +21,7 @@ mod state;
 mod view;
 mod writer;
 
-pub use state::{is_busy, script_terminal};
+pub use state::{has_sessions, is_busy, script_terminal};
 
 use rune::{Cx, El, Ime, Tx};
 use t3_core::intent::{Connected, Disconnected};
@@ -52,6 +52,18 @@ pub fn panel(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> El {
 /// Starts a new session even when the panel already holds other terminals.
 pub fn new_in_panel(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     actions::new(app, tx, &state::Place::panel(thread));
+}
+
+/// Stops a discarded draft's shells after the person has confirmed the discard.
+pub fn close_sessions(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
+    if app.try_get::<state::Terminals>().is_none() {
+        return;
+    }
+    for place in [state::Place::drawer(thread), state::Place::panel(thread)] {
+        for id in state::layout(app, &place).ids() {
+            actions::close(app, tx, &state::key(&place, id));
+        }
+    }
 }
 
 /// Whether the thread on screen has its drawer open.

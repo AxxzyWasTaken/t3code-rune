@@ -34,7 +34,7 @@ fn actions(app: &App, thread: &ThreadRef) -> Vec<Action> {
         row.is_some_and(|row| row.shown_pull_requests().next().is_some() || !row.issues.is_empty());
     let has_agents = !subagents::is_empty(app, thread);
     let environment = thread.environment.to_string();
-    let files = t3_branch::project_folder(app, thread).map(|_| Surface::Files);
+    let files = in_project.then_some(Surface::Files);
     let pull = pull.map(|url| Surface::PullRequest { environment, url });
     let all = [
         ('B', Icon::Globe, "Browser", Some(Surface::Browser), ""),

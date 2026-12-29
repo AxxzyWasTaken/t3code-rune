@@ -22,7 +22,7 @@ fn strip_key(place: &Place) -> String {
 /// Fills `Slot::Terminal`. The outer box holds the drawer's place below the chat and grows or
 /// shrinks; the drawer inside keeps its full height, so the shell is not resized on the way.
 pub fn drawer(app: &App, cx: &mut Cx<App>) -> El {
-    let Some(thread) = state::current_thread(app) else { return el() };
+    let Some(thread) = app.workspace_thread() else { return el() };
     let place = Place::drawer(&thread);
     let layout = state::layout(app, &place);
     let tallest = (cx.window_height() * 0.75).max(MIN_HEIGHT);

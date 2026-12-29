@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use rune::{Live, TextEdit, Tx};
 use serde_json::{Value, json};
-use t3_core::{App, EnvironmentId, Route, StreamEvent, Subscription, ThreadRef};
+use t3_core::{App, EnvironmentId, StreamEvent, Subscription, ThreadRef};
 use t3_prefs::{t, ui_state};
 
 use crate::find::Find;
@@ -89,11 +89,12 @@ struct Summary {
     cwd: String,
 }
 
-pub fn current_thread(app: &App) -> Option<ThreadRef> {
-    match &app.route {
-        Route::Thread(thread) => Some(thread.clone()),
-        _ => None,
-    }
+/// A draft with a shell must start on the same machine, even if the drawer is hidden.
+pub fn has_sessions(app: &App, thread: &ThreadRef) -> bool {
+    app.try_get::<Terminals>().is_some()
+        && [Place::drawer(thread), Place::panel(thread)]
+            .iter()
+            .any(|place| !layout(app, place).groups.is_empty())
 }
 
 pub fn layout(app: &App, place: &Place) -> Layout {

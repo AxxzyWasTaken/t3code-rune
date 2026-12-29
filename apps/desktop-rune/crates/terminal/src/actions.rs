@@ -24,7 +24,7 @@ pub fn focus(app: &App, tx: &mut Tx, place: &Place) {
 
 /// The surface the keyboard is in, or the current thread's drawer.
 fn here(app: &App, tx: &Tx) -> Option<Place> {
-    let thread = state::current_thread(app)?;
+    let thread = app.workspace_thread()?;
     let panel = tx.focus_within(Surface::Panel.name());
     Some(if panel { Place::panel(&thread) } else { Place::drawer(&thread) })
 }
@@ -34,8 +34,7 @@ pub fn focused(_app: &App, tx: &Tx) -> bool {
 }
 
 pub fn drawer_open(app: &App) -> bool {
-    state::current_thread(app)
-        .is_some_and(|thread| state::layout(app, &Place::drawer(&thread)).open)
+    app.workspace_thread().is_some_and(|thread| state::layout(app, &Place::drawer(&thread)).open)
 }
 
 pub fn open(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
@@ -48,7 +47,7 @@ pub fn open(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
 }
 
 pub fn toggle(app: &mut App, tx: &mut Tx) {
-    let Some(thread) = state::current_thread(app) else { return };
+    let Some(thread) = app.workspace_thread() else { return };
     let place = Place::drawer(&thread);
     if state::layout(app, &place).open {
         hide(app, tx, &place);
