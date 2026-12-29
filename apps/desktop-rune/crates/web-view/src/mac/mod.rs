@@ -560,7 +560,10 @@ pub fn set_cookies(profile: &Profile, cookies: Vec<Cookie>, done: impl Fn(usize)
     }
     // One by one: the call for a whole list only exists since macOS 26.
     let left = Cell::new(count);
+    // WebKit throws away cookies it has not saved yet when the last hold on their store goes, so
+    // keep the store until they are written.
     let finished = RcBlock::new(move || {
+        let _held = &store;
         left.set(left.get() - 1);
         if left.get() == 0 {
             done(count);
