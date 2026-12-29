@@ -368,7 +368,6 @@ fn configured_urls(app: &App, thread: &ThreadRef) -> Vec<String> {
 /// Brings the connection and the address bar in line with the tab that should be on screen.
 pub fn sync(app: &mut App, tx: &mut Tx) {
     float::settle(browser_mut(app));
-    crate::capture::settle(app, tx);
     let wanted = browser(app)
         .shown
         .clone()
@@ -383,6 +382,7 @@ pub fn sync(app: &mut App, tx: &mut Tx) {
             live::open(app, tx, thread, tab);
         }
     }
+    crate::capture::settle(app, tx);
     web_tabs::settle(app);
     crate::annotate::settle(app);
     if !browser(app).address.focused {

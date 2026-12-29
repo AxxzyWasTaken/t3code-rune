@@ -146,18 +146,18 @@ pub fn is_shown_in_this_window(app: &App) -> bool {
     browser(app).web.window.as_ref() == app.window()
 }
 
-pub fn stop_recording_input(app: &App, tab: &TabId) {
-    if let Some(view) = browser(app).web.views.get(tab) {
-        view.page.stop_recording_input();
-    }
-}
-
 /// The page on screen, when it is one of these.
 pub fn shown(app: &App) -> Option<&WebView> {
     let tab = browser(app).tab().filter(|tab| tab.is_own())?;
     let web = &browser(app).web;
     let view = web.views.get(&tab.tab_id)?;
     (view.window == web.window).then_some(&view.page)
+}
+
+pub fn stop_recording_input(app: &App, tab: &TabId) {
+    if let Some(view) = browser(app).web.views.get(tab) {
+        view.page.stop_recording_input();
+    }
 }
 
 /// Starts the page of the tab on screen, unless it runs already.
@@ -293,10 +293,6 @@ fn hear(app: &mut App, tx: &mut Tx, thread: &ThreadRef, tab: &TabId, event: Even
         Event::DownloadFailed(name) => {
             state::failed(app, tx, "Could not download file", &name);
         }
-        Event::Found(found) => {
-            let find = &mut browser.web.find;
-            find.found = (!find.query.text.is_empty()).then_some(found);
-        }
         Event::Picture(request, png) if request.starts_with("recording-") => {
             if let Some(recording) = &mut browser.recording {
                 recording.picture(&request, png);
@@ -308,6 +304,10 @@ fn hear(app: &mut App, tx: &mut Tx, thread: &ThreadRef, tab: &TabId, event: Even
                 recording.input(&request, &input);
             }
             tx.live_only();
+        }
+        Event::Found(found) => {
+            let find = &mut browser.web.find;
+            find.found = (!find.query.text.is_empty()).then_some(found);
         }
         Event::Picture(request, png) => {
             if browser.shown.as_ref() != Some(thread) || browser.web.shown.as_ref() != Some(tab) {
