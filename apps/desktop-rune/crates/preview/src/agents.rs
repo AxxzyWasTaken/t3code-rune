@@ -1,9 +1,11 @@
 //! The way from a page of the person's own to the browser agents work in. The two keep their cookies
 //! apart, so an agent only has the sign-ins made in the second.
 
+use std::time::Instant;
+
 use rune::Tx;
 use serde_json::json;
-use t3_core::App;
+use t3_core::{App, ThreadRef};
 use t3_prefs::server;
 
 use crate::state::{browser, browser_mut, failed, report_profiles, sync};
@@ -32,15 +34,27 @@ pub fn open(app: &mut App, tx: &mut Tx) {
         input["colorScheme"] = scheme.as_str().into();
     }
     let entry = browser_mut(app).threads.entry(thread.clone()).or_default();
-    if std::mem::replace(&mut entry.opening, true) {
+    if entry.opening.is_some() {
         return;
+    }
+    let started = Instant::now();
+    entry.opening = Some(started);
+    if moving.is_some() {
+        let owner = thread.clone();
+        t3_ui::after(app, crate::state::MOVE_TIMEOUT, move |app, tx| {
+            expire(app, tx, &owner, started);
+        });
     }
     report_profiles(app, &thread.environment);
     let owner = thread.clone();
     app.call(&thread.environment, "preview.open", input, move |app, tx, reply| {
         let still_here = browser(app).shown.as_ref() == Some(&owner);
         let entry = browser_mut(app).threads.entry(owner).or_default();
-        entry.opening = false;
+        // A timed-out move must not take focus or close a tab after a retry.
+        if entry.opening != Some(started) {
+            return;
+        }
+        entry.opening = None;
         match reply {
             Ok(snapshot) => {
                 let activate = moving.as_ref().is_none_or(|source| {
@@ -54,6 +68,7 @@ pub fn open(app: &mut App, tx: &mut Tx) {
                     && activate
                     && let Some(id) = snapshot["tabId"].as_str()
                 {
+                    entry.opening = Some(started);
                     entry.moving = Some((source, id.into()));
                 }
                 sync(app, tx);
@@ -62,6 +77,15 @@ pub fn open(app: &mut App, tx: &mut Tx) {
         }
     });
     sync(app, tx);
+}
+
+fn expire(app: &mut App, tx: &mut Tx, owner: &ThreadRef, started: Instant) {
+    let Some(entry) = browser_mut(app).threads.get_mut(owner) else { return };
+    if entry.opening == Some(started) {
+        entry.opening = None;
+        entry.moving = None;
+        failed(app, tx, "Unable to open browser", "The request timed out.");
+    }
 }
 
 /// A successful open can still be loading. Wait for its navigation before closing the source.
@@ -80,6 +104,7 @@ pub fn settle(app: &mut App) {
         && entry.tabs.get(&source.tab_id) == Some(source);
     let source = source.tab_id.clone();
     entry.moving = None;
+    entry.opening = None;
     if close {
         entry.tabs.remove(&source);
         crate::web_tabs::end(app, &source);
@@ -91,7 +116,25 @@ mod tests {
     use super::*;
     use crate::sessions::{Nav, Session};
     use crate::state::Browser;
-    use t3_core::ThreadRef;
+
+    #[test]
+    fn a_timed_out_move_allows_retry_and_cannot_close_the_source_later() {
+        let mut app = App::default();
+        app.insert(Browser::default());
+        t3_ui::register(&mut app);
+        let thread = ThreadRef { environment: "remote".into(), thread: "thread".into() };
+        let state = browser_mut(&mut app);
+        state.shown = Some(thread.clone());
+        let entry = state.threads.entry(thread.clone()).or_default();
+        entry.tabs.open_own(Session { tab_id: "source".into(), ..Session::default() });
+        let started = Instant::now();
+        entry.opening = Some(started);
+        entry.moving = Some((entry.tabs.active().unwrap().clone(), "destination".into()));
+        expire(&mut app, &mut Tx::default(), &thread, started);
+        let entry = browser(&app).thread().unwrap();
+        assert!(entry.opening.is_none() && entry.moving.is_none());
+        assert!(entry.tabs.get("source").is_some());
+    }
 
     #[test]
     fn a_move_waits_for_the_server_and_keeps_a_source_that_changed() {

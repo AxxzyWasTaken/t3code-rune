@@ -2,6 +2,7 @@
 //! browser partition can reach its localhost through the preview tunnel.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 use rune::{El, TextEdit, Tx, el, row};
 use serde_json::Value;
@@ -42,11 +43,19 @@ struct View {
     last: State,
     /// Only close the server tab after this page actually loads.
     moving: Option<Session>,
+    opening: Option<Instant>,
 }
 
 impl View {
     fn new(page: WebView, window: Option<WindowKey>) -> Self {
-        Self { page, window, screenshots: HashSet::new(), last: State::default(), moving: None }
+        Self {
+            page,
+            window,
+            screenshots: HashSet::new(),
+            last: State::default(),
+            moving: None,
+            opening: None,
+        }
     }
 }
 
@@ -286,12 +295,39 @@ pub fn settle(app: &mut App) {
         let Some(proxy) = proxy(app, &thread.environment) else { return };
         Some(proxy)
     };
+    let remote = proxy.is_some();
     let content = Content::Browser(t3_web_view::Browser { url, profile, proxy });
     let hears = hears(&thread, &tab);
     let page = app.within(window.as_ref(), |app| WebView::new(app, content, hears));
     if let Some(page) = page {
-        browser_mut(app).web.views.insert(tab, View::new(page, window));
+        let mut view = View::new(page, window);
+        if remote {
+            let started = Instant::now();
+            view.opening = Some(started);
+            let id = tab.clone();
+            t3_ui::after(app, state::MOVE_TIMEOUT, move |app, tx| {
+                expire(app, tx, &thread, &id, started);
+            });
+        }
+        browser_mut(app).web.views.insert(tab, view);
     }
+}
+
+fn expire(app: &mut App, tx: &mut Tx, thread: &ThreadRef, tab: &TabId, started: Instant) {
+    let state = browser_mut(app);
+    let Some(view) = state.web.views.get(tab) else { return };
+    if view.opening != Some(started) {
+        return;
+    }
+    let url = state
+        .threads
+        .get(thread)
+        .and_then(|entry| entry.tabs.get(tab))
+        .and_then(Session::url)
+        .unwrap_or_default()
+        .to_owned();
+    view.page.stop();
+    hear(app, tx, thread, tab, Event::Failed { url, message: "The request timed out.".into() });
 }
 
 fn profile(app: &App, id: Option<&str>) -> Profile {
@@ -359,6 +395,7 @@ fn hear(app: &mut App, tx: &mut Tx, thread: &ThreadRef, tab: &TabId, event: Even
             state::sync(app, tx);
         }
         Event::Loaded => {
+            view.opening = None;
             // On Windows a failed navigation can report loading=false before the error.
             if let Some(source) = view.moving.take()
                 && state::browser(app).shown.as_ref() == Some(thread)
@@ -370,12 +407,14 @@ fn hear(app: &mut App, tx: &mut Tx, thread: &ThreadRef, tab: &TabId, event: Even
             }
         }
         Event::Failed { url, message } => {
+            view.opening = None;
             view.moving = None;
             session.nav_status = failure(url, message);
             settle_history(session, &view.last);
             state::sync(app, tx);
         }
         Event::Crashed => {
+            view.opening = None;
             view.moving = None;
             session.nav_status = failure(view.last.url.clone(), "The page stopped working".into());
             state::sync(app, tx);
@@ -544,6 +583,12 @@ pub fn go_through_history(app: &mut App, tx: &mut Tx, delta: i32) {
 }
 
 pub fn go(app: &mut App, url: &str) {
+    // Navigating elsewhere during a move does not complete the original transfer.
+    let web = &mut browser_mut(app).web;
+    if let Some(view) = web.shown.as_ref().and_then(|id| web.views.get_mut(id)) {
+        view.moving = None;
+        view.opening = None;
+    }
     if let Some(page) = shown(app) {
         page.open(url);
         page.focus();
@@ -689,13 +734,13 @@ mod tests {
         assert_eq!(destination.zoom_factor, server.zoom_factor);
         assert_eq!(shown(&app).unwrap().asked(), [format!("open {url}")]);
         let id = destination.tab_id.clone();
-        hear(
-            &mut app,
-            &mut tx,
-            &thread,
-            &id,
-            Event::Failed { url: url.into(), message: "Offline".into() },
-        );
+        let started = Instant::now();
+        browser_mut(&mut app).web.views.get_mut(&id).unwrap().opening = Some(started);
+        expire(&mut app, &mut tx, &thread, &id, started - std::time::Duration::from_secs(1));
+        assert!(browser(&app).web.views[&id].moving.is_some());
+        expire(&mut app, &mut tx, &thread, &id, started);
+        assert!(matches!(&browser(&app).tab().unwrap().nav_status,
+            Nav::LoadFailed { description, .. } if description == "The request timed out"));
         hear(&mut app, &mut tx, &thread, &id, Event::Loaded);
         let state = browser(&app);
         assert!(state.web.views[&id].moving.is_none());

@@ -258,7 +258,7 @@ fn address_field(app: &App, tab: Option<&Session>, driven: bool) -> El {
     let outside = tab.and_then(Session::url).map(|url| {
         let url = url.to_owned();
         tool(Icon::ExternalLink, t(app, "Open in system browser", &[]), "browser-outside")
-            .on_press(move |app, tx| t3_ui::open_link(app, tx, &url))
+            .on_press(state::outside(app, url))
             .build(app)
     });
     let field = input(&browser(app).address, label.clone(), FieldSize::Compact)

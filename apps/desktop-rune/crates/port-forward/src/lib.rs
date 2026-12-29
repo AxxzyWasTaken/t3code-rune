@@ -415,9 +415,15 @@ fn background<T: Send + 'static>(
 fn web_port(url: &str) -> Option<u16> {
     let url = Url::parse(url).ok()?;
     let is_own = match url.host()? {
-        Host::Domain(name) => name == "localhost",
+        Host::Domain(name) => {
+            let name = name.trim_end_matches('.');
+            name == "localhost" || name.ends_with(".localhost")
+        }
         Host::Ipv4(ip) => ip.is_loopback() || ip.is_unspecified(),
-        Host::Ipv6(ip) => ip.is_loopback() || ip.is_unspecified(),
+        Host::Ipv6(ip) => {
+            let ip = ip.to_canonical();
+            ip.is_loopback() || ip.is_unspecified()
+        }
     };
     if is_own && matches!(url.scheme(), "http" | "https") {
         url.port_or_known_default()

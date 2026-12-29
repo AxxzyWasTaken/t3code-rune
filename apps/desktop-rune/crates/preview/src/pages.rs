@@ -277,7 +277,7 @@ fn not_shown(app: &App, url: &str, download: &Download) -> El {
         .key("browser-file-open")
         .kind(ButtonKind::Outline)
         .size(ButtonSize::Compact)
-        .on_press(move |app, tx| t3_ui::open_link(app, tx, &outside))
+        .on_press(state::outside(app, outside))
         .build(app);
     let save = download.id.clone().map(|id| {
         let name = download.file_name.clone();
@@ -342,7 +342,7 @@ fn ended(app: &App, why: &Ended) -> El {
             .key("browser-ended-open")
             .kind(ButtonKind::Outline)
             .size(ButtonSize::Compact)
-            .on_press(move |app, tx| t3_ui::open_link(app, tx, &url))
+            .on_press(state::outside(app, url))
             .build(app)
     });
     let actions = row().gap(8.0).child(again(label)).children(outside);

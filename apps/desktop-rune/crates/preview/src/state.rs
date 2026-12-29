@@ -20,6 +20,8 @@ use crate::toolbar::DeviceFields;
 use crate::web_tabs::{self, WebTabs};
 use crate::{address, history};
 
+pub const MOVE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 #[derive(Default)]
 pub struct Browser {
     pub threads: HashMap<ThreadRef, ThreadBrowser>,
@@ -63,7 +65,7 @@ pub struct ThreadBrowser {
     /// An empty tab nobody has given an address yet. The server only hears of it then.
     pub blank: bool,
     blank_profile: Option<String>,
-    pub opening: bool,
+    pub opening: Option<std::time::Instant>,
     /// The local source and its destination while moving into the server browser.
     pub moving: Option<(Session, TabId)>,
     /// Something changed while the list was being fetched.
@@ -510,6 +512,16 @@ pub fn close(app: &mut App, tx: &mut Tx, tab: &TabId) {
     });
 }
 
+/// The system browser needs a forwarded port for the page's remote localhost.
+pub fn outside(app: &App, url: String) -> impl Fn(&mut App, &mut Tx) + use<> {
+    let environment = browser(app).shown.as_ref().map(|thread| thread.environment.clone());
+    move |app, tx| {
+        if let Some(id) = &environment {
+            t3_port_forward::open_link(app, tx, id, &url);
+        }
+    }
+}
+
 /// Opens what the address bar holds in the tab on screen.
 pub fn submit(app: &mut App, tx: &mut Tx) {
     let typed = browser(app).address.text.trim().to_owned();
@@ -531,7 +543,7 @@ pub fn go(app: &mut App, tx: &mut Tx, url: &str) {
     };
     browser_mut(app).address.focused = false;
     if !supported(app, &thread.environment) {
-        t3_ui::open_link(app, tx, url);
+        t3_port_forward::open_link(app, tx, &thread.environment, url);
         reset_address(app);
         return;
     }
@@ -595,9 +607,10 @@ fn open_like(
         return web_tabs::open(app, tx, thread, url, Some(like));
     }
     let entry = browser_mut(app).threads.entry(thread.clone()).or_default();
-    if std::mem::replace(&mut entry.opening, true) {
+    if entry.opening.is_some() {
         return on_failure(app, tx);
     }
+    entry.opening = Some(std::time::Instant::now());
     let mut input = json!({
         "threadId": thread.thread,
         "runtime": "server",
@@ -618,7 +631,7 @@ fn open_like(
     let owner = thread.clone();
     app.call(&thread.environment, "preview.open", input, move |app, tx, reply| {
         let entry = browser_mut(app).threads.entry(owner).or_default();
-        entry.opening = false;
+        entry.opening = None;
         match reply {
             Ok(snapshot) => {
                 entry.tabs.answered(&snapshot, true);

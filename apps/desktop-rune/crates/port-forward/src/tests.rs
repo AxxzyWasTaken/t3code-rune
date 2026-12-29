@@ -348,6 +348,8 @@ fn quitting_or_removing_a_machine_closes_clients_waiting_for_reconnection() {
 fn only_web_addresses_on_the_machines_own_localhost_are_forwarded() {
     for (url, port) in [
         ("http://localhost:5173/a?b#c", Some(5173)),
+        ("http://dev.localhost.:5173/a", Some(5173)),
+        ("http://[::ffff:127.0.0.1]:8080", Some(8080)),
         ("https://127.0.0.1", Some(443)),
         ("http://[::1]:8080", Some(8080)),
         ("http://0.0.0.0:3000", Some(3000)),
