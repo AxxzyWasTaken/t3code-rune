@@ -228,5 +228,5 @@ fn thread(app: &App, cx: &mut Cx<App>) -> El {
         Some(thread) => t3_composer::drop_target(app, thread, column),
         None => column,
     };
-    row().w_full().h_full().child(column).child(slot(Slot::RightPanel, cx))
+    t3_right_panel::with_chat(app, cx, column)
 }

@@ -16,7 +16,7 @@ mod titles;
 
 use std::collections::HashMap;
 
-use rune::{Cx, Spring, Tx};
+use rune::{Cx, El, Spring, Tx, el, row};
 use t3_core::intent::{Navigate, OpenPanel};
 use t3_core::{App, ChatPane, Route, Slot, Split, ThreadRef};
 use t3_prefs::{keys, ui_state};
@@ -244,6 +244,15 @@ pub fn is_open(app: &App, thread: &ThreadRef) -> bool {
 /// Whether the thread's panel is open beside or over the conversation, not as a sheet.
 pub fn is_docked(app: &App, cx: &Cx<App>, thread: &ThreadRef) -> bool {
     beside(app, thread).is_some_and(|tabs| !frame::is_sheet(app, cx, tabs))
+}
+
+/// A maximized panel covers the chat without unmounting it. Keep keyboard
+/// navigation out of the controls underneath, including the terminal.
+pub fn with_chat(app: &App, cx: &mut Cx<App>, chat: El) -> El {
+    let covered = current(app).is_some_and(|thread| is_maximized(app, &thread));
+    let chat = if covered { chat.inert() } else { chat };
+    let panel = app.slot(&Slot::RightPanel, cx).unwrap_or_else(el);
+    row().w_full().h_full().child(chat).child(panel)
 }
 
 /// Whether the panel covers the conversation.

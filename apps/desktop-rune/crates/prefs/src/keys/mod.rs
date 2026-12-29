@@ -64,6 +64,7 @@ pub type Probe = fn(&App, &Tx) -> bool;
 
 #[derive(Default)]
 struct Keys {
+    forwarding_focus: bool,
     conditions: HashMap<&'static str, Probe>,
     guards: HashMap<&'static str, Probe>,
     suspended: Vec<Probe>,
@@ -99,11 +100,29 @@ pub fn suspend(app: &mut App, probe: Probe) {
     app.get_mut::<Keys>().suspended.push(probe);
 }
 
+/// The palette and remapped shortcuts use Rune's own landmark navigation. The
+/// forwarded F6 must not trigger an unrelated action bound to that key.
+pub fn cycle_area(app: &mut App, tx: &mut Tx, shift: bool) {
+    app.get_mut::<Keys>().forwarding_focus = true;
+    tx.send_key(KeyEvent { key: Key::Function(6), mods: rune::Mods { shift, ..rune::Mods::NONE } });
+}
+
 /// For `app.on_key`. Runs the command bound to the key, and returns whether there was one.
 pub fn on_key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let f6 = event.key == Key::Function(6);
+    if f6 && std::mem::take(&mut app.get_mut::<Keys>().forwarding_focus) {
+        return false;
+    }
     let Some(command) = command_for(app, event, tx) else {
         return false;
     };
+    // Native landmark navigation accepts only F6 and Shift+F6. Send modified
+    // shortcuts through cycle_area so Rune receives the plain key.
+    let native = if event.mods.shift { "workspace.focusPrevious" } else { "workspace.focusNext" };
+    let plain = matches!(event.mods, rune::Mods::NONE | rune::Mods::SHIFT);
+    if f6 && plain && &*command == native {
+        return false;
+    }
     // Held down, this would open the editor again and again.
     if tx.key_repeat() && &*command == "editor.openFavorite" {
         return true;

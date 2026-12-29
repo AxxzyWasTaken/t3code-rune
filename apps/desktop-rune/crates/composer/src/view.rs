@@ -86,7 +86,7 @@ fn for_thread(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, embedded: bool) -
         .children(dictation::notice(app, writes))
         .child(boxed);
     // Dropped files land on the page around it, which is one target for the whole thread.
-    let frame = frame(thread).child(place);
+    let frame = frame(thread).role("form").label(t(app, "Composer", &[])).child(place);
     // A share of the page rather than its middle: the box grows down and its top stays put.
     if is_home { frame.h(0.0).grow(welcome::SHARE) } else { frame }
 }
@@ -323,6 +323,7 @@ fn editor(app: &App, thread: &ThreadRef, edit: &TextEdit) -> El {
         std::array::from_fn(|_| thread.clone());
     let field = text_input(edit, style)
         .key(field_key(thread))
+        .landmark_entry()
         .w_full()
         .label(label)
         .color(c.text)

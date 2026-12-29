@@ -360,6 +360,7 @@ fn contents(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, shown: &Tabs) -> El
     };
     col()
         .key(t3_prefs::keys::RIGHT_PANEL)
+        .role("complementary")
         .focusable(true)
         .on_focus_within_change(|app: &mut App, focused, _| {
             app.get_mut::<Shown>().focused = focused;

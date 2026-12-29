@@ -113,6 +113,9 @@ fn config() -> Value {
             key("modelPicker.jump.2", "2", false),
             key("modelPicker.jump.3", "3", false),
             key("modelPicker.nextProvider", "arrowdown", true),
+            { "command": "workspace.focusNext", "shortcut": { "key": "f6", "modKey": false, "shiftKey": false, "metaKey": false, "ctrlKey": false, "altKey": false } },
+            { "command": "workspace.focusPrevious", "shortcut": { "key": "f6", "modKey": false, "shiftKey": true, "metaKey": false, "ctrlKey": false, "altKey": false } },
+            { "command": "workspace.focusPrevious", "shortcut": { "key": "f6", "modKey": true, "shiftKey": true, "metaKey": false, "ctrlKey": false, "altKey": false } },
         ],
     })
 }
