@@ -28,16 +28,22 @@ struct Setup {
     access: Option<&'static str>,
     pending: bool,
     code: Option<(String, i64)>,
-    error: bool,
+    error: Option<&'static str>,
 }
 
 impl Setup {
+    fn invalidate(&mut self) {
+        self.checked = None;
+        self.checking = None;
+        self.clear_code();
+    }
+
     // Replies from a previous machine, tunnel or access choice must never reveal a code.
     fn clear_code(&mut self) {
         self.visit += 1;
         self.pending = false;
         self.code = None;
-        self.error = false;
+        self.error = None;
     }
 }
 
@@ -57,6 +63,13 @@ pub fn register(app: &mut App) {
     app.on::<t3_cloud::LinksChanged>(|app, tx, _| {
         if t3_ui::is_open(app, DIALOG) && !app.get::<Setup>().local {
             probe(app, tx);
+        }
+    });
+    app.on::<t3_core::intent::Disconnected>(|app, _, event| {
+        let setup = app.get_mut::<Setup>();
+        if setup.machine == event.0 {
+            setup.access = None;
+            setup.invalidate();
         }
     });
     app.on::<t3_cloud::AccountChanged>(|app, tx, _| {
@@ -96,9 +109,7 @@ fn follow(app: &App, opened: u64) {
 
 fn refresh(app: &mut App, tx: &mut Tx) {
     let setup = app.get_mut::<Setup>();
-    setup.clear_code();
-    setup.checked = None;
-    setup.checking = None;
+    setup.invalidate();
     let id = setup.machine.clone();
     if t3_cloud::account(app).is_some() {
         t3_cloud::refresh(app, tx);
@@ -108,7 +119,7 @@ fn refresh(app: &mut App, tx: &mut Tx) {
 }
 
 fn address(app: &App, id: &str) -> Option<String> {
-    if !t3_cloud::has_active_tunnel(app, id) {
+    if !t3_cloud::has_active_tunnel(app, id) || t3_cloud::link_state_error(app, id).is_some() {
         return None;
     }
     let link = t3_cloud::link_state(app, id)?;
@@ -131,10 +142,7 @@ fn probe(app: &mut App, _: &mut Tx) {
         return;
     }
     let Some(url) = address(app, &setup.machine) else {
-        let setup = app.get_mut::<Setup>();
-        setup.checked = None;
-        setup.checking = None;
-        setup.clear_code();
+        app.get_mut::<Setup>().invalidate();
         return;
     };
     if setup.checking.as_ref() == Some(&url)
@@ -247,9 +255,7 @@ fn dialog(app: &App) {
             if let Some(why) = machine::policy_denies(app, id, "remoteClients") {
                 return dialog.description(why);
             }
-            if let Some(error) = t3_cloud::link_error(app, id)
-                && t3_cloud::link_state(app, id).is_none()
-            {
+            if let Some(error) = t3_cloud::link_state_error(app, id) {
                 return dialog.description(error).action(retry());
             }
             let Some(link) = t3_cloud::link_state(app, id) else {
@@ -299,12 +305,12 @@ fn dialog(app: &App) {
     );
 }
 
-const LEVELS: [(&str, &str); 5] = [
-    ("read-only", "Read only"),
-    ("approval-required", "Approval required"),
-    ("auto-accept-edits", "Auto-accept edits"),
-    ("auto", "Auto"),
-    ("full-access", "Full access"),
+const LEVELS: [(&str, &str, &str); 5] = [
+    ("read-only", "Read only", "READ"),
+    ("approval-required", "Approval required", "SUPERVISED"),
+    ("auto-accept-edits", "Auto-accept edits", "EDITS"),
+    ("auto", "Auto", "AUTO"),
+    ("full-access", "Full access", "FULL"),
 ];
 
 fn allowed(app: &App, id: &str, access: &str) -> bool {
@@ -312,7 +318,7 @@ fn allowed(app: &App, id: &str, access: &str) -> bool {
     let ceiling = server::config(app, id)
         .and_then(|config| config.get("managedPolicy"))
         .and_then(|policy| policy["limits"]["maxRuntimeMode"].as_str());
-    let rank = |access: &str| LEVELS.iter().position(|(level, _)| *level == access);
+    let rank = |access: &str| LEVELS.iter().position(|(level, _, _)| *level == access);
     let permitted = access == "read-only" || ceiling.is_none_or(|mode| rank(access) <= rank(mode));
     permitted
         && has("access:write")
@@ -351,19 +357,21 @@ fn steps(app: &App, dialog: Dialog, setup: &Setup, url: &str, hosted: bool) -> D
     };
     let dialog = dialog.action(Button::new(t(app, "Back", &[])).key("mcp-back").on_press(back));
     let name = choice.name();
-    if !hosted && setup.access.is_none() {
+    if !hosted && setup.access.is_none_or(|level| !allowed(app, &setup.machine, level)) {
         let title = if choice == Choice::Other {
             t(app, "What can the app do?", &[])
         } else {
             t(app, "What can {app} do?", &[("app", name.into())])
         };
-        let levels = LEVELS.into_iter().map(|(level, label)| {
+        let levels = LEVELS.into_iter().map(|(level, label, _)| {
             Button::new(t(app, label, &[]))
                 .key(level)
                 .fill_width()
                 .disabled(!allowed(app, &setup.machine, level))
                 .on_press(move |app, tx| {
-                    app.get_mut::<Setup>().access = Some(level);
+                    let setup = app.get_mut::<Setup>();
+                    setup.clear_code();
+                    setup.access = Some(level);
                     tx.animated();
                 })
                 .build(app)
@@ -433,7 +441,8 @@ fn copy_row(app: &App, label: &str, value: &str) -> El {
 }
 
 fn approval(app: &App, setup: &Setup, access: &str) -> El {
-    let label = LEVELS.into_iter().find(|(id, _)| *id == access).map_or(access, |(_, name)| name);
+    let label =
+        LEVELS.into_iter().find(|(id, _, _)| *id == access).map_or(access, |(_, name, _)| name);
     let title = t(app, "Code to approve {access}", &[("access", t(app, label, &[]).into())]);
     let mut area =
         col().w_full().gap(5.0).child(text(title).font(font::SMALL_MEDIUM).color(app.colors.text));
@@ -447,8 +456,10 @@ fn approval(app: &App, setup: &Setup, access: &str) -> El {
         );
         return area.child(copy_row(app, "Code", code)).child(note(app, words));
     }
-    if setup.error {
-        area = area.child(note(app, t(app, "Could not get a code. Try again.", &[])));
+    if let Some(error) = setup.error {
+        area = area.child(note(app, t(app, error, &[])));
+    } else if setup.code.is_some() {
+        area = area.child(note(app, t(app, "The code expired.", &[])));
     }
     let label = if setup.code.is_some() { "New code" } else { "Get code" };
     area.child(
@@ -466,8 +477,19 @@ fn read_code(reply: &Value, access: &str) -> Option<(String, i64)> {
         return None;
     }
     let value = reply["credential"].as_str()?.trim();
+    // The sign-in page reads the grant from the code itself (contracts/auth.ts).
+    let (_, _, prefix) = LEVELS.iter().find(|(level, _, _)| *level == access)?;
+    let (grant, token) = value.split_once('-')?;
+    if !grant.eq_ignore_ascii_case(prefix)
+        || token.len() != 12
+        || !token
+            .bytes()
+            .all(|b| b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ".contains(&b.to_ascii_uppercase()))
+    {
+        return None;
+    }
     let expires = parse_time(reply["expiresAt"].as_str()?)?;
-    (!value.is_empty() && expires > now_ms()).then(|| (value.to_owned(), expires))
+    (expires > now_ms()).then(|| (value.to_owned(), expires))
 }
 
 fn mint(app: &mut App, tx: &mut Tx) {
@@ -492,7 +514,7 @@ fn mint(app: &mut App, tx: &mut Tx) {
     let (machine, visit) = (setup.machine.clone(), setup.visit);
     let setup = app.get_mut::<Setup>();
     setup.pending = true;
-    setup.error = false;
+    setup.error = None;
     tx.animated();
     let body = json!({"label":"App sign-in","access":access});
     http::post(app, &machine, "/api/auth/pairing-token", body, move |app, tx, reply| {
@@ -501,8 +523,13 @@ fn mint(app: &mut App, tx: &mut Tx) {
             return;
         }
         setup.pending = false;
+        let failure = if reply.is_ok() {
+            "The server returned an invalid or expired code. Try again."
+        } else {
+            "Could not get a code. Try again."
+        };
         setup.code = reply.ok().and_then(|value| read_code(&value, access));
-        setup.error = setup.code.is_none();
+        setup.error = setup.code.is_none().then_some(failure);
         if let Some((_, expires)) = &setup.code {
             let delay = Duration::from_millis((expires - now_ms()).max(0) as u64);
             t3_ui::after(app, delay, |_, tx| tx.animated());
@@ -518,10 +545,37 @@ fn rejects_ordinary_pairing_codes_and_another_access_level() {
     reply["access"] = json!("full-access");
     assert!(read_code(&reply, "auto").is_none());
     reply["access"] = json!("auto");
+    assert!(read_code(&reply, "auto").is_none());
+    reply["credential"] = json!("FULL-222222222222");
+    assert!(read_code(&reply, "auto").is_none());
+    reply["credential"] = json!("AUTO-222222222222");
     assert!(read_code(&reply, "auto").is_some());
     reply["purpose"] = json!("peer-link");
     assert!(read_code(&reply, "auto").is_none());
     reply["purpose"] = Value::Null;
     reply["expiresAt"] = json!("2025-01-01T00:00:00Z");
     assert!(read_code(&reply, "auto").is_none());
+}
+
+#[test]
+fn disconnect_discards_only_the_selected_machines_code_and_pending_replies() {
+    use t3_core::intent::Disconnected;
+
+    let mut app = App::default();
+    let mut tx = Tx::default();
+    register(&mut app);
+    let setup = app.get_mut::<Setup>();
+    setup.machine = "studio".into();
+    setup.checked = Some(("https://example.org/mcp".to_owned(), true));
+    setup.code = Some(("example".to_owned(), now_ms() + 60_000));
+    setup.access = Some("full-access");
+    let visit = setup.visit;
+    app.emit(&mut tx, Disconnected("other".into()));
+    assert!(app.get::<Setup>().code.is_some());
+    app.emit(&mut tx, Disconnected("studio".into()));
+    let setup = app.get::<Setup>();
+    assert!(setup.code.is_none());
+    assert!(setup.access.is_none());
+    assert!(setup.checked.is_none());
+    assert_ne!(setup.visit, visit);
 }
