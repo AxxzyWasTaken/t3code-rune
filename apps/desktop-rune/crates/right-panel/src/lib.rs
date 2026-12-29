@@ -249,6 +249,11 @@ pub fn is_docked(app: &App, cx: &Cx<App>, thread: &ThreadRef) -> bool {
     beside(app, thread).is_some_and(|tabs| !frame::is_sheet(app, cx, tabs))
 }
 
+/// Whether the browser is the selected tab of this thread's open panel.
+pub fn showing_browser(app: &App, thread: &ThreadRef) -> bool {
+    tabs(app, thread).is_some_and(|tabs| tabs.is_showing(&Surface::Browser))
+}
+
 /// Whether the panel covers the conversation.
 pub fn is_maximized(app: &App, thread: &ThreadRef) -> bool {
     beside(app, thread).is_some_and(|tabs| tabs.maximized)
