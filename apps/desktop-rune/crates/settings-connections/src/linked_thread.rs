@@ -32,8 +32,18 @@ pub fn register(app: &mut App) {
             t3_store::close_linked(app);
         }
     });
+    app.on::<intent::Disconnected>(|app, tx, event| {
+        if linked_thread(app).is_some_and(|view| view.via == event.0)
+            && app.get::<Pairing>().pending.is_some()
+        {
+            unavailable(app, tx);
+        }
+    });
     app.on::<intent::Connected>(|app, tx, event| {
         let Some(view) = linked_thread(app) else { return };
+        if !t3_ui::is_open(app, DIALOG) {
+            return t3_store::close_linked(app);
+        }
         let target = view.target.clone();
         if event.0 == target.environment {
             t3_ui::close(app, tx, DIALOG);
@@ -60,7 +70,7 @@ pub fn register(app: &mut App) {
                     };
                     let connect = Button::new(t(app, label, &[]))
                         .key("linked-connect")
-                        .disabled(pair.pending.is_some())
+                        .disabled(pair.pending.is_some() || view.detail.state != DetailState::Live)
                         .primary()
                         .on_press(connect);
                     let via = crate::machine::label(app, &view.via);
@@ -77,7 +87,7 @@ pub fn register(app: &mut App) {
 fn conversation(app: &App, view: &t3_store::LinkedThread) -> El {
     let detail = &view.detail;
     let mut body = col().w_full().gap(14.0);
-    if detail.has_older() {
+    if detail.state == DetailState::Live && detail.has_older() {
         let older = Button::new(t(app, "Load earlier messages", &[]))
             .key("linked-older")
             .disabled(detail.is_loading_older())
@@ -168,6 +178,12 @@ fn connect(app: &mut App, tx: &mut Tx) {
         return;
     }
     let Some(view) = linked_thread(app) else { return };
+    if view.detail.state != DetailState::Live
+        || !t3_prefs::server::capability(app, &view.via, "linkClientPairing")
+        || !crate::machine::may(app, &view.via, "access:write")
+    {
+        return unavailable(app, tx);
+    }
     let (via, target) = (view.via.clone(), view.target.clone());
     let request = t3_store::new_id();
     *app.get_mut::<Pairing>() = Pairing { pending: Some(request.clone()), error: None };
@@ -203,7 +219,9 @@ fn connect(app: &mut App, tx: &mut Tx) {
 }
 
 fn pending(app: &App, request: &t3_store::Id) -> bool {
-    linked_thread(app).is_some() && app.get::<Pairing>().pending.as_ref() == Some(request)
+    t3_ui::is_open(app, DIALOG)
+        && linked_thread(app).is_some()
+        && app.get::<Pairing>().pending.as_ref() == Some(request)
 }
 
 // Only try the next address while the same pairing request is still open. The backend

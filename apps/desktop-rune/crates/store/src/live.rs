@@ -571,11 +571,18 @@ pub fn open_linked(app: &mut App, via: EnvironmentId, target: ThreadRef) {
             tx.animated();
         },
     );
-    let mut detail = ThreadDetail::default();
-    if stream.is_none() {
-        detail.state = DetailState::Stale;
-    }
-    app.get_mut::<Store>().linked = Some(LinkedThread { via, target, detail, stream });
+    // Keep the last readable snapshot during a retry, only for the exact same link.
+    let store = app.get_mut::<Store>();
+    let mut detail = store
+        .linked
+        .take()
+        .filter(|old| old.via == via && old.target == target)
+        .map(|old| old.detail)
+        .unwrap_or_default();
+    detail.state = if stream.is_some() { DetailState::Loading } else { DetailState::Stale };
+    detail.loading_older = false;
+    detail.older_error = None;
+    store.linked = Some(LinkedThread { via, target, detail, stream });
 }
 
 fn current_link(app: &mut App, generation: u64) -> Option<&mut LinkedThread> {
@@ -645,6 +652,13 @@ fn linked_reads_do_not_mix_threads_or_populate_the_direct_cache() {
     assert!(view.apply(event("requested")));
     assert_eq!(view.detail.item("reply").unwrap().text(), Some("Ready"));
     assert!(app.get::<Store>().detail(&target).is_none());
+    disconnected(&mut app, &"office".into());
+    open_linked(&mut app, "office".into(), target.clone());
+    let view = linked_thread(&app).unwrap();
+    assert_eq!(view.detail.state, DetailState::Stale);
+    assert_eq!(view.detail.item("reply").unwrap().text(), Some("Ready"));
+    open_linked(&mut app, "other".into(), target);
+    assert!(!linked_thread(&app).unwrap().detail.is_loaded());
     close_linked(&mut app);
     assert!(linked_thread(&app).is_none());
 }
