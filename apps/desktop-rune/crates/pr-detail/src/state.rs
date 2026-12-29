@@ -101,6 +101,7 @@ impl Default for ArtifactPage {
 pub struct Pr {
     pub link: Link,
     pub project: Option<String>,
+    pub acting: Option<crate::machines::Target>,
     pub detail: Remote<Detail>,
     pub activity: Remote<Activity>,
     pub stack: Remote<Option<Stack>>,
@@ -161,6 +162,7 @@ impl Pr {
         Self {
             link,
             project: None,
+            acting: None,
             detail: Remote::default(),
             activity: Remote::default(),
             stack: Remote::default(),
@@ -299,6 +301,9 @@ pub fn close(app: &mut App, key: &Key) {
     let panels = app.get_mut::<Panels>();
     if let Some(pr) = panels.prs.get_mut(key) {
         pr.viewers = pr.viewers.saturating_sub(1);
+        if !pr.is_shown() {
+            pr.acting = None;
+        }
         pr.armed = None;
         pr.picker = None;
     }

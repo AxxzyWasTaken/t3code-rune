@@ -110,7 +110,26 @@ pub fn check_out(app: &mut App, tx: &mut Tx, key: &Key, mode: Checkout, task: Op
         return;
     }
     let Some(detail) = pr(app, key).and_then(|pr| pr.detail.value.clone()) else { return };
-    let Some(model) = model_for(app, &key.environment, &detail.project_id) else {
+    let target = pr(app, key)
+        .filter(|_| matches!(app.route, Route::Page(_)))
+        .and_then(|pr| pr.acting.as_ref());
+    let (destination, project_id, root) = if let Some(target) = target {
+        let Some(project) = target.project(app, &key.environment, &detail.project_id) else {
+            return say(
+                app,
+                tx,
+                Toast::error,
+                "Not connected",
+                "Choose another machine or reconnect and try again.",
+            );
+        };
+        let destination = Key::new(&target.environment, &key.url);
+        (destination, project.id.as_ref(), &project.workspace_root)
+    } else {
+        (key.clone(), detail.project_id.as_str(), &detail.workspace_root)
+    };
+    let key = &destination;
+    let Some(model) = model_for(app, &key.environment, project_id) else {
         return say(
             app,
             tx,
@@ -119,25 +138,25 @@ pub fn check_out(app: &mut App, tx: &mut Tx, key: &Key, mode: Checkout, task: Op
             "Set one up in Settings, Providers.",
         );
     };
-    let settings = server::project_settings(app, &key.environment, &detail.project_id);
+    let settings = server::project_settings(app, &key.environment, project_id);
     let id = new_id();
     let new = NewThread {
         id: Some(id.clone()),
-        project: detail.project_id.as_str().into(),
+        project: project_id.into(),
         title: detail.title.clone(),
         model_selection: model,
         runtime_mode: carry(&settings.default_runtime_mode).unwrap_or_default(),
         ..NewThread::default()
     };
-    app.get_mut::<Panels>().handing_off = true;
-    let preparing = t(app, "Preparing the pull request checkout...", &[]);
-    toast(app, tx, Toast::loading(preparing).key(TOAST).persistent());
     let payload = json!({
-        "cwd": detail.workspace_root,
+        "cwd": root,
         "reference": detail.url,
         "mode": if mode == Checkout::Worktree { "worktree" } else { "local" },
         "threadId": id,
     });
+    app.get_mut::<Panels>().handing_off = true;
+    let preparing = t(app, "Preparing the pull request checkout...", &[]);
+    toast(app, tx, Toast::loading(preparing).key(TOAST).persistent());
     let prepare = "git.preparePullRequestThread";
     actions::send(app, tx, key, prepare, payload, move |app, tx, key, result| {
         let environment = key.environment.clone();

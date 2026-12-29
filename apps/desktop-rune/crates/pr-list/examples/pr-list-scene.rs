@@ -3,6 +3,7 @@
 //! `stack` (three layers), `checks` (a failed test).
 //! `OPEN=1` opens the first one. Under `scripts/test-server.sh` it asks that server instead, after
 //! adding the folder `REPO` as a project there.
+//! `MACHINES=1` puts the same repository on two machines.
 
 #[path = "../../images/examples/support/pictures.rs"]
 mod pictures;
@@ -51,7 +52,28 @@ fn setup(app: &mut App) {
         return real(app, url, &token);
     }
     let environment = t3_store::fixtures::fill(app).long.environment;
-    let client = t3_rpc::Client::connect(&serve(), |_| {}).expect("the stand-in server is up");
+    let client =
+        t3_rpc::Client::connect(&serve("home"), |_| {}).expect("the stand-in server is up");
+    if std::env::var_os("MACHINES").is_some() {
+        app.on::<intent::AddContext>(|_, _, context| eprintln!("context {:?}", context.thread));
+        app.on::<intent::InsertText>(|_, _, text| eprintln!("composer {:?}", text.thread));
+        let mut project = serde_json::to_value(
+            app.get::<t3_store::Store>().project(&environment, "atlas").unwrap().as_ref(),
+        )
+        .unwrap();
+        project["id"] = json!("remote-atlas");
+        project["workspaceRoot"] = json!("/work/remote-atlas");
+        t3_store::fixtures::fill_machine(app, "remote", json!([project]));
+        app.environments.insert(
+            "remote".into(),
+            Environment {
+                label: "Studio".into(),
+                http_base: String::new(),
+                access_token: String::new(),
+                client: t3_rpc::Client::connect(&serve("remote"), |_| {}).unwrap(),
+            },
+        );
+    }
     let connected = Environment {
         label: "This computer".into(),
         http_base: String::new(),
@@ -62,6 +84,9 @@ fn setup(app: &mut App) {
     let handle = app.handle.clone().expect("the demo gives the app a handle");
     handle.update(move |app: &mut App, tx: &mut Tx| {
         app.emit(tx, intent::Connected(environment.clone()));
+        if app.environments.contains_key("remote") {
+            app.emit(tx, intent::Connected("remote".into()));
+        }
         if std::env::var_os("OPEN").is_some() {
             t3_pr_list::open(app, tx, &environment, "https://github.com/acme/atlas/pull/412");
         } else {
@@ -91,7 +116,7 @@ fn real(app: &mut App, url: String, token: &str) {
     });
 }
 
-fn serve() -> String {
+fn serve(machine: &'static str) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a free port");
     let url = format!("ws://{}/ws", listener.local_addr().expect("an address"));
     std::thread::spawn(move || {
@@ -101,7 +126,7 @@ fn serve() -> String {
             if let Message::Text(frame) = message {
                 let request: Value = serde_json::from_str(&frame).expect("JSON");
                 if request["_tag"] == "Request" {
-                    answer(&mut socket, &request);
+                    answer(&mut socket, &request, machine);
                 }
             }
         }
@@ -109,11 +134,11 @@ fn serve() -> String {
     url
 }
 
-fn answer(socket: &mut WebSocket<TcpStream>, request: &Value) {
+fn answer(socket: &mut WebSocket<TcpStream>, request: &Value, machine: &str) {
     let (id, input) = (&request["id"], &request["payload"]);
     let tag = request["tag"].as_str().unwrap_or_default();
     if tag.starts_with("pullRequests") || tag.starts_with("git.") || tag.contains("ispatch") {
-        eprintln!("{tag} {input}");
+        eprintln!("{tag} {input} on {machine}");
     }
     let scene = std::env::var("SCENE").unwrap_or_default();
     let fail = |reason: &str, detail: &str| {
@@ -122,6 +147,7 @@ fn answer(socket: &mut WebSocket<TcpStream>, request: &Value) {
         json!({ "_tag": "Failure", "cause": [{ "_tag": "Fail", "error": error }] })
     };
     let value = match (tag, scene.as_str()) {
+        ("pullRequests.list", _) if machine == "remote" => Ok(list(input, true)),
         ("pullRequests.list", "slow") => return,
         ("pullRequests.list", "signed-out") => Err(fail(
             "cli-unauthenticated",
@@ -175,8 +201,20 @@ fn answer(socket: &mut WebSocket<TcpStream>, request: &Value) {
             Ok(json!({ "number": 12, "url": "https://github.com/acme/atlas/stacks/12",
                 "base": "main", "layers": [layer(405),layer(409), layer(412)] }))
         }
-        ("git.preparePullRequestThread", "checkout") => Ok(json!({ "branch": "branch-412",
-            "worktreePath": "/home/dev/atlas-412", "isOnPullRequestHead": true })),
+        ("pullRequests.detail", "checkout") => {
+            let Some(mut detail) = entries().into_iter().find(|it| it["number"] == input["number"])
+            else {
+                return;
+            };
+            detail["workspaceRoot"] = json!("/home/dev/atlas");
+            Ok(detail)
+        }
+        ("pullRequests.activity", "checkout") => Ok(json!({})),
+        ("git.preparePullRequestThread", "checkout") => {
+            let root = input["cwd"].as_str().unwrap_or_default();
+            let path = (input["mode"] == "worktree").then(|| format!("{root}-412"));
+            Ok(json!({ "branch": "branch-412", "worktreePath": path, "isOnPullRequestHead": true }))
+        }
         ("orchestration.dispatchCommand", "checkout") => Ok(json!({ "sequence": 1 })),
         ("git.preparePullRequestThread", _) => Err(fail("failed", "The branch is gone.")),
         _ => return,

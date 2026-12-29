@@ -264,7 +264,18 @@ pub fn can_check_out(app: &App, row: &Row) -> bool {
 /// Puts the pull request's branch in a worktree of its own, or in the project folder, and opens a
 /// new thread there.
 pub fn check_out(app: &mut App, tx: &mut Tx, row: &Row, how: Checkout) {
-    let Some(project) = project(app, &row.environment, &row.project_id) else { return };
+    let (from, project) = match &state(app).checkout {
+        Some(target) => {
+            let Some(copy) = target.project(app, &row.environment, &row.project_id) else {
+                return toast(app, tx, Toast::error(t(app, "Not connected", &[])));
+            };
+            (target.environment.clone(), copy.clone())
+        }
+        None => {
+            let Some(project) = project(app, &row.environment, &row.project_id) else { return };
+            (row.environment.clone(), project)
+        }
+    };
     let key = format!("pull-request-checkout-{}", row.key());
     let waiting = t(app, "Preparing the pull request checkout...", &[]);
     toast(app, tx, Toast::loading(waiting).key(&key));
@@ -273,7 +284,6 @@ pub fn check_out(app: &mut App, tx: &mut Tx, row: &Row, how: Checkout) {
     let mode = if how == Checkout::Worktree { "worktree" } else { "local" };
     let payload = json!({ "cwd": project.workspace_root, "reference": row.url, "mode": mode,
         "threadId": thread });
-    let from = row.environment.clone();
     app.call(&from.clone(), "git.preparePullRequestThread", payload, move |app, tx, answer| {
         let failed = |app: &mut App, tx: &mut Tx, reason: String| {
             let title = t(app, "Could not prepare the pull request checkout", &[]);

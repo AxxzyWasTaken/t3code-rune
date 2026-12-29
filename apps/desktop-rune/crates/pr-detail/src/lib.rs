@@ -9,6 +9,7 @@ mod forge;
 mod handoff;
 mod link;
 mod logic;
+pub mod machines;
 mod picks;
 mod prompt;
 mod state;

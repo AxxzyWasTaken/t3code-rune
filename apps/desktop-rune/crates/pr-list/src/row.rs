@@ -238,6 +238,7 @@ fn ending(app: &App, entry: &Row, key: &str, now: i64) -> El {
 
 fn show_menu(app: &mut App, tx: &mut Tx, entry: &Row, at: [f32; 2]) {
     state_mut(app).menu_row = Some(entry.clone());
+    state_mut(app).checkout = None;
     open_menu_at(app, tx, MENU, at);
 }
 

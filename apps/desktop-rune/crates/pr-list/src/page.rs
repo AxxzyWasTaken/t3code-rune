@@ -261,6 +261,16 @@ fn row_menu(app: &App, content: El) -> El {
                 .label(t(app, "Check out", &[]))
                 .item(place("In a separate worktree", Icon::GitBranch, Checkout::Worktree))
                 .item(place("In this repository", Icon::FolderGit2, Checkout::Here));
+            let machines = t3_pr_detail::machines::picker(
+                app,
+                &entry.environment,
+                &entry.project_id,
+                state(app).checkout.as_ref(),
+                |app, selected| state_mut(app).checkout = selected,
+            );
+            if !machines.is_empty() {
+                menu = menu.separator().items(machines);
+            }
         }
         let quick = actions::available(app, &entry);
         if !quick.is_empty() {
