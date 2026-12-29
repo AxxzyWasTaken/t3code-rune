@@ -27,7 +27,8 @@ use webview2_com::{
     CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCompletedHandler,
     ClearBrowsingDataCompletedHandler, CoreWebView2EnvironmentOptions,
     CreateCoreWebView2CompositionControllerCompletedHandler,
-    CreateCoreWebView2EnvironmentCompletedHandler, ExecuteScriptCompletedHandler, take_pwstr,
+    CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
+    ExecuteScriptCompletedHandler, take_pwstr,
 };
 use windows::Win32::Foundation::{E_FAIL, HWND, RECT};
 use windows::Win32::Graphics::DirectComposition::IDCompositionDevice;
@@ -765,6 +766,55 @@ fn make_in(
     }
 }
 
+/// Makes a web view that never shows, as only a web view leads to its profile. It cannot be one of
+/// [`make`]'s: Windows refuses to compose into a message window.
+fn make_hidden(
+    profile: &Profile,
+    then: impl FnOnce(Result<(ICoreWebView2Controller, ICoreWebView2)>) + 'static,
+) {
+    let (name, private) = profile_name(profile);
+    environment(false, move |environment| {
+        let environment = match environment {
+            Ok(environment) => environment,
+            Err(error) => return then(Err(error)),
+        };
+        let then = Rc::new(Cell::new(Some(then)));
+        let answer = {
+            let (then, environment) = (Rc::clone(&then), environment.clone());
+            move |made: Result<(ICoreWebView2Controller, ICoreWebView2)>| {
+                if made.is_err() {
+                    forget_environment(&environment);
+                }
+                if let Some(then) = then.take() {
+                    then(made);
+                }
+            }
+        };
+        let failed = answer.clone();
+        let done =
+            CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |result, it| {
+                answer(result.and_then(|()| {
+                    let controller = it.ok_or(E_FAIL)?;
+                    let web = unsafe { controller.CoreWebView2()? };
+                    Ok((controller, web))
+                }));
+                Ok(())
+            }));
+        let ask = || unsafe {
+            let environment: ICoreWebView2Environment10 = environment.cast()?;
+            let options = environment.CreateCoreWebView2ControllerOptions()?;
+            if let Some(name) = name {
+                options.SetProfileName(&HSTRING::from(name))?;
+            }
+            options.SetIsInPrivateModeEnabled(private)?;
+            environment.CreateCoreWebView2ControllerWithOptions(HWND_MESSAGE, &options, &done)
+        };
+        if let Err(error) = ask() {
+            failed(Err(error));
+        }
+    });
+}
+
 /// Nothing a framed page keeps is there for another.
 fn name_for_one() -> String {
     static COUNT: AtomicU64 = AtomicU64::new(0);
@@ -831,22 +881,20 @@ pub fn clear_profile(profile: &Profile, remove: bool, done: impl Fn(bool) + 'sta
         return done(true);
     }
     start_com();
-    let (name, private) = profile_name(profile);
-    let remove = remove && name.is_some() && !private;
-    // Only a web view leads to its profile, so this makes one that never shows.
-    make(false, Home { window: HWND_MESSAGE, profile: name, private }, move |view| {
-        let found = view.and_then(|view| {
-            let profile = unsafe { view.web.cast::<ICoreWebView2_13>()?.Profile()? };
-            Ok((view, profile))
+    let remove = remove && matches!(profile, Profile::Named(_));
+    make_hidden(profile, move |view| {
+        let found = view.and_then(|(controller, web)| {
+            let profile = unsafe { web.cast::<ICoreWebView2_13>()?.Profile()? };
+            Ok((controller, profile))
         });
-        let Ok((view, profile)) = found else { return done(false) };
+        let Ok((controller, profile)) = found else { return done(false) };
         if remove {
             // Its web views close with it.
             let removed = profile.cast::<ICoreWebView2Profile8>();
             return done(removed.and_then(|it| unsafe { it.Delete() }).is_ok());
         }
         clear(&profile, None, move |cleared| {
-            let _ = unsafe { view.controller.Close() };
+            let _ = unsafe { controller.Close() };
             done(cleared);
         });
     });
@@ -860,17 +908,16 @@ pub fn set_cookies(profile: &Profile, cookies: Vec<Cookie>, done: impl Fn(usize)
         return done(0);
     }
     start_com();
-    let (name, private) = profile_name(profile);
-    make(false, Home { window: HWND_MESSAGE, profile: name, private }, move |view| {
-        let Ok(view) = view else { return done(0) };
-        let written = write_cookies(&view, &cookies);
-        let _ = unsafe { view.controller.Close() };
+    make_hidden(profile, move |view| {
+        let Ok((controller, web)) = view else { return done(0) };
+        let written = write_cookies(&web, &cookies);
+        let _ = unsafe { controller.Close() };
         done(written);
     });
 }
 
-fn write_cookies(view: &View, cookies: &[Cookie]) -> usize {
-    let manager = unsafe { view.web.cast::<ICoreWebView2_2>().and_then(|web| web.CookieManager()) };
+fn write_cookies(web: &ICoreWebView2, cookies: &[Cookie]) -> usize {
+    let manager = unsafe { web.cast::<ICoreWebView2_2>().and_then(|web| web.CookieManager()) };
     let Ok(manager) = manager else { return 0 };
     cookies.iter().filter(|cookie| add_cookie(&manager, cookie).is_ok()).count()
 }
