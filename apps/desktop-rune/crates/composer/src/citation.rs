@@ -123,7 +123,11 @@ pub fn draw(app: &App, thread: &ThreadRef) {
             let cancel = Button::new(t(app, "Cancel", &[]))
                 .ghost()
                 .size(ButtonSize::Sm)
-                .on_press(|app, tx| t3_ui::close(app, tx, COMMENT))
+                .on_press(|app, tx| {
+                    let owner = app.get::<Editor>().recording.clone();
+                    voice::comment::cancel(app, &owner);
+                    t3_ui::close(app, tx, COMMENT);
+                })
                 .build(app);
             let save = Button::new(t(app, "Save", &[]))
                 .primary()
@@ -144,7 +148,8 @@ pub fn draw(app: &App, thread: &ThreadRef) {
                 project,
                 move |app| {
                     let editor = app.get::<Editor>();
-                    (editor.recording == read).then_some(&editor.edit)
+                    (editor.recording == read && t3_ui::is_open(app, COMMENT))
+                        .then_some(&editor.edit)
                 },
                 move |app| {
                     let editor = app.get_mut::<Editor>();

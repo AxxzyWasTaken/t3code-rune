@@ -58,10 +58,19 @@ pub fn microphone(
         })
         .build(app);
     Some(button.on_unmount(move |app: &mut App, _: &mut Tx| {
-        if voice::phase(app, &leaving) != Phase::Idle {
-            voice::cancel(app);
-        }
+        cancel(app, &leaving);
     }))
+}
+
+/// A setup dialog may still hold the target even though no microphone is active yet.
+pub fn cancel(app: &mut App, owner: &str) {
+    if app.try_get::<voice::Voice>().is_none() {
+        return;
+    }
+    app.get_mut::<voice::Voice>().setup.forget(owner);
+    if voice::phase(app, owner) != Phase::Idle {
+        voice::cancel(app);
+    }
 }
 
 fn target(
