@@ -175,7 +175,7 @@ fn overlay(app: &App, cx: &mut Cx<App>) -> El {
     state::arm(app, cx);
     row::menus(app);
     group::menu(app);
-    card::draw(app);
+    card::draw(app, cx.window_width());
     snooze::dialog(app);
     group_dialog::dialog(app);
     el()
