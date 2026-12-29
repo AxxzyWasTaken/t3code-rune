@@ -100,10 +100,11 @@ pub fn bar(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, shown: &Tabs) -> El 
         .children(has_tabs.then(|| add::menu_button(app, thread)));
     let controls =
         row().w_full().grow(1.0).gap(8.0).items_center().on_key(clear).child(tabs).child(tools);
-    // The right end meets the thread header's, whose button for this panel is in the same place.
-    let controls = t3_sidebar_chrome::fit_bar(app, cx, "panel-bar", [12.0, 20.0], controls);
     let height = if Split::thread(app).is_some() { SPLIT_HEIGHT } else { HEIGHT };
-    row().w_full().h(height).items_center().child(controls)
+    let bar = row().w_full().h(height).items_center().child(controls);
+    // The right end meets the thread header's, whose button for this panel is in the same place.
+    // The whole height counts: a sheet's bar is at the top of the window, beside its own buttons.
+    t3_sidebar_chrome::fit_bar(app, cx, "panel-bar", [12.0, 20.0], bar)
 }
 
 fn strip(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, shown: &Tabs) -> El {

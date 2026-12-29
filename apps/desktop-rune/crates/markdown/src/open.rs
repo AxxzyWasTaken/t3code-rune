@@ -53,7 +53,7 @@ fn dispatch(app: &mut App, tx: &mut Tx, look: &Look, target: Target) {
         Target::File(file) | Target::NamedFile(file) => {
             let Some(thread) = thread else { return };
             let root = root(app, Some(thread));
-            let path = paths::relative_to(&file.path, root.as_deref()).to_owned();
+            let path = paths::in_panel(&file.path, root.as_deref());
             if look.message {
                 app.emit(
                     tx,
