@@ -70,6 +70,9 @@ pub struct Chat {
     pub hidden: Option<HiddenRuns>,
     pub reactions: HashMap<Id, Vec<Reaction>>,
     pub cards: Vec<OkCard>,
+    /// Cards whose answer buttons are visible in the chat, independent of the details panel.
+    pub visible_answers: HashSet<Id>,
+    pub far_from_end: bool,
     pub opened_at: i64,
     /// When it was last read before this, which is where "New" goes.
     pub read_until: Option<i64>,
@@ -392,6 +395,8 @@ pub fn sync_chat(app: &mut App, tx: &mut Tx) {
         hidden: None,
         reactions: HashMap::new(),
         cards: Vec::new(),
+        visible_answers: HashSet::new(),
+        far_from_end: false,
         opened_at: Timestamp::now().0,
         read_until: read_until.map(|at| at.0),
         selected_message: None,
