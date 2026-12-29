@@ -93,6 +93,7 @@ fn offered(app: &App, environment: &str) -> bool {
     });
     app.environments.contains_key(environment)
         && server::capability(app, environment, "peerLinks")
+        && crate::live::grants(app, environment).operate
         && allowed
 }
 

@@ -2,6 +2,20 @@ use rune::Tx;
 
 use crate::{App, Route, ThreadRef};
 
+/// The composer owns the unsent thread on Home. Resolve it on demand since changing
+/// drafts need not change the route.
+pub struct HomeThread(pub fn(&App) -> Option<ThreadRef>);
+
+impl App {
+    pub fn workspace_thread(&self) -> Option<ThreadRef> {
+        match &self.route {
+            Route::Thread(thread) => Some(thread.clone()),
+            Route::Home => (self.try_get::<HomeThread>()?.0)(self),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct SideThread(pub Option<ThreadRef>);
 

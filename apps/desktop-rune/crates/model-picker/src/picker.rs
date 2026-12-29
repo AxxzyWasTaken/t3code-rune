@@ -470,7 +470,27 @@ fn thread_on_screen(app: &App, tx: &Tx) -> Option<ThreadRef> {
     if app.route == Route::Home { app.get::<State>().picker.thread.borrow().clone() } else { None }
 }
 
+fn step_effort(app: &mut App, tx: &mut Tx, up: bool) {
+    if tx.key_repeat() {
+        return;
+    }
+    let Some(thread) = thread_on_screen(app, tx) else { return };
+    let now = crate::choice::Situation::of(app, &thread);
+    let Some(instance) = now.shown.instance.as_deref() else { return };
+    let Some(controls) =
+        crate::choice::shown_controls(&now.catalog, instance, &now.shown.model, &now.shown.options)
+    else {
+        return;
+    };
+    if let Some(options) = crate::options::step_effort(&controls, now.ultrathink, up) {
+        let strips_prefix = now.ultrathink.applies(&controls);
+        crate::choice::pick_options(app, tx, &thread, options, strips_prefix);
+    }
+}
+
 pub fn register(app: &mut App) {
+    app.command("composer.increaseEffort", |app, tx| step_effort(app, tx, true));
+    app.command("composer.decreaseEffort", |app, tx| step_effort(app, tx, false));
     keys::when(app, "modelPickerOpen", |app, _| is_open(app));
     app.command("modelPicker.toggle", |app, tx| {
         if let Some(thread) = thread_on_screen(app, tx) {

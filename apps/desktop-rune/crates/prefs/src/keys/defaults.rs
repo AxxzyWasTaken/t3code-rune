@@ -129,7 +129,7 @@ pub const DEFAULTS: &[(&str, &str, &str)] = &[
 pub const RUNE: &[(&str, &str, &str)] = &[("mod+shift+i", "thread.nextWaiting", "")];
 
 /// For the tabs above the conversation, which only this app has. They count in the main
-/// window, and come after every other rule.
+/// window, after server defaults but before assigned recent-thread shortcuts.
 pub const TABS: &[(&str, &str, &str)] = &[
     ("mod+t", "tabs.new", "threadTabs && (isMac || !terminalFocus) && !rightPanelFocus"),
     ("mod+shift+t", "tabs.newIn", "threadTabs && !rightPanelFocus"),
@@ -146,13 +146,13 @@ pub const TABS: &[(&str, &str, &str)] = &[
     ("mod+alt+shift+arrowleft", "tabs.moveLeft", "threadTabs"),
     ("mod+alt+shift+arrowright", "tabs.moveRight", "threadTabs"),
     ("mod+alt+p", "tabs.pin", "threadTabs && !terminalFocus"),
-    ("mod+1", "tabs.jump.1", "threadTabs && !modelPickerOpen"),
-    ("mod+2", "tabs.jump.2", "threadTabs && !modelPickerOpen"),
-    ("mod+3", "tabs.jump.3", "threadTabs && !modelPickerOpen"),
-    ("mod+4", "tabs.jump.4", "threadTabs && !modelPickerOpen"),
-    ("mod+5", "tabs.jump.5", "threadTabs && !modelPickerOpen"),
-    ("mod+6", "tabs.jump.6", "threadTabs && !modelPickerOpen"),
-    ("mod+7", "tabs.jump.7", "threadTabs && !modelPickerOpen"),
-    ("mod+8", "tabs.jump.8", "threadTabs && !modelPickerOpen"),
-    ("mod+9", "tabs.jump.9", "threadTabs && !modelPickerOpen"),
+    ("mod+1", "tabs.jump.1", "threadTabs && !sidebarJumpHints && !modelPickerOpen"),
+    ("mod+2", "tabs.jump.2", "threadTabs && !sidebarJumpHints && !modelPickerOpen"),
+    ("mod+3", "tabs.jump.3", "threadTabs && !sidebarJumpHints && !modelPickerOpen"),
+    ("mod+4", "tabs.jump.4", "threadTabs && !sidebarJumpHints && !modelPickerOpen"),
+    ("mod+5", "tabs.jump.5", "threadTabs && !sidebarJumpHints && !modelPickerOpen"),
+    ("mod+6", "tabs.jump.6", "threadTabs && !sidebarJumpHints && !modelPickerOpen"),
+    ("mod+7", "tabs.jump.7", "threadTabs && !sidebarJumpHints && !modelPickerOpen"),
+    ("mod+8", "tabs.jump.8", "threadTabs && !sidebarJumpHints && !modelPickerOpen"),
+    ("mod+9", "tabs.jump.9", "threadTabs && !sidebarJumpHints && !modelPickerOpen"),
 ];

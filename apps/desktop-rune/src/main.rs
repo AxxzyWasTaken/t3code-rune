@@ -4,6 +4,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod resume;
+mod web_links;
 
 use rune::{AppSpec, Cx, El, KeyEvent, Spring, SpringPair, Transition, Tx, col, el, row};
 use t3_core::{App, Route, Slot, Split};
@@ -11,6 +12,7 @@ use t3_prefs::t;
 use t3_ui::motion;
 
 fn main() {
+    t3_native::cli::run();
     let (width, height) = t3_desktop::initial_size();
     let spec = AppSpec {
         min_size: Some((width.min(840.0), height.min(620.0))),
@@ -108,6 +110,9 @@ fn register(app: &mut App) {
 
 /// Wiring between features that do not know each other.
 fn connect(app: &mut App) {
+    if t3_native::MAC {
+        web_links::register(app);
+    }
     app.on::<t3_desktop::Quitting>(|app, _, _| t3_store::flush(app));
     app.on::<t3_backend::Removed>(|app, tx, removed| {
         t3_store::forget_environment(app, tx, &removed.0);
@@ -136,6 +141,7 @@ fn connect(app: &mut App) {
 fn view(app: &App, cx: &mut Cx<App>) -> El {
     t3_settings_appearance::library::themed(app, cx, |cx| window(app, cx))
         .on_paste_content(t3_composer::paste_anywhere)
+        .on_button(t3_sidebar_chrome::history_button)
 }
 
 fn window(app: &App, cx: &mut Cx<App>) -> El {
@@ -228,5 +234,5 @@ fn thread(app: &App, cx: &mut Cx<App>) -> El {
         Some(thread) => t3_composer::drop_target(app, thread, column),
         None => column,
     };
-    row().w_full().h_full().child(column).child(slot(Slot::RightPanel, cx))
+    t3_right_panel::with_chat(app, cx, column)
 }

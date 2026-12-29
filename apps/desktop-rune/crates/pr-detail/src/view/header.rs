@@ -281,11 +281,18 @@ fn branches(scene: &Scene) -> El {
                 .min_w(0.0),
         )
         .child(el().grow(1.0))
-        .child(row().gap(8.0).items_center().child(faint(app, files)).child(stat(
-            app,
-            detail.additions,
-            detail.deletions,
-        )))
+        .child(row().gap(8.0).items_center().child(faint(app, files)).child(
+            crate::breakdown::on_changes(
+                stat(app, detail.additions, detail.deletions),
+                format!("pr-lines-{}-{}", scene.key.environment, detail.url),
+                &scene.key.environment,
+                scene.pr.reference(),
+                crate::breakdown::Lines {
+                    additions: detail.additions.into(),
+                    deletions: detail.deletions.into(),
+                },
+            ),
+        ))
 }
 
 /// The branch this goes into, with a warning when it has moved on.

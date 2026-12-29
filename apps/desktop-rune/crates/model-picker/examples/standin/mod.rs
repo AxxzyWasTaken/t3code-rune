@@ -56,7 +56,8 @@ fn answer(socket: &mut WebSocket<TcpStream>, request: &Value) {
         }
         tag if tag.starts_with("subscribe") || tag.contains(".subscribe") => {}
         tag => {
-            eprintln!("{tag} {}", request["payload"]);
+            // A message can contain pasted text and private chip records.
+            eprintln!("{tag}");
             send(ok(json!({})));
         }
     }
@@ -89,7 +90,7 @@ fn config() -> Value {
         })
         .collect();
     json!({
-        "environment": { "capabilities": { "modelCatalogRefresh": true } },
+        "environment": { "capabilities": { "modelCatalogRefresh": true, "sideChats": true } },
         "providers": providers,
         "settings": {
             "providerInstances": instances,
@@ -106,11 +107,16 @@ fn config() -> Value {
         "keybindings": [
             key("modelPicker.toggle", "m", true),
             key("composer.effort", "e", true),
+            key("composer.increaseEffort", ".", true),
+            key("composer.decreaseEffort", ",", true),
             key("composer.mode", "a", true),
             key("modelPicker.jump.1", "1", false),
             key("modelPicker.jump.2", "2", false),
             key("modelPicker.jump.3", "3", false),
             key("modelPicker.nextProvider", "arrowdown", true),
+            { "command": "workspace.focusNext", "shortcut": { "key": "f6", "modKey": false, "shiftKey": false, "metaKey": false, "ctrlKey": false, "altKey": false } },
+            { "command": "workspace.focusPrevious", "shortcut": { "key": "f6", "modKey": false, "shiftKey": true, "metaKey": false, "ctrlKey": false, "altKey": false } },
+            { "command": "workspace.focusPrevious", "shortcut": { "key": "f6", "modKey": true, "shiftKey": true, "metaKey": false, "ctrlKey": false, "altKey": false } },
         ],
     })
 }

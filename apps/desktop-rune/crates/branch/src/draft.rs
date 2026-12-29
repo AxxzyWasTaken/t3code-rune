@@ -92,6 +92,18 @@ pub fn draft<'a>(app: &'a App, thread: &ThreadRef) -> Option<&'a Draft> {
     app.try_get::<Branches>()?.drafts.get(thread)
 }
 
+/// Keep a new draft in the requested project folder even when a worktree is the default.
+pub fn start_in_project(app: &mut App, thread: &ThreadRef) {
+    edit(app, thread, |draft| {
+        draft.mode = Mode::Local;
+        draft.branch = None;
+        draft.worktree_path = None;
+        draft.start_from_origin = false;
+        draft.explicit = true;
+        draft.machine = Machine::Picked;
+    });
+}
+
 /// Has a draft start where another thread works: on its branch, in its worktree if it has one.
 pub fn start_beside(app: &mut App, tx: &mut Tx, thread: &ThreadRef, other: &t3_store::Thread) {
     edit(app, thread, |draft| {
@@ -173,6 +185,11 @@ pub(crate) fn unsettle(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
 /// that machine has.
 pub fn keep_machine_while(app: &mut App, reason: fn(&App, &ThreadRef) -> bool) {
     app.get_mut::<Branches>().keeps_machine = Some(reason);
+}
+
+/// A shell already running in one project cannot move to another with its draft.
+pub fn keep_project_while(app: &mut App, reason: fn(&App, &ThreadRef) -> bool) {
+    app.get_mut::<Branches>().keeps_project = Some(reason);
 }
 
 /// Whether both projects are the same repository, on whatever machine.
@@ -286,7 +303,9 @@ fn relocate(
     same: bool,
 ) -> bool {
     let Some(before) = draft(app, from).cloned() else { return false };
-    if from.environment != *environment && place::keeps_machine(app, from) {
+    if (from.environment != *environment && place::keeps_machine(app, from))
+        || (before.project != *project && place::keeps_project(app, from))
+    {
         return false;
     }
     let to = ThreadRef { environment: environment.clone(), thread: from.thread.clone() };
@@ -380,7 +399,7 @@ fn read_project_file(app: &App, thread: &ThreadRef, generation: u64, root: &str)
     app.call(&thread.environment, "projects.readFile", payload, move |app, tx, reply| {
         let contents =
             reply.ok().and_then(|reply| Some(reply.get("contents")?.as_str()?.to_owned()));
-        let file: Option<Value> = contents.and_then(|text| serde_json::from_str(&text).ok());
+        let file = contents.as_deref().and_then(server::project_file);
         let mode = file.as_ref().and_then(|file| file.get("defaultThreadEnvMode")?.as_str());
         if mode != Some("worktree")
             || draft(app, &target)

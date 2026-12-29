@@ -205,7 +205,7 @@ pub fn thread_link(id: &t3_core::EnvironmentId, thread: &Thread) -> (String, Pil
     let mut link = context(
         "thread",
         &thread.title,
-        &thread.id,
+        &format!("{id}/{}", thread.id),
         json!({
             "environmentId": id, "threadId": thread.id,
         }),
@@ -511,7 +511,7 @@ pub fn pull_requests(found: Vec<PullRequest>, repository: &str) -> Vec<Item> {
     found.into_iter().map(item).collect()
 }
 
-fn pull_request_context(pr: &PullRequest) -> (String, Pill) {
+pub fn pull_request_context(pr: &PullRequest) -> (String, Pill) {
     let short = |text: &str| -> String {
         text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(1000).collect()
     };

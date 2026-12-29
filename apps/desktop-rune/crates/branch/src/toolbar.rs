@@ -67,7 +67,7 @@ fn watchers(app: &App, place: &Place) -> El {
     watchers
 }
 
-fn watch(environment: &EnvironmentId, cwd: &str) -> El {
+pub fn watch(environment: &EnvironmentId, cwd: &str) -> El {
     let (on, off) = ((environment.clone(), cwd.to_owned()), (environment.clone(), cwd.to_owned()));
     el().key(format!("watch:{environment}:{cwd}"))
         .on_mount(move |app: &mut App, tx: &mut Tx| {

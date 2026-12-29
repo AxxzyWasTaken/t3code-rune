@@ -2,7 +2,7 @@
 
 use rune::{TextEdit, Tx};
 use t3_core::intent::Navigate;
-use t3_core::{App, Route, RpcError, ThreadRef};
+use t3_core::{App, ChatPane, Route, RpcError, ThreadRef};
 use t3_prefs::{client, server, t, t_in};
 use t3_sidebar_row::{toggle_pinned, toggle_settled};
 use t3_store::{Project, Store, Thread, ThreadGroup, Timestamp, new_id};
@@ -22,10 +22,30 @@ pub fn register(app: &mut App) {
             run(app, tx, &thread);
         }
     }
+    app.command("thread.toggleRead", |app, tx| {
+        if tx.key_repeat() || t3_ui::any_open(app) {
+            return;
+        }
+        // A page can embed a bot chat that reads incoming updates automatically.
+        let open = match ChatPane::focused(tx) {
+            ChatPane::Main => current(app),
+            ChatPane::Side => ChatPane::Side.thread(app),
+        };
+        let Some(reference) = open.cloned() else { return };
+        let Some(thread) = app.get::<Store>().thread(&reference) else { return };
+        if !t3_sidebar_row::can_mark_unread(thread) {
+            return;
+        }
+        if thread.is_unread() {
+            t3_store::visit(app, tx, &reference, false, None, report("Failed to mark thread read"));
+        } else {
+            t3_store::mark_unread(app, tx, &reference, report("Failed to mark thread unread"));
+        }
+    });
     app.command("thread.settle", |app, tx| on_current(app, tx, toggle_settled));
     app.command("thread.pin", |app, tx| on_current(app, tx, toggle_pinned));
     app.command("thread.regenerateTitle", |app, tx| on_current(app, tx, regenerate_title));
-    app.command("thread.copyReference", |app, tx| on_current(app, tx, copy_link));
+    app.command("thread.copyReference", copy_reference);
 }
 
 /// What the tab's own menu holds about its thread.
@@ -203,8 +223,7 @@ fn auto_settle_item(app: &App, reference: &ThreadRef, thread: &Thread) -> MenuIt
     let choice = |label: &str, enabled: bool| {
         let reference = reference.clone();
         MenuItem::new(t(app, label, &[])).radio(never != enabled).on_select(move |app, tx| {
-            let done = report("Failed to update auto-settle");
-            t3_store::set_auto_settle(app, tx, &reference, enabled, done);
+            t3_sidebar_row::set_auto_settle(app, tx, &reference, enabled);
         })
     };
     let item = MenuItem::new(t(app, "Auto-settle behavior", &[])).icon(Icon::Timer);
@@ -227,6 +246,37 @@ fn copy_item(app: &App, reference: &ThreadRef, thread: &Thread) -> MenuItem {
             .item(value(branch, Icon::GitBranch, thread.branch.clone()))
             .item(value(folder, Icon::Folder, path))
     })
+}
+
+fn copy_reference(app: &mut App, tx: &mut Tx) {
+    use t3_right_panel::Reference;
+
+    let target = t3_right_panel::active_reference(app).or_else(|| {
+        let thread = current(app)?;
+        let url = app
+            .get::<Store>()
+            .thread(thread)
+            .and_then(|row| t3_sidebar_row::current_pull_request(row));
+        Some(match url {
+            Some(url) if !url.trim().is_empty() => Reference::PullRequest(url.trim().to_owned()),
+            _ => Reference::Thread(thread.clone()),
+        })
+    });
+    let (value, message) = match target {
+        Some(Reference::PullRequest(url)) => (url, "PR link copied"),
+        Some(Reference::Issue(url)) => (url, "Issue link copied"),
+        Some(Reference::Browser(url)) => (url, "Browser URL copied"),
+        Some(Reference::File(path)) => (path, "File path copied"),
+        Some(Reference::Folder(path)) => (path, "Folder path copied"),
+        Some(Reference::Commit(sha)) => (sha, "Commit SHA copied"),
+        Some(Reference::Thread(thread)) => return copy_link(app, tx, &thread),
+        None => return,
+    };
+    // A link that is still loading must not copy a different reference.
+    if !value.is_empty() {
+        copy(tx, value);
+        toast(app, tx, Toast::success(t(app, message, &[])).key("thread-copied"));
+    }
 }
 
 fn copy_link(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
@@ -391,6 +441,25 @@ pub fn group_dialog(app: &App) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_thread_without_a_panel_still_copies_its_link() {
+        let mut app = t3_core::App::default();
+        t3_ui::register(&mut app);
+        t3_store::register(&mut app);
+        super::register(&mut app);
+        let mut tx = rune::Tx::default();
+        app.route = t3_core::Route::Thread(t3_core::ThreadRef {
+            environment: "remote".into(),
+            thread: "a/b".into(),
+        });
+        assert!(app.run_command("thread.copyReference", &mut tx));
+        assert!(tx.has_pending_copy());
+        app.route = t3_core::Route::Page("issues");
+        let mut tx = rune::Tx::default();
+        assert!(app.run_command("thread.copyReference", &mut tx));
+        assert!(!tx.has_pending_copy());
+    }
+
     #[test]
     fn link_parts_are_safe_in_a_path() {
         assert_eq!(super::encoded("local:a/b (1)"), "local%3Aa%2Fb%20%281%29");

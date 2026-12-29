@@ -233,3 +233,26 @@ pub fn set_fixture(app: &mut App, environment: &EnvironmentId, bots: Value, card
     let thread = home.bots.iter().find(|bot| bot.pending_oks > 0).map(|bot| bot.thread_id.clone());
     home.cards = thread.map(|id| (id, list(&mut cards, "cards").unwrap_or_default(), None));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reconnecting_without_bot_support_discards_the_pet_and_its_streams() {
+        let mut app = App::default();
+        let tx = &mut rune::Tx::default();
+        let server = EnvironmentId::from("home");
+        let dir = std::env::temp_dir().join(format!("pet-reconnect-{}", std::process::id()));
+        t3_prefs::register_in(&mut app, &dir);
+        crate::register(&mut app);
+        t3_prefs::client::update(&mut app, tx, |settings| settings.desktop_pets_enabled = true);
+        set_fixture(&mut app, &server, json!([{"id":"pet"}]), json!([]));
+        assert_eq!(entries(&app).len(), 1);
+        app.emit(tx, t3_core::intent::Connected(server.clone()));
+        assert!(home(&app, &server).is_none());
+        assert!(entries(&app).is_empty());
+        t3_prefs::flush(&app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

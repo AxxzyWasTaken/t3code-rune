@@ -167,6 +167,37 @@ fn badge(app: &App, place: &Place, item: &Ref) -> Option<String> {
     Some(t_in(app, context, word, &[]))
 }
 
+pub(crate) fn cycle_host(app: &mut App, tx: &mut Tx) {
+    if tx.key_repeat() {
+        return;
+    }
+    let Some(thread) =
+        t3_core::ChatPane::focused(tx).thread(app).cloned().or_else(|| actions::on_screen(app))
+    else {
+        return;
+    };
+    let Some(place) = Place::of(app, &thread) else { return };
+    // Skip the picker's automatic balancing and clone actions.
+    let hosts: Vec<_> = machines(app, &place)
+        .into_iter()
+        .filter_map(|row| match row.act {
+            Act::Machine(id, project)
+                if !row.disabled
+                    && (&id == place.environment() || app.environments.contains_key(&id)) =>
+            {
+                Some((id, project))
+            }
+            _ => None,
+        })
+        .collect();
+    if hosts.len() < 2 {
+        return;
+    }
+    let Some(at) = hosts.iter().position(|(id, _)| id == place.environment()) else { return };
+    let (id, project) = hosts[(at + 1) % hosts.len()].clone();
+    run(app, tx, &thread, Act::Machine(id, project));
+}
+
 fn machines(app: &App, place: &Place) -> Vec<Row> {
     let all = place::machines(app, place);
     let kept = place::keeps_machine(app, place.thread);
@@ -227,6 +258,7 @@ fn projects(app: &App, place: &Place) -> Vec<Row> {
     }
     groups.sort_by_key(|group| std::cmp::Reverse(group.latest));
     let kept = place::keeps_machine(app, place.thread);
+    let pinned = place::keeps_project(app, place.thread);
     let row = |group: Group| {
         let here = |(environment, _): &&(&EnvironmentId, _)| *environment == place.environment();
         let is_own = |(environment, project): &&(&EnvironmentId, &std::sync::Arc<Project>)| {
@@ -241,7 +273,7 @@ fn projects(app: &App, place: &Place) -> Vec<Row> {
         let row = Row::new(key, project.title.to_string(), lead, act);
         Some(Row {
             selected: own.is_some(),
-            disabled: kept && *environment != place.environment(),
+            disabled: (kept && *environment != place.environment()) || (pinned && own.is_none()),
             ..row
         })
     };
@@ -270,7 +302,8 @@ fn no_project(app: &App, place: &Place) -> Option<Row> {
     let lead = Lead::Icon(Icon::MessageSquareDashed);
     Some(Row {
         selected: place.is_scratch(app),
-        disabled: environment != own && place::keeps_machine(app, place.thread),
+        disabled: (environment != own && place::keeps_machine(app, place.thread))
+            || (!place.is_scratch(app) && place::keeps_project(app, place.thread)),
         ..Row::new("no-project", t(app, "No project", &[]), lead, act)
     })
 }
@@ -413,9 +446,44 @@ mod tests {
     }
 
     #[test]
-    fn a_project_can_be_added_to_the_machines_without_it() {
+    fn only_a_local_checkout_that_differs_from_the_thread_warns_on_input() {
+        use t3_store::fixtures;
         let mut app = App::default();
         t3_store::register(&mut app);
+        t3_prefs::register_in(&mut app, &std::env::temp_dir().join(t3_store::new_id().as_ref()));
+        crate::register(&mut app);
+        let thread = fixtures::fill(&mut app).long;
+        connect(&mut app, &thread.environment);
+        let mut tx = Tx::default();
+        let key = (thread.environment.clone(), "/home/dev/atlas".to_owned());
+        let checkout = |app: &mut App, branch: &str| {
+            let checkout = app.get_mut::<Branches>().checkouts.entry(key.clone()).or_default();
+            let status = checkout.status.get_or_insert_default();
+            status.is_repo = true;
+            status.branch = Some(branch.to_owned());
+        };
+        checkout(&mut app, "main");
+        let notice = |app: &App, typed| crate::branch_notice(app, &thread, typed).is_some();
+        assert!(!notice(&app, true)); // Own worktree.
+        fixtures::patch(
+            &mut app,
+            &mut tx,
+            &thread.thread,
+            json!({"worktreePath":null,"branch":"topic"}),
+        );
+        assert!(!notice(&app, false));
+        assert!(notice(&app, true));
+        checkout(&mut app, "topic");
+        assert!(!notice(&app, true));
+        checkout(&mut app, "other");
+        assert!(notice(&app, true));
+    }
+
+    #[test]
+    fn a_project_can_be_added_to_another_machine_then_cycled_between_them() {
+        let mut app = App::default();
+        t3_store::register(&mut app);
+        t3_ui::register(&mut app);
         crate::register(&mut app);
         let project = |id: &str, identity: Value| {
             json!({ "id": id, "title": id, "workspaceRoot": format!("/code/{id}"),
@@ -448,5 +516,20 @@ mod tests {
 
         fill_machine(&mut app, "new", json!([project("atlas-2", atlas)]));
         assert_eq!(labels(&app, &on_atlas), ["home", "new"]);
+
+        app.route = t3_core::Route::Thread(on_atlas.clone());
+        let mut tx = Tx::default();
+        assert!(app.run_command("composer.cycleHost", &mut tx));
+        let moved = ThreadRef { environment: "new".into(), ..on_atlas.clone() };
+        assert_eq!(draft::draft(&app, &moved).unwrap().project, Id::from("atlas-2"));
+        app.route = t3_core::Route::Thread(moved);
+        app.run_command("composer.cycleHost", &mut tx);
+        assert_eq!(draft::draft(&app, &on_atlas).unwrap().project, Id::from("atlas"));
+
+        // The project is still cached after the other machine disconnects.
+        app.route = t3_core::Route::Thread(on_atlas.clone());
+        app.environments.remove("new");
+        app.run_command("composer.cycleHost", &mut tx);
+        assert!(draft::draft(&app, &on_atlas).is_some());
     }
 }

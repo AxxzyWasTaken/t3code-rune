@@ -131,7 +131,7 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
             .children(t3_thread_tabs::header(app, cx))
             .child(col().w_full().grow(1.0).min_h(0.0).child(slot(Slot::Timeline, cx)))
             .child(slot(Slot::Composer, cx));
-        let thread = row().w_full().h_full().child(thread).child(slot(Slot::RightPanel, cx));
+        let thread = t3_right_panel::with_chat(app, cx, thread);
         let page = t3_thread_tabs::page(app, cx, thread);
         let main = col().key("main").grow(1.0).min_w(0.0).h_full();
         let main = main.children(t3_thread_tabs::strip(app, cx)).child(page);
@@ -187,6 +187,27 @@ mod tests {
         // The other half takes its place once it is on screen.
         (0..10).for_each(|_| _ = rt.frame(0.016));
         rt.settle_all();
+    }
+
+    #[test]
+    fn a_custom_effort_shortcut_leaves_the_search_field_alone() {
+        let mut rt = start();
+        rt.set_key_platform(rune::KeyPlatform::Mac);
+        let shortcut = KeyEvent {
+            key: Key::Command('.'),
+            mods: Mods { cmd: true, shift: true, ..Mods::NONE },
+        };
+        rt.update(|app, tx| {
+            assert_eq!(
+                t3_prefs::keys::command_for(app, &shortcut, tx).as_deref(),
+                Some("composer.increaseEffort")
+            );
+        });
+        command(&mut rt, "modelPicker.toggle");
+        rt.update(|app, tx| {
+            assert!(tx.text_focused());
+            assert_eq!(t3_prefs::keys::command_for(app, &shortcut, tx), None);
+        });
     }
 
     fn tab(thread: &ThreadRef) -> String {
@@ -399,6 +420,97 @@ mod tests {
         }
     }
 
+    fn f6(rt: &mut Runtime<App>, shift: bool) {
+        let event = KeyEvent { key: Key::Function(6), mods: Mods { shift, ..Mods::NONE } };
+        rt.key(event.clone());
+        rt.key_up(event);
+        frames(rt);
+    }
+
+    #[test]
+    fn workspace_keys_also_work_with_the_primary_modifier() {
+        let mut rt = start();
+        let here = open(&rt);
+        rt.set_key_platform(rune::KeyPlatform::Mac);
+        rt.update(|app, tx| t3_composer::focus(app, tx, &here));
+        frames(&mut rt);
+        let event =
+            KeyEvent { key: Key::Function(6), mods: Mods { cmd: true, shift: true, ..Mods::NONE } };
+        rt.key(event.clone());
+        rt.key_up(event);
+        frames(&mut rt);
+        let timeline = t3_timeline::viewport_key(&here);
+        rt.update(|_, tx| assert_eq!(tx.focused(), Some(timeline.as_str())));
+    }
+
+    #[test]
+    fn workspace_keys_skip_chats_behind_a_maximized_panel() {
+        let mut rt = start();
+        let here = open(&rt);
+        let row = t3_sidebar_row::row_key(&here);
+        for split in [false, true] {
+            if split {
+                command(&mut rt, "tabs.split");
+            }
+            rt.update(|app, tx| open_pull(app, tx, &here));
+            frames(&mut rt);
+            command(&mut rt, "rightPanel.toggleMaximized");
+            rt.update(|_, tx| tx.focus(row.clone(), true));
+            frames(&mut rt);
+            f6(&mut rt, false);
+            assert!(t3_right_panel::has_focus(&rt.state), "split = {split}");
+            f6(&mut rt, true);
+            rt.update(|_, tx| assert_eq!(tx.focused(), Some(row.as_str())));
+            command(&mut rt, "rightPanel.toggleMaximized");
+            command(&mut rt, "rightPanel.toggle");
+        }
+    }
+
+    #[test]
+    fn workspace_keys_wrap_and_restore_the_control_in_each_area() {
+        let mut rt = start();
+        let here = open(&rt);
+        let timeline = t3_timeline::viewport_key(&here);
+        let row = t3_sidebar_row::row_key(&here);
+        rt.update(|_, tx| tx.focus(row.clone(), true));
+        frames(&mut rt);
+        rt.update(|_, tx| assert_eq!(tx.focused(), Some(row.as_str())));
+        f6(&mut rt, false);
+        rt.update(|_, tx| assert_eq!(tx.focused(), Some(timeline.as_str())));
+        f6(&mut rt, false);
+        rt.update(|_, tx| assert!(tx.text_focused()));
+        f6(&mut rt, false);
+        rt.update(|_, tx| assert_eq!(tx.focused(), Some(row.as_str())));
+        command(&mut rt, "workspace.focusPrevious");
+        rt.update(|_, tx| assert!(tx.text_focused()));
+        rt.update(|app, tx| open_pull(app, tx, &here));
+        frames(&mut rt);
+        f6(&mut rt, true);
+        rt.update(|_, tx| assert!(tx.text_focused()));
+        f6(&mut rt, false);
+        assert!(t3_right_panel::has_focus(&rt.state));
+    }
+
+    #[test]
+    fn workspace_keys_skip_a_hidden_sidebar_and_leave_the_palette() {
+        let mut rt = start_at((1050.0, 820.0));
+        let here = open(&rt);
+        let timeline = t3_timeline::viewport_key(&here);
+        rt.update(|app, tx| {
+            t3_sidebar_chrome::toggle(app, tx);
+            t3_composer::focus(app, tx, &here);
+        });
+        frames(&mut rt);
+        f6(&mut rt, false);
+        rt.update(|_, tx| assert_eq!(tx.focused(), Some(timeline.as_str())));
+        rt.update(|app, tx| t3_palette::open_search(app, tx, ">Focus Next Workspace Area"));
+        frames(&mut rt);
+        tap(&mut rt, Key::Enter);
+        frames(&mut rt);
+        assert!(!t3_palette::is_open(&rt.state));
+        rt.update(|_, tx| assert!(tx.text_focused(), "{:?}", tx.focused_path()));
+    }
+
     #[test]
     fn the_chat_and_panel_cycle_without_a_split() {
         let mut rt = start();
@@ -558,6 +670,25 @@ mod tests {
 
     const LEFT: [f32; 2] = [400.0, 400.0];
     const RIGHT: [f32; 2] = [1200.0, 400.0];
+
+    #[test]
+    fn dragging_from_the_page_onto_the_editor_gives_the_thread_to_the_draft() {
+        let mut rt = start();
+        frames(&mut rt);
+        let first = open(&rt);
+        let second = others(&rt)[0].clone();
+        let [x, y, w, h] = place(&rt, "composer");
+        let editor = [x + w / 2.0, y + h / 2.0];
+        carry(&mut rt, &second, &[RIGHT, editor]);
+        assert!(rt.find("split-target").is_none());
+        assert!(rt.find("drop-context").is_some());
+        let_go(&mut rt, editor);
+        assert!(rt.find("drop-context").is_none());
+        assert_eq!(open(&rt), first);
+        assert!(Split::thread(&rt.state).is_none());
+        let draft = t3_composer::text(&rt.state, &first);
+        assert!(draft.contains("t3-context://v1/thread/"), "{draft}");
+    }
 
     #[test]
     fn a_thread_dragged_from_the_sidebar_opens_in_the_half_it_is_dropped_on() {

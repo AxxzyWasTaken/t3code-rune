@@ -114,6 +114,15 @@ pub fn page(app: &App, cx: &mut Cx<App>, main: El) -> El {
         let Some(right) = over else {
             return around(page.child(own.grow(1.0).child(body(main))));
         };
+        // Keep the editor under the pointer while a sidebar thread crosses the page.
+        if halves.strip.beside.is_some() {
+            let x = if right { room / 2.0 + 2.0 * GAP } else { GAP };
+            let slot = target(app)
+                .key("split-target")
+                .absolute(x, GAP)
+                .size(room / 2.0, height - 2.0 * GAP);
+            return around(page.child(own.grow(1.0).child(body(main))).child(slot));
+        }
         // The page makes room for the tab held over it.
         let own = card(app, own.w(room / 2.0).shrink_by(0.0), false).child(body(main));
         let slot = target(app).key("split-target").grow(1.0).h_full();
@@ -139,6 +148,7 @@ pub fn page(app: &App, cx: &mut Cx<App>, main: El) -> El {
     let own = card(app, own, !panel_focused).child(body(main)).children(offers(app, here));
     let side = col().key(key(Some(other))).min_w(0.0).h_full();
     let side = card(app, side, false).child(body(half(app, cx, other)));
+    let side = if drawer.as_ref().is_some_and(|it| it.maximized) { side.inert() } else { side };
     let (first, second) = if is_right { (own, side) } else { (side, own) };
     let target = over.map(|right| {
         let at = if right { left + 2.0 * GAP } else { GAP };
@@ -275,5 +285,14 @@ fn half(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> El {
         .focusable(true)
         .w_full()
         .h_full();
+    let side = if is_unsent || is_popped {
+        side
+    } else {
+        side.role("region").label(t(app, "Conversation", &[])).landmark_entry().focus_ring(
+            1.5,
+            -1.5,
+            app.colors.focus,
+        )
+    };
     body.child(side.child(content))
 }

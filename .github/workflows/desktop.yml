@@ -36,6 +36,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libfontconfig-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libvulkan-dev mesa-vulkan-drivers
       - run: rustup toolchain install
+      # The test programs need more than the 20 GB disk of the workspace. The system disk has room.
+      # A mount rather than a link, so the cache below still saves what is in the folder.
+      - name: Build on the larger disk
+        run: |
+          sudo install -d -o "$USER" /var/tmp/target
+          mkdir -p target
+          sudo mount --bind /var/tmp/target target
       # Cache compiled dependencies, excluding workspace binaries and test programs.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:

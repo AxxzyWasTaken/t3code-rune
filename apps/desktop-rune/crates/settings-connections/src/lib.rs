@@ -4,6 +4,7 @@ mod access;
 pub mod bots;
 mod connections;
 mod http;
+mod linked_thread;
 mod machine;
 mod share;
 
@@ -13,6 +14,7 @@ use t3_ui::font;
 
 pub fn register(app: &mut App) {
     machine::register(app);
+    linked_thread::register(app);
     access::register(app);
     connections::register(app);
     app.fill(Slot::Settings("access"), access::view);
@@ -46,8 +48,10 @@ pub fn environment_label<'a>(app: &'a App, environment: &str) -> &'a str {
 pub struct PermissionsChanged(pub EnvironmentId);
 
 pub use access::live::{permission, set_demo_permissions};
+pub use access::mcp::open as use_in_another_app;
 pub use connections::link_dialog;
 pub use connections::linked::machine_links;
+pub use t3_backend::can_configure_wsl;
 
 /// A small, quiet sentence.
 pub(crate) fn note(app: &App, words: impl Into<String>) -> El {

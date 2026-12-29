@@ -161,6 +161,9 @@ fn available(app: &App) -> u32 {
     }
     if cfg!(target_os = "windows") {
         have |= needs::WINDOWS;
+        if t3_settings_connections::can_configure_wsl(app) {
+            have |= needs::WSL;
+        }
     }
     if app.environments.len() > 1 {
         have |= needs::SEVERAL_MACHINES;
@@ -335,6 +338,8 @@ mod tests {
         assert!(!ids("fast worktree checkout", 0).contains(&"worktree-fast-checkout"));
         let have = needs::FAST_CHECKOUT | needs::ENVIRONMENT;
         assert!(ids("fast worktree checkout", have).contains(&"worktree-fast-checkout"));
+        assert!(!ids("wsl", needs::WINDOWS).contains(&"wsl-backend"));
+        assert!(ids("wsl", needs::WINDOWS | needs::WSL).contains(&"wsl-backend"));
     }
 
     #[test]
