@@ -44,7 +44,8 @@ pub use detail::{
     Visibility,
 };
 pub use live::{
-    close_thread, forget_environment, load_archived, load_item, load_older, open_thread,
+    LinkedThread, close_linked, close_thread, forget_environment, linked_thread, load_archived,
+    load_item, load_older, older_linked, open_linked, open_thread,
 };
 pub use model::*;
 pub use saved::{flush, keep_on_disk};
@@ -75,6 +76,7 @@ pub fn quiet(_: &mut App, _: &mut Tx, _: Result<(), RpcError>) {}
 pub struct Store {
     environments: BTreeMap<EnvironmentId, Shell>,
     details: HashMap<ThreadRef, live::Open>,
+    linked: Option<LinkedThread>,
     /// Messages on their way, shown until the thread has them.
     sending: HashMap<ThreadRef, Vec<SendingMessage>>,
     streams: HashMap<EnvironmentId, live::Stream>,

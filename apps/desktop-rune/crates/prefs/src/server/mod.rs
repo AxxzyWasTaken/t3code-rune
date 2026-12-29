@@ -132,6 +132,23 @@ pub fn confirmed_bool(app: &App, environment: &str, key: &str) -> Option<bool> {
     server.confirmed.get(key)?.as_bool()
 }
 
+/// A thread reached through the machine that supplied the link. A direct connection wins.
+#[derive(Clone)]
+pub struct LinkedThreadRequest {
+    pub via: EnvironmentId,
+    pub target: t3_core::ThreadRef,
+}
+
+impl LinkedThreadRequest {
+    pub fn new(app: &App, via: &EnvironmentId, target: &t3_core::ThreadRef) -> Option<Self> {
+        (via != &target.environment
+            && !app.environments.contains_key(&target.environment)
+            && capability(app, via, "linkThreadStream")
+            && capability(app, via, "peerLinks"))
+        .then(|| Self { via: via.clone(), target: target.clone() })
+    }
+}
+
 /// Whether the server lets this person make guest links. It refuses them while the beta is off, and
 /// guests arrive through T3 Connect.
 pub fn can_share_with_guests(app: &App, environment: &str) -> bool {

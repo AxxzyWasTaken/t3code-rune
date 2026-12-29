@@ -30,7 +30,7 @@ use rune::{Cx, El, Tx};
 use state::State;
 pub use style::code_fill;
 use t3_core::intent::{Connected, Navigate};
-use t3_core::{App, Route, Slot, ThreadRef};
+use t3_core::{App, Slot, ThreadRef};
 use t3_thread_find::Marks;
 use view::Source;
 
@@ -143,8 +143,8 @@ pub fn open_address(app: &mut App, tx: &mut Tx, thread: &ThreadRef, url: &str) {
         Some(link) => {
             let environment =
                 link.environment.map_or_else(|| thread.environment.clone(), Into::into);
-            let thread = ThreadRef { environment, thread: link.thread.into() };
-            app.emit(tx, Navigate(Route::Thread(thread)));
+            let target = ThreadRef { environment, thread: link.thread.into() };
+            open::open_thread(app, tx, Some(thread), target);
         }
         None => open::web(app, tx, Some(thread), url),
     }
