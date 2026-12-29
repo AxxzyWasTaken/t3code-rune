@@ -86,6 +86,7 @@ pub fn toggle(app: &mut App, tx: &mut Tx) {
         let watch = Stream::open(
             live.target.clone(),
             (1280, 800),
+            false,
             move |event| {
                 if let Event::Ended(_) = event {
                     let ended = opened.clone();

@@ -80,6 +80,7 @@ pub fn open(app: &mut App, tx: &mut Tx, thread: ThreadRef, tab: TabId) {
         let stream = Stream::open(
             target.clone(),
             cap,
+            true,
             move |event| {
                 handle.update(move |app: &mut App, tx: &mut Tx| hear(app, tx, id, event));
             },
