@@ -13,6 +13,8 @@ const DIALOG: &str = "linked-thread";
 
 #[derive(Default)]
 struct Pairing {
+    window: Option<t3_core::WindowKey>,
+    via_label: String,
     pending: Option<t3_store::Id>,
     error: Option<String>,
 }
@@ -20,7 +22,13 @@ struct Pairing {
 pub fn register(app: &mut App) {
     app.insert(Pairing::default());
     app.on::<LinkedThreadRequest>(|app, tx, request| {
-        *app.get_mut::<Pairing>() = Pairing::default();
+        let previous = app.get::<Pairing>().window.clone();
+        app.within(previous.as_ref(), |app| t3_ui::close(app, tx, DIALOG));
+        *app.get_mut::<Pairing>() = Pairing {
+            window: app.window().cloned(),
+            via_label: crate::machine::label(app, &request.via).to_owned(),
+            ..Pairing::default()
+        };
         t3_store::open_linked(app, request.via.clone(), request.target.clone());
         t3_ui::open(app, tx, DIALOG);
     });
@@ -28,7 +36,8 @@ pub fn register(app: &mut App) {
         if linked_thread(app)
             .is_some_and(|view| view.via == event.0 || view.target.environment == event.0)
         {
-            t3_ui::close(app, tx, DIALOG);
+            let owner = app.get::<Pairing>().window.clone();
+            app.within(owner.as_ref(), |app| t3_ui::close(app, tx, DIALOG));
             t3_store::close_linked(app);
         }
     });
@@ -40,18 +49,21 @@ pub fn register(app: &mut App) {
         }
     });
     app.on::<intent::Connected>(|app, tx, event| {
-        let Some(view) = linked_thread(app) else { return };
-        if !t3_ui::is_open(app, DIALOG) {
-            return t3_store::close_linked(app);
-        }
-        let target = view.target.clone();
-        if event.0 == target.environment {
-            t3_ui::close(app, tx, DIALOG);
-            t3_store::close_linked(app);
-            app.emit(tx, intent::Navigate(Route::Thread(target)));
-        } else if event.0 == view.via {
-            t3_store::open_linked(app, event.0.clone(), target);
-        }
+        let owner = app.get::<Pairing>().window.clone();
+        app.within(owner.as_ref(), |app| {
+            let Some(view) = linked_thread(app) else { return };
+            if !t3_ui::is_open(app, DIALOG) {
+                return t3_store::close_linked(app);
+            }
+            let target = view.target.clone();
+            if event.0 == target.environment {
+                t3_ui::close(app, tx, DIALOG);
+                t3_store::close_linked(app);
+                app.emit(tx, intent::Navigate(Route::Thread(target)));
+            } else if event.0 == view.via {
+                t3_store::open_linked(app, event.0.clone(), target);
+            }
+        });
     });
     app.fill(Slot::Overlay(DIALOG), |app, _| {
         if let Some(view) = linked_thread(app) {
@@ -74,6 +86,7 @@ pub fn register(app: &mut App) {
                         .primary()
                         .on_press(connect);
                     let via = crate::machine::label(app, &view.via);
+                    let via = if via.is_empty() { pair.via_label.as_str() } else { via };
                     dialog
                         .description(t(app, "Read only through {via}", &[("via", via.into())]))
                         .child(conversation(app, view))
@@ -186,7 +199,9 @@ fn connect(app: &mut App, tx: &mut Tx) {
     }
     let (via, target) = (view.via.clone(), view.target.clone());
     let request = t3_store::new_id();
-    *app.get_mut::<Pairing>() = Pairing { pending: Some(request.clone()), error: None };
+    let pairing = app.get_mut::<Pairing>();
+    pairing.pending = Some(request.clone());
+    pairing.error = None;
     tx.animated();
     let timeout = request.clone();
     t3_ui::after(app, Duration::from_secs(45), move |app, tx| {
@@ -234,9 +249,14 @@ fn pair(
 ) {
     let Some(view) = linked_thread(app) else { return };
     let Some(address) = addresses.next() else { return unavailable(app, tx) };
+    let owner = app.window().cloned();
     t3_backend::pair_route(app, &view.target.environment, address, move |app, tx, result| {
-        if result.is_err() && pending(app, &request) {
-            pair(app, tx, request, addresses);
+        if result.is_err() {
+            app.within(owner.as_ref(), |app| {
+                if pending(app, &request) {
+                    pair(app, tx, request, addresses);
+                }
+            });
         }
     });
 }
@@ -244,6 +264,8 @@ fn pair(
 fn unavailable(app: &mut App, tx: &mut Tx) {
     let error =
         t(app, "Could not connect. Add this machine with a pairing code in Environments.", &[]);
-    *app.get_mut::<Pairing>() = Pairing { pending: None, error: Some(error) };
+    let pairing = app.get_mut::<Pairing>();
+    pairing.pending = None;
+    pairing.error = Some(error);
     tx.animated();
 }
