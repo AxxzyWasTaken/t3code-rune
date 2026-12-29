@@ -159,16 +159,38 @@ pub fn clicked_word(
         return;
     }
     let message = app.get::<State>().message(key);
-    let keys = (0..words.len()).map(|i| format!("read-at-{i}"));
-    message.hit_test.replace(words);
-    tx.read_highlights_after_layout(viewport, keys, move |app: &mut App, batch, tx| {
-        let words = message.hit_test.take();
-        for (word, hit) in words.iter().zip(&batch.highlights) {
+    locate_word(message, tx, viewport, [point.window_x, point.window_y], words, clicked);
+}
+
+fn locate_word(
+    message: std::rc::Rc<state::Message>,
+    tx: &mut Tx,
+    viewport: String,
+    point: [f32; 2],
+    words: Vec<std::ops::Range<usize>>,
+    clicked: impl FnOnce(&mut App, &mut Tx, usize) + 'static,
+) {
+    // On a long reply, narrow down the clicked region before asking for individual
+    // word bounds. This limits each layout pass to 512 temporary highlights.
+    let group = words.len().div_ceil(512).max(1);
+    let targets = words
+        .chunks(group)
+        .map(|chunk| chunk[0].start..chunk[chunk.len() - 1].end)
+        .collect::<Vec<_>>();
+    let keys = (0..targets.len()).map(|i| format!("read-at-{i}"));
+    message.hit_test.replace(targets);
+    tx.read_highlights_after_layout(viewport.clone(), keys, move |app: &mut App, batch, tx| {
+        message.hit_test.take();
+        for (chunk, hit) in words.chunks(group).zip(&batch.highlights) {
             let Some(hit) = hit else { continue };
             if batch.window_lines(hit).iter().any(|&[x, y, w, h]| {
-                (x..x + w).contains(&point.window_x) && (y..y + h).contains(&point.window_y)
+                (x..x + w).contains(&point[0]) && (y..y + h).contains(&point[1])
             }) {
-                clicked(app, tx, word.start);
+                if chunk.len() == 1 {
+                    clicked(app, tx, chunk[0].start);
+                } else {
+                    locate_word(message, tx, viewport, point, chunk.to_vec(), clicked);
+                }
                 break;
             }
         }

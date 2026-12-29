@@ -13,8 +13,8 @@ pub(crate) mod system;
 pub use position::Position;
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
-use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use rune::{El, Live, Tx, el, row, text};
@@ -40,15 +40,21 @@ pub struct Follow {
     pub item: Arc<str>,
 }
 
+pub(crate) enum Start {
+    Byte(usize),
+    Selection(Passage),
+}
+
 struct Reading {
     // The preview in settings has no thread or timeline item.
     target: Option<Follow>,
     position: Option<Position>,
+    words: Vec<Range<usize>>,
     follow: bool,
     status: Status,
     waveform: Waveform,
     /// Dropping it stops the reading.
-    controls: Sender<Control>,
+    controls: player::Controls,
 }
 
 #[derive(Default)]
@@ -100,15 +106,9 @@ pub fn position<'a>(app: &'a App, thread: &ThreadRef, item: &str) -> Option<&'a 
     for_item(app, thread, item)?.position.as_ref()
 }
 
-/// Which words can be spoken, in source order. Skip, for example, fenced code if requested.
-pub fn word_ranges(app: &App, markdown: &str) -> Vec<std::ops::Range<usize>> {
-    let skip = client::settings(app).read_aloud.skip_code_blocks;
-    position::plan(markdown, skip, 0)
-        .into_iter()
-        .flat_map(|piece| piece.words)
-        .map(|(_, position)| position.word)
-        .filter(|range| !range.is_empty())
-        .collect()
+/// Reuse the worker's source map when the listener clicks a word.
+pub fn word_ranges(app: &App, thread: &ThreadRef, item: &str) -> Vec<Range<usize>> {
+    for_item(app, thread, item).map(|reading| reading.words.clone()).unwrap_or_default()
 }
 
 pub fn seek(
@@ -125,7 +125,7 @@ pub fn seek(
             tx,
             Some(Follow { thread: thread.clone(), item: item.into() }),
             markdown,
-            from,
+            Start::Byte(from),
         );
     }
 }
@@ -169,8 +169,13 @@ pub fn read_from_here(
     markdown: &str,
     passage: &Passage,
 ) {
-    let from = passage.find(markdown).unwrap_or(0);
-    read_from(app, tx, Some(Follow { thread: thread.clone(), item: item.into() }), markdown, from);
+    read_from(
+        app,
+        tx,
+        Some(Follow { thread: thread.clone(), item: item.into() }),
+        markdown,
+        Start::Selection(passage.clone()),
+    );
 }
 
 pub(crate) fn read_from(
@@ -178,7 +183,7 @@ pub(crate) fn read_from(
     tx: &mut Tx,
     target: Option<Follow>,
     markdown: &str,
-    from: usize,
+    from: Start,
 ) {
     stop(app);
     let settings = client::settings(app).read_aloud.clone();
@@ -196,22 +201,20 @@ pub(crate) fn read_from(
         };
         Some(endpoint)
     };
-    let pieces = position::plan(markdown, settings.skip_code_blocks, from);
-    if pieces.is_empty() {
-        return failed(app, tx, "There is no text to read.");
-    }
     let reader = app.get_mut::<Reader>();
     reader.turn += 1;
     let turn = reader.turn;
     let waveform = Waveform::default();
     let bars = waveform.clone();
     let show = move |level| bars.show(level);
-    let controls = player::read(endpoint, settings, pieces, show, move |event| {
-        handle.update(move |app: &mut App, tx: &mut Tx| heard(app, tx, turn, event));
-    });
+    let controls =
+        player::read(endpoint, settings, markdown.to_owned(), from, show, move |event| {
+            handle.update(move |app: &mut App, tx: &mut Tx| heard(app, tx, turn, event));
+        });
     app.get_mut::<Reader>().reading = Some(Reading {
         target,
         position: None,
+        words: Vec::new(),
         follow: true,
         status: Status::Loading,
         waveform,
@@ -229,6 +232,7 @@ fn heard(app: &mut App, tx: &mut Tx, turn: u64, event: player::Event) {
     };
     match event {
         player::Event::Status(status) => reading.status = status,
+        player::Event::Words(words) => reading.words = words,
         player::Event::Position(position) => {
             reading.position = Some(position);
             if reading.follow
@@ -252,7 +256,7 @@ fn failed(app: &mut App, tx: &mut Tx, why: &str) {
 
 fn control(app: &App, control: Control) {
     if let Some(reading) = reading(app) {
-        _ = reading.controls.send(control);
+        _ = reading.controls.sender.send(control);
     }
 }
 
@@ -320,7 +324,7 @@ pub fn button(
         .tooltip(t(app, tip, &[]))
         .on_press(move |app: &mut App, tx: &mut Tx| {
             match for_item(app, &target.thread, &target.item).map(|reading| reading.status) {
-                None => read_from(app, tx, Some(target.clone()), &markdown(app), 0),
+                None => read_from(app, tx, Some(target.clone()), &markdown(app), Start::Byte(0)),
                 Some(Status::Paused) => resume(app),
                 Some(Status::Loading | Status::Playing) => stop(app),
             }

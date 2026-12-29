@@ -250,8 +250,7 @@ fn assistant(
 
 fn seek(app: &App, tx: &mut Tx, thread: &ThreadRef, id: &Id) {
     let Some(reply) = item(app, thread, id).cloned() else { return };
-    let ItemBody::AssistantMessage(message) = &reply.body else { return };
-    let words = read_aloud::word_ranges(app, &message.text);
+    let words = read_aloud::word_ranges(app, thread, id);
     let thread = thread.clone();
     t3_markdown::clicked_word(
         app,

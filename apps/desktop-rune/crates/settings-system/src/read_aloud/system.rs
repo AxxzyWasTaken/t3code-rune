@@ -1,8 +1,10 @@
 //! Synthesize with the operating system and feed the WAV into the same player as hosted voices.
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 const FAILED: &str = "Could not use the system voice.";
 
@@ -96,7 +98,7 @@ pub(crate) fn voices() -> Vec<(String, String)> {
     voices
 }
 
-pub(super) fn synthesize(voice: &str, text: &str) -> Result<Vec<u8>, String> {
+pub(super) fn synthesize(voice: &str, text: &str, stopped: &AtomicBool) -> Result<Vec<u8>, String> {
     let mut output = None;
     let mut command = if cfg!(target_os = "macos") {
         // say needs a seekable file to finish the WAV header.
@@ -141,6 +143,16 @@ pub(super) fn synthesize(voice: &str, text: &str) -> Result<Vec<u8>, String> {
         }
         command
     };
+    let result = run(&mut command, text, stopped);
+    if let Some(path) = output {
+        let wav = result.and_then(|_| std::fs::read(&path).map_err(|_| FAILED.to_owned()));
+        let _ = std::fs::remove_file(path);
+        return wav;
+    }
+    result
+}
+
+fn run(command: &mut Command, text: &str, stopped: &AtomicBool) -> Result<Vec<u8>, String> {
     // Keep reply text out of shell arguments and process listings.
     let mut child = command
         .stdin(Stdio::piped())
@@ -148,16 +160,50 @@ pub(super) fn synthesize(voice: &str, text: &str) -> Result<Vec<u8>, String> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| FAILED)?;
-    let written = child.stdin.take().ok_or(FAILED)?.write_all(text.as_bytes());
-    let result = child.wait_with_output();
-    let file = output.map(|path| {
-        let bytes = std::fs::read(&path);
-        let _ = std::fs::remove_file(path);
-        bytes
+    let mut stdout = child.stdout.take().ok_or(FAILED)?;
+    // Drain the WAV concurrently so a full pipe cannot block cancellation.
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        stdout.read_to_end(&mut bytes)?;
+        Ok::<_, std::io::Error>(bytes)
     });
-    let output = result.map_err(|_| FAILED)?;
-    if written.is_err() || !output.status.success() {
-        return Err(FAILED.into());
+    let written = child.stdin.take().ok_or(FAILED)?.write_all(text.as_bytes());
+    let started = Instant::now();
+    while written.is_ok()
+        && !stopped.load(Ordering::Relaxed)
+        && started.elapsed() < Duration::from_secs(60)
+    {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => {
+                return reader.join().ok().and_then(Result::ok).ok_or_else(|| FAILED.into());
+            }
+            Ok(Some(_)) => return Err(FAILED.into()),
+            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+            Err(_) => break,
+        }
     }
-    Ok(file.transpose().map_err(|_| FAILED)?.unwrap_or(output.stdout))
+    let _ = child.kill();
+    let _ = child.wait();
+    Err(FAILED.into())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stopping_interrupts_a_stalled_voice() {
+        let stopped = AtomicBool::new(false);
+        let start = Instant::now();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(100));
+                stopped.store(true, Ordering::Relaxed);
+            });
+            let mut command = Command::new("sleep");
+            command.arg("10");
+            assert!(run(&mut command, "test", &stopped).is_err());
+        });
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
 }

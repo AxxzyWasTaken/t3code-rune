@@ -2,6 +2,10 @@
 
 use std::io::Cursor;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 
 use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
@@ -25,26 +29,56 @@ pub enum Status {
 }
 
 pub enum Event {
+    Words(Vec<std::ops::Range<usize>>),
     Status(Status),
     Position(Position),
     Done,
     Failed(String),
 }
 
-/// Reads `pieces` in order until they end or the returned handle is dropped. `show` gets how loud it
-/// is, twenty times a second.
+pub struct Controls {
+    pub sender: Sender<Control>,
+    stopped: Arc<AtomicBool>,
+}
+
+impl Drop for Controls {
+    fn drop(&mut self) {
+        self.stopped.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Prepare the text and play it off the UI thread. Dropping the controls also
+/// stops synthesis, even while the player is waiting for the first clip.
 pub fn read(
     endpoint: Option<Endpoint>,
     settings: ReadAloud,
-    pieces: Vec<Piece>,
+    markdown: String,
+    start: super::Start,
     show: impl Fn(f32) + Send + 'static,
     on: impl Fn(Event) + Send + 'static,
-) -> Sender<Control> {
-    let (controls, heard) = channel();
-    std::thread::spawn(move || match run(endpoint, &settings, pieces, &heard, &show, &on) {
-        Ok(true) => on(Event::Done),
-        Ok(false) => {}
-        Err(why) => on(Event::Failed(why)),
+) -> Controls {
+    let (sender, heard) = channel();
+    let stopped = Arc::new(AtomicBool::new(false));
+    let controls = Controls { sender, stopped: stopped.clone() };
+    std::thread::spawn(move || {
+        let from = match start {
+            super::Start::Byte(at) => at,
+            super::Start::Selection(passage) => passage.find(&markdown).unwrap_or(0),
+        };
+        let (pieces, words) = super::position::plan(&markdown, settings.skip_code_blocks, from);
+        drop(markdown);
+        if stopped.load(Ordering::Relaxed) {
+            return;
+        }
+        if pieces.is_empty() {
+            return on(Event::Failed("There is no text to read.".into()));
+        }
+        on(Event::Words(words));
+        match run(endpoint, &settings, pieces, &heard, stopped, &show, &on) {
+            Ok(true) => on(Event::Done),
+            Ok(false) => {}
+            Err(why) => on(Event::Failed(why)),
+        }
     });
     controls
 }
@@ -63,6 +97,7 @@ fn run(
     settings: &ReadAloud,
     pieces: Vec<Piece>,
     controls: &Receiver<Control>,
+    stopped: Arc<AtomicBool>,
     show: &dyn Fn(f32),
     on: &dyn Fn(Event),
 ) -> Result<bool, String> {
@@ -86,15 +121,21 @@ fn run(
 
     // One piece is made ahead while the one before it plays.
     let (made, sounds) = std::sync::mpsc::sync_channel(1);
-    let maker = (endpoint, settings.clone());
+    let maker = (endpoint, settings.clone(), stopped.clone());
     std::thread::spawn(move || {
-        let (endpoint, settings) = maker;
+        let (endpoint, settings, stopped) = maker;
         for piece in pieces {
+            if stopped.load(Ordering::Relaxed) {
+                return;
+            }
             let sound = match &endpoint {
-                Some(endpoint) => make(endpoint, &settings, &model, &piece.text),
-                None => super::system::synthesize(&settings.voice, &piece.text).and_then(|wav| {
-                    decode_wav(&wav).ok_or_else(|| "Could not play the system voice.".to_owned())
-                }),
+                Some(endpoint) => make(endpoint, &settings, &model, &piece.text, &stopped),
+                None => super::system::synthesize(&settings.voice, &piece.text, &stopped).and_then(
+                    |wav| {
+                        decode_wav(&wav)
+                            .ok_or_else(|| "Could not play the system voice.".to_owned())
+                    },
+                ),
             };
             let failed = sound.is_err();
             if made.send((sound, piece)).is_err() || failed {
@@ -103,6 +144,9 @@ fn run(
         }
     });
 
+    if stopped.load(Ordering::Relaxed) {
+        return Ok(false);
+    }
     let mut output: MixerDeviceSink = DeviceSinkBuilder::open_default_sink()
         .map_err(|_| "Could not play the generated speech.".to_owned())?;
     // Stopping early is what Stop does, not worth a line in the log.
@@ -145,6 +189,9 @@ fn run(
                 }
             }
         };
+        if stopped.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
         player.append(sound.source);
         if !paused {
             on(Event::Status(Status::Playing));
@@ -201,6 +248,7 @@ fn make(
     settings: &ReadAloud,
     model: &str,
     text: &str,
+    stopped: &AtomicBool,
 ) -> Result<Sound, String> {
     let provider = settings.provider.as_str();
     let request = json!({
@@ -213,6 +261,10 @@ fn make(
     let path = format!("/api/voice/synthesis/{provider}/stream");
     let started =
         endpoint.json("POST", &path, Body::Json(request), LONG).map_err(|why| why.message)?;
+    // An in-flight HTTP call can finish after Stop. Do not start a second one.
+    if stopped.load(Ordering::Relaxed) {
+        return Err("Reading stopped.".into());
+    }
     let token = encode(started["token"].as_str().unwrap_or_default());
     let file = endpoint
         .bytes(&format!("/api/voice/synthesis/audio?token={token}"), LONG)

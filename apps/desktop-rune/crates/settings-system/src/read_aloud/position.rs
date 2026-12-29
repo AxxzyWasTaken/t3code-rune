@@ -16,22 +16,31 @@ pub(super) struct Piece {
     pub words: Vec<(usize, Position)>,
 }
 
-pub(super) fn plan(markdown: &str, skip_code: bool, from: usize) -> Vec<Piece> {
+pub(super) fn plan(
+    markdown: &str,
+    skip_code: bool,
+    from: usize,
+) -> (Vec<Piece>, Vec<Range<usize>>) {
     let mut blocks = spoken::blocks(markdown, skip_code);
-    blocks.retain(|block| block.source.end > from);
+    let mut targets = Vec::new();
     let mut positions = Vec::new();
     let mut spoken = String::new();
     for block in &mut blocks {
         let mut cursor = block.source.start;
+        let mut missing = std::collections::HashSet::new();
         let mut start = (from <= block.source.start).then_some(0);
         for (at, word) in block.text.unicode_word_indices() {
-            // Paths, links and keyboard symbols may be spoken differently. Never search
-            // outside this paragraph or let an expanded word advance the next paragraph.
-            let range = if let Some(offset) = markdown[cursor..block.source.end].find(word) {
+            // Never scan the paragraph again for an absent word such as "Command" for ⌘.
+            // The cursor only advances, so a miss stays a miss.
+            let range = if missing.contains(word) {
+                cursor..cursor
+            } else if let Some(offset) = markdown[cursor..block.source.end].find(word) {
                 let begin = cursor + offset;
                 cursor = begin + word.len();
+                targets.push(begin..cursor);
                 begin..cursor
             } else {
+                missing.insert(word);
                 cursor..cursor
             };
             if range.end > from || start.is_some() {
@@ -51,7 +60,7 @@ pub(super) fn plan(markdown: &str, skip_code: bool, from: usize) -> Vec<Piece> {
     // A long unbroken token can span two clips. Map by offset so it cannot
     // shift every following word by one.
     let mut remaining = spoken.as_str();
-    spoken::pieces(&blocks, 400, 1500)
+    let pieces = spoken::pieces(&blocks, 400, 1500)
         .into_iter()
         .map(|text| {
             remaining = remaining.trim_start();
@@ -66,7 +75,8 @@ pub(super) fn plan(markdown: &str, skip_code: bool, from: usize) -> Vec<Piece> {
                 .collect();
             Piece { text, words }
         })
-        .collect()
+        .collect();
+    (pieces, targets)
 }
 
 #[cfg(test)]
@@ -74,9 +84,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn empty_and_long_multibyte_replies_keep_valid_clip_boundaries() {
+        assert!(plan("  \n", true, 0).0.is_empty());
+        let text = "界 ".repeat(20_000);
+        let (pieces, targets) = plan(&text, true, 0);
+        assert_eq!(targets.len(), 20_000);
+        assert!(pieces.iter().all(|piece| !piece.text.is_empty() && piece.text.len() <= 1500));
+        assert_eq!(&text[pieces.last().unwrap().words.last().unwrap().1.word.clone()], "界");
+    }
+
+    #[test]
     fn long_tokens_do_not_shift_the_next_clip() {
         let markdown = format!("{} then more.", "a".repeat(420));
-        let pieces = plan(&markdown, true, 0);
+        let (pieces, _) = plan(&markdown, true, 0);
         assert_eq!(pieces.len(), 2);
         assert_eq!(&markdown[pieces[1].words[1].1.word.clone()], "then");
     }
@@ -85,7 +105,8 @@ mod tests {
     fn reading_from_a_repeated_word_keeps_source_offsets_and_skips_code() {
         let markdown = "First **one** then one.\n\n```rs\nignored\n```\n\nCafé today.";
         let start = markdown.find("one.").unwrap();
-        let pieces = plan(markdown, true, start);
+        let (pieces, targets) = plan(markdown, true, start);
+        assert_eq!(&markdown[targets[0].clone()], "First");
         assert_eq!(pieces[0].text, "one.\nCafé today.");
         let words = &pieces[0].words;
         assert_eq!(words[0].1.word, start..start + 3);

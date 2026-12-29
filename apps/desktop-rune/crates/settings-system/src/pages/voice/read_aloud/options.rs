@@ -107,7 +107,7 @@ pub fn sample(app: &App) -> El {
             }
             let words = "This is T3 Code Rune. Your agent’s response is ready to read aloud.";
             let words = t(app, words, &[]);
-            reader::read_from(app, tx, None, &words, 0);
+            reader::read_from(app, tx, None, &words, reader::Start::Byte(0));
         });
     let title = t_in(app, "noun, a sample of the voice", "Preview", &[]);
     SettingsRow::new("read-aloud-sample-row", title)
