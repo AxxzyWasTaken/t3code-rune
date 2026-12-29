@@ -86,6 +86,15 @@ pub fn open_url(app: &mut App, tx: &mut Tx, thread: &ThreadRef, url: &str) {
     }
 }
 
+/// The address of the selected tab, excluding a blank tab or a floating browser.
+pub fn active_url<'a>(app: &'a App, thread: &ThreadRef) -> Option<&'a str> {
+    let browser = app.try_get::<Browser>()?;
+    if browser.shown.as_ref() != Some(thread) || browser.over.is_some() {
+        return None;
+    }
+    browser.tab()?.url()
+}
+
 pub fn panel(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> El {
     let key = format!("browser-{}-{}", thread.environment, thread.thread);
     let (shown, hidden) = (thread.clone(), thread.clone());

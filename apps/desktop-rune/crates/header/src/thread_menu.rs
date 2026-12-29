@@ -25,7 +25,7 @@ pub fn register(app: &mut App) {
     app.command("thread.settle", |app, tx| on_current(app, tx, toggle_settled));
     app.command("thread.pin", |app, tx| on_current(app, tx, toggle_pinned));
     app.command("thread.regenerateTitle", |app, tx| on_current(app, tx, regenerate_title));
-    app.command("thread.copyReference", |app, tx| on_current(app, tx, copy_link));
+    app.command("thread.copyReference", |app, tx| on_current(app, tx, copy_reference));
 }
 
 /// What the tab's own menu holds about its thread.
@@ -227,6 +227,31 @@ fn copy_item(app: &App, reference: &ThreadRef, thread: &Thread) -> MenuItem {
             .item(value(branch, Icon::GitBranch, thread.branch.clone()))
             .item(value(folder, Icon::Folder, path))
     })
+}
+
+fn copy_reference(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
+    use t3_right_panel::Reference;
+
+    let target = t3_right_panel::active_reference(app).or_else(|| {
+        let row = app.get::<Store>().thread(thread)?;
+        let url = t3_sidebar_row::current_pull_request(row)?;
+        Some(Reference::PullRequest(url.to_owned()))
+    });
+    let (value, message) = match target {
+        Some(Reference::PullRequest(url)) => (url, "PR link copied"),
+        Some(Reference::Issue(url)) => (url, "Issue link copied"),
+        Some(Reference::Browser(url)) => (url, "Browser URL copied"),
+        Some(Reference::File(path)) => (path, "File path copied"),
+        Some(Reference::Folder(path)) => (path, "Folder path copied"),
+        Some(Reference::Commit(sha)) => (sha, "Commit SHA copied"),
+        Some(Reference::Thread(child)) => return copy_link(app, tx, &child),
+        None => return copy_link(app, tx, thread),
+    };
+    // A link that is still loading must not copy a different reference.
+    if !value.is_empty() {
+        copy(tx, value);
+        toast(app, tx, Toast::success(t(app, message, &[])).key("thread-copied"));
+    }
 }
 
 fn copy_link(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {

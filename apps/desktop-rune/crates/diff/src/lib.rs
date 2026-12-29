@@ -41,6 +41,27 @@ use t3_store::DetailChanged;
 use crate::model::Diffs;
 use crate::scope::Scope;
 
+pub enum Selection<'a> {
+    Commit(&'a str),
+    File(&'a str),
+}
+
+/// The commit or the file highlighted in the turn's outline.
+pub fn selection<'a>(app: &'a App, thread: &ThreadRef) -> Option<Selection<'a>> {
+    let panel = app.try_get::<Diffs>()?.panel(thread)?;
+    match panel.scope.as_ref()? {
+        Scope::Commit(sha) => Some(Selection::Commit(sha)),
+        Scope::Turn(_) => {
+            let path = panel
+                .reveal
+                .as_deref()
+                .or_else(|| Some(panel.entry(panel.diff.visible_file())?.path.as_str()))?;
+            Some(Selection::File(path))
+        }
+        _ => None,
+    }
+}
+
 pub fn register(app: &mut App) {
     app.insert(Diffs::default());
     app.on::<OpenPanel>(|app, tx, open| {
