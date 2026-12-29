@@ -336,8 +336,10 @@ impl Doc {
             Mode::Text => {
                 // Links, emoji and HTML can change the length of everything before this line.
                 if !partial && line.contains('[') {
-                    let (prefix, _, marked) = line_prefix(line);
-                    if marked
+                    // A bullet can be on the preceding line. Record indented markers too,
+                    // then let the renderer decide which ones are actual checkboxes.
+                    let (prefix, _, _) = line_prefix(line);
+                    if prefix > 0
                         && matches!(
                             &line.as_bytes()[prefix..],
                             [b'[', b' ' | b'x' | b'X' | b'~', b']', ..]

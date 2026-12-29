@@ -130,7 +130,7 @@ fn find_thread(
 
 pub enum Source<'a> {
     Message,
-    File(&'a str),
+    File(&'a str, Option<crate::TaskChange>),
     Page(&'a Page<'a>),
     Preview(&'a Page<'a>, Option<crate::TaskChange>),
 }
@@ -145,7 +145,7 @@ pub fn draw(
     marks: Option<&Marks>,
 ) -> El {
     let folder = match origin {
-        Source::File(folder) => Some(folder),
+        Source::File(folder, _) => Some(folder),
         _ => None,
     };
     let page = match origin {
@@ -228,7 +228,7 @@ pub fn draw(
         streaming,
         preview: matches!(origin, Source::Preview(..)),
         tasks: match origin {
-            Source::Preview(_, tasks) => tasks,
+            Source::Preview(_, tasks) | Source::File(_, tasks) => tasks,
             _ => None,
         },
         dialect: Dialect::new().hard_breaks(page.is_some_and(|page| page.breaks)),
@@ -303,7 +303,7 @@ impl Painter<'_> {
                     // The run that grows is new every frame, so keeping it would only cost.
                     let shown = if growing {
                         self.piece(piece, number, true, self.found(document::drawable(&piece.text)))
-                    } else if self.preview {
+                    } else if self.preview || (self.tasks.is_some() && !piece.tasks.is_empty()) {
                         self.piece(piece, number, false, self.found(&piece.text))
                     } else {
                         let found = self.found(&piece.text);
