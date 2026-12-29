@@ -9,6 +9,7 @@ mod environment;
 mod host;
 mod link;
 pub mod live;
+pub mod mcp;
 mod model;
 mod revoke;
 mod rows;
@@ -55,6 +56,7 @@ pub fn register(app: &mut App) {
     app.insert(Access::default());
     app.insert(live::Live::default());
     connect::register(app);
+    mcp::register(app);
 }
 
 pub use environment::granted_word;
