@@ -315,6 +315,19 @@ fn the_thread_status_action_targets_the_open_thread() {
         for _ in 0..30 {
             rt.frame(0.016);
         }
+        t3_settings_connections::set_demo_permissions(
+            &mut rt.state,
+            fixtures::ENVIRONMENT,
+            &["orchestration:read"],
+        );
+        rt.frame(0.016);
+        assert!(rt.find("thread-status-action").is_none());
+        t3_settings_connections::set_demo_permissions(
+            &mut rt.state,
+            fixtures::ENVIRONMENT,
+            &["orchestration:operate"],
+        );
+        rt.frame(0.016);
         rt.click("thread-status-action");
         rt.frame(0.016);
         let sent = commands.recv_timeout(Duration::from_secs(2)).unwrap();

@@ -1,9 +1,9 @@
 //! The thread's own status follows the last message and any background work.
 
 use rune::{El, row, text};
-use t3_core::{App, ThreadRef};
+use t3_core::{App, ChatPane, ThreadRef};
 use t3_prefs::{t, t_in, tr};
-use t3_store::Timestamp;
+use t3_store::{Store, Timestamp};
 use t3_ui::{Icon, font, icon, text_button};
 
 use crate::{clock, problem};
@@ -31,11 +31,14 @@ fn state(app: &App, key: &ThreadRef) -> Option<State> {
     facts.woke.then_some(State::Woke(thread.snoozed_until?))
 }
 
-fn allowed(app: &App, key: &ThreadRef, state: State) -> bool {
+fn allowed(app: &App, key: &ThreadRef) -> bool {
+    // Dismiss also dispatches a command (thread.visit).
+    let store = app.get::<Store>();
     app.environments.contains_key(&key.environment)
-        && (matches!(state, State::Woke(_))
-            || t3_settings_connections::permission(app, &key.environment, "orchestration:operate")
-                == Some(true))
+        && store.shell(&key.environment).is_some_and(|shell| !shell.is_stale())
+        && !store.has_preview(key)
+        && t3_settings_connections::permission(app, &key.environment, "orchestration:operate")
+            == Some(true)
 }
 
 pub fn thread_status(app: &App, key: &ThreadRef) -> Option<El> {
@@ -67,11 +70,15 @@ pub fn thread_status(app: &App, key: &ThreadRef) -> Option<El> {
     };
     let c = &app.colors;
     let action = t(app, action, &[]);
-    let button = if allowed(app, key, current) {
+    let button = if allowed(app, key) {
+        let pane = ChatPane::of(app, key);
         let key = key.clone();
         text_button(app, "thread-status-action", action, move |app, tx| {
             // A new snooze can replace the one under the pointer.
-            if state(app, &key) != Some(current) || !allowed(app, &key, current) {
+            if pane.thread(app) != Some(&key)
+                || state(app, &key) != Some(current)
+                || !allowed(app, &key)
+            {
                 return;
             }
             match current {
@@ -94,4 +101,41 @@ pub fn thread_status(app: &App, key: &ThreadRef) -> Option<El> {
             .child(text("·").font(font::SMALL).color(c.text_faint))
             .child(button),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use t3_store::fixtures;
+
+    #[test]
+    fn server_updates_replace_the_status_while_the_thread_stays_open() {
+        let mut app = App::default();
+        t3_store::register(&mut app);
+        let key = fixtures::fill(&mut app).long;
+        let mut tx = rune::Tx::default();
+        let now = Timestamp::now();
+        fixtures::patch(
+            &mut app,
+            &mut tx,
+            "long",
+            json!({
+                "snoozedAt": now, "snoozedUntil": now.plus(60_000)
+            }),
+        );
+        assert!(matches!(state(&app, &key), Some(State::Snoozed(_))));
+        assert!(!allowed(&app, &key));
+        fixtures::patch(
+            &mut app,
+            &mut tx,
+            "long",
+            json!({
+                "snoozedUntil": null, "settledOverride": "settled", "settledAt": now
+            }),
+        );
+        assert!(matches!(state(&app, &key), Some(State::Settled(_))));
+        fixtures::patch(&mut app, &mut tx, "long", json!({"settledOverride": "active"}));
+        assert!(state(&app, &key).is_none());
+    }
 }
