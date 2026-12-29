@@ -136,6 +136,7 @@ fn connect(app: &mut App) {
 fn view(app: &App, cx: &mut Cx<App>) -> El {
     t3_settings_appearance::library::themed(app, cx, |cx| window(app, cx))
         .on_paste_content(t3_composer::paste_anywhere)
+        .on_button(t3_sidebar_chrome::history_button)
 }
 
 fn window(app: &App, cx: &mut Cx<App>) -> El {

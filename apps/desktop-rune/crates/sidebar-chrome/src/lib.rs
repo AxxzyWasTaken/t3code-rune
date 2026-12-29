@@ -30,7 +30,7 @@ mod update;
 
 pub use footer::{hidden_links, set_link_hidden};
 pub use groups::{Member, ProjectGroup, checkout_key};
-pub use history::{can_go_back, can_go_forward, go_back, go_forward};
+pub use history::{can_go_back, can_go_forward, go_back, go_forward, history_button};
 pub use host_pressure::set_host_pressure;
 pub use provider_updates::set_provider_updates;
 use rune::{Color, Cx, El, col};
