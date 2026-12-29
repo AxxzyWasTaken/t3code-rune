@@ -46,6 +46,11 @@ pub fn body(app: &App, thread: &ThreadRef) -> El {
         return start(app, thread);
     };
     if tab.is_own() {
+        if web_tabs::shown(app).is_none() {
+            let reason =
+                if own { "Unable to open browser" } else { "This environment is not connected." };
+            return centred(prose(app, t(app, reason, &[])));
+        }
         return match &tab.nav_status {
             Nav::LoadFailed { url, code, description, .. } => {
                 unreachable(app, url, *code, description)

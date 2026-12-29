@@ -132,6 +132,28 @@ pub fn can_forward(app: &App, environment: &str) -> bool {
         && is_allowed(app, environment)
 }
 
+/// A private SOCKS listener for a browser partition. The web view authenticates its own
+/// connections and hands over only loopback destinations. Dropping it ends all of them.
+pub struct BrowserProxy(Listener);
+
+impl BrowserProxy {
+    pub fn port(&self) -> u16 {
+        self.0.local
+    }
+}
+
+pub fn browser_proxy(
+    app: &App,
+    environment: &str,
+    handshake: impl Fn(&std::net::TcpStream) -> std::io::Result<Option<u16>> + Send + Sync + 'static,
+) -> Option<BrowserProxy> {
+    if !can_forward(app, environment) {
+        return None;
+    }
+    let access = machine(app, environment)?.access.clone();
+    Listener::browser(access, Box::new(handshake)).ok().map(BrowserProxy)
+}
+
 /// The environments whose ports can be forwarded, with their names.
 pub fn sources(app: &App) -> Vec<(EnvironmentId, String)> {
     let ids = app.environments.keys().filter(|id| can_forward(app, id));

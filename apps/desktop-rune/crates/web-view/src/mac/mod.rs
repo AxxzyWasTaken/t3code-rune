@@ -2,6 +2,8 @@
 
 mod delegate;
 mod panels;
+mod proxy;
+pub use proxy::proxy_supported;
 mod view;
 
 use std::cell::{Cell, RefCell};
@@ -99,7 +101,8 @@ fn open_popup(
     url: &str,
 ) -> (Popup, Retained<WKWebView>) {
     let shared = Shared::new(false);
-    let content = Content::Browser(Browser { url: url.to_owned(), profile: Profile::default() });
+    let content =
+        Content::Browser(Browser { url: url.to_owned(), profile: Profile::default(), proxy: None });
     let delegate = Delegate::new(mtm, Rc::clone(&shared), &content);
     delegate.opening(url);
     let page = Page::build(mtm, NSRect::ZERO, config, delegate, shared);
@@ -137,7 +140,7 @@ impl Page {
         let shared = Shared::new(matches!(content, Content::Framed(_)));
         shared.listen(emit);
         let delegate = Delegate::new(mtm, Rc::clone(&shared), &content);
-        let config = configuration(mtm, &content, &delegate);
+        let config = configuration(mtm, &content, &delegate)?;
         let page = Self::build(mtm, host.bounds(), &config, delegate, shared);
         if page.shared.framed {
             clear_background(&page.view);
@@ -403,7 +406,7 @@ fn configuration(
     mtm: MainThreadMarker,
     content: &Content,
     delegate: &Delegate,
-) -> Retained<WKWebViewConfiguration> {
+) -> Option<Retained<WKWebViewConfiguration>> {
     // SAFETY: plain setters, on the main thread, before the view exists.
     unsafe {
         let config = WKWebViewConfiguration::new(mtm);
@@ -440,7 +443,11 @@ fn configuration(
                 }
             }
             Content::Browser(browser) => {
-                config.setWebsiteDataStore(&data_store(mtm, &browser.profile));
+                let store = match &browser.proxy {
+                    Some(proxy) => proxy::store(mtm, proxy, &browser.profile)?,
+                    None => data_store(mtm, &browser.profile),
+                };
+                config.setWebsiteDataStore(&store);
                 config.setApplicationNameForUserAgent(Some(&NSString::from_str(BROWSER_NAME)));
                 // Adds Inspect Element to the page's menu.
                 if preferences.respondsToSelector(sel!(_setDeveloperExtrasEnabled:)) {
@@ -448,7 +455,7 @@ fn configuration(
                 }
             }
         }
-        config
+        Some(config)
     }
 }
 

@@ -1,7 +1,6 @@
-//! The browser panel. On this computer's own server, the pages the person opens run in the
-//! system's web view, right in the window. All others run in the server's own headless browser and
-//! arrive as pictures. Agents drive only those, through the server, so this client registers no
-//! automation host.
+//! The browser panel. Where the system web view can reach the thread's localhost, the person
+//! can browse directly in the window. Other pages stream from the server browser. Agents can
+//! drive only the latter, so this client registers no automation host.
 
 mod address;
 mod agents;
@@ -45,6 +44,7 @@ pub use web_tabs::clear_profile;
 pub fn register(app: &mut App) {
     app.insert(Browser::default());
     app.on(state::profiles_changed);
+    app.on::<t3_port_forward::Changed>(|app, tx, _| web_tabs::routes_changed(app, tx));
     app.on::<Connected>(|app, _, Connected(environment)| state::follow(app, environment));
     app.on::<Disconnected>(|app, _, Disconnected(environment)| state::unfollow(app, environment));
     app.on::<OpenPanel>(|app, tx, open| {

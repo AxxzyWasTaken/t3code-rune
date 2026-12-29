@@ -64,6 +64,8 @@ pub struct ThreadBrowser {
     pub blank: bool,
     blank_profile: Option<String>,
     pub opening: bool,
+    /// The local source and its destination while moving into the server browser.
+    pub moving: Option<(Session, TabId)>,
     /// Something changed while the list was being fetched.
     outdated: bool,
     /// The list came once, so a tab that was not in it is new.
@@ -367,6 +369,7 @@ fn configured_urls(app: &App, thread: &ThreadRef) -> Vec<String> {
 
 /// Brings the connection and the address bar in line with the tab that should be on screen.
 pub fn sync(app: &mut App, tx: &mut Tx) {
+    crate::agents::settle(app);
     float::settle(browser_mut(app));
     let wanted = browser(app)
         .shown
