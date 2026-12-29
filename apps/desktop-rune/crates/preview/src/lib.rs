@@ -17,6 +17,8 @@ mod live;
 mod note;
 mod overlays;
 mod pages;
+#[cfg(any(target_os = "macos", test))]
+mod passkeys;
 #[doc(hidden)]
 pub mod scene;
 mod sessions;

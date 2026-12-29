@@ -50,6 +50,28 @@ pub fn supported() -> bool {
     MainThreadMarker::new().is_some()
 }
 
+/// Use Safari explicitly even when this app is the default browser. Keep the URL out of
+/// process arguments and let Launch Services report whether it opened.
+pub fn open_in_safari(url: &str, done: impl Fn(bool) + Send + Sync + 'static) {
+    use objc2_app_kit::{NSRunningApplication, NSWorkspace, NSWorkspaceOpenConfiguration};
+
+    let workspace = NSWorkspace::sharedWorkspace();
+    let safari = workspace.URLForApplicationWithBundleIdentifier(ns_string!("com.apple.Safari"));
+    let address = NSURL::URLWithString(&NSString::from_str(url));
+    let (Some(safari), Some(address)) = (safari, address) else {
+        return done(false);
+    };
+    let opened = RcBlock::new(move |_: *mut NSRunningApplication, error: *mut NSError| {
+        done(error.is_null());
+    });
+    workspace.openURLs_withApplicationAtURL_configuration_completionHandler(
+        &NSArray::from_slice(&[&*address]),
+        &safari,
+        &NSWorkspaceOpenConfiguration::configuration(),
+        Some(&opened),
+    );
+}
+
 /// What the page's callbacks share with it.
 struct Shared {
     /// None while a window a page opened waits to be shown. What it says is kept in `early`.
