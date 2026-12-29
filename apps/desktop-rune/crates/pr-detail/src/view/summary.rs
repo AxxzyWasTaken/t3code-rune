@@ -31,7 +31,15 @@ pub fn tab(scene: &Scene, cx: &mut Cx<App>) -> El {
     let about = |gap: f32| {
         col().w_full().gap(gap).child(people::reviewers(scene)).children(people::labels(scene))
     };
+    let runs = scene.app.try_get::<crate::WorkflowRuns>().and_then(|view| {
+        let mut input = serde_json::json!({"subject": detail.url});
+        if scene.pr.project.is_some() {
+            input["pullRequest"] = scene.pr.reference();
+        }
+        (view.0)(scene.app, input)
+    });
     let main = col()
+        .children(runs)
         .child(section(scene, "description", &scene.t("Description"), true, None, description))
         .child(section(
             scene,

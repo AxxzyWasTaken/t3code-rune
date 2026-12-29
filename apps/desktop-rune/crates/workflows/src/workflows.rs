@@ -116,13 +116,13 @@ impl Workflows {
 
     /// The run on screen, or whose steps the question on screen shows.
     pub fn shown_run(&self) -> Option<Id> {
-        if let Some(run) = &self.panel_run {
+        if let Some(run) = self.panel_run.as_ref().or(self.other_run.as_ref()) {
             return Some(run.clone());
         }
         let row = self.row()?;
         let asking = row.ask.as_ref().map(|ask| ask.question.run_id.clone());
         let own = || row.run.as_ref().map(|run| run.run_id.clone());
-        self.other_run.clone().or(asking).or_else(own)
+        asking.or_else(own)
     }
 
     pub fn detail(&self) -> Option<&Detail> {
@@ -264,6 +264,10 @@ pub fn follow(app: &mut App, tx: &mut Tx) {
     if !state(app).visit.is_on() && state(app).panel_run.is_none() {
         return;
     }
+    follow_visible(app, tx);
+}
+
+fn follow_visible(app: &mut App, tx: &mut Tx) {
     let Place::Runs(id) = place(app) else { return };
     crate::definitions::refresh(app, tx);
     let known = state(app).server.as_ref().filter(|server| server.id == id);
@@ -408,6 +412,10 @@ fn read(app: &mut App) {
                     }
                     runs.with(&detail);
                     server.tree = runs.tree();
+                    // A link can be the only run on this machine outside the recent list.
+                    if list.panel_run.is_none() && !list.queue && list.rows.is_empty() {
+                        arrange(app);
+                    }
                 }
             }
             Ok(Err(error)) => read.error = Some(error.to_string()),
@@ -501,9 +509,11 @@ pub fn open(app: &mut App, tx: &mut Tx, environment: &EnvironmentId, run: Id) {
     let list = change(app);
     (list.asked, list.queue, list.definitions) = (Some(environment.clone()), false, None);
     list.put_away();
-    list.reading = true;
-    follow(app, tx);
+    // A link from another page arrives before the workflows page mounts. Select the server
+    // now, so its first subscription does not clear the run we are about to show.
+    follow_visible(app, tx);
     let list = change(app);
+    list.reading = true;
     list.at = Some(format!("run:{run}"));
     list.other_run = Some(run);
     list.run_open = true;
@@ -714,6 +724,12 @@ pub fn parent_of<'a>(list: &'a Workflows, node: &Node) -> Option<&'a Arc<crate::
 mod tests {
     use super::*;
     use t3_core::intent::{OpenPanel, Panel};
+
+    #[test]
+    fn a_link_can_show_an_older_run_before_any_rows_arrive() {
+        let list = Workflows { other_run: Some("older".into()), ..Workflows::default() };
+        assert_eq!(list.shown_run().as_deref(), Some("older"));
+    }
 
     #[test]
     fn a_run_from_chat_keeps_the_thread_and_targets_the_originating_server() {

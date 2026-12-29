@@ -89,8 +89,18 @@ pub fn view(app: &App, cx: &mut Cx<App>, key: &DetailKey, thread: Option<&Thread
     });
     let about = properties(app, key, issue, detail, &access, wide);
     let (above, beside) = if wide { (None, Some(about)) } else { (Some(about), None) };
+    let runs = app.try_get::<t3_pr_detail::WorkflowRuns>().and_then(|view| {
+        let mut reference = issue.reference.clone()?;
+        // Only the item identity travels to other machines.
+        reference.account_id = None;
+        if reference.host.as_deref().is_none_or(str::is_empty) {
+            reference.host = (!detail.issue.host.is_empty()).then(|| detail.issue.host.clone());
+        }
+        (view.0)(app, serde_json::json!({"subject": detail.issue.url, "issue": reference}))
+    });
     let main = col()
         .gap(16.0)
+        .children(runs)
         .children(above)
         .child(description)
         .children(attachments(app, detail))
