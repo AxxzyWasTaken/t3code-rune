@@ -17,6 +17,7 @@ mod actions;
 mod checkout;
 mod draft;
 mod logic;
+mod mismatch;
 mod picker;
 mod place;
 mod pull_request;
@@ -35,6 +36,7 @@ pub use draft::{
     keep_machine_while, launches, move_draft, move_draft_to_clone, show_balancing, start_beside,
     start_in_project, start_like, workspace,
 };
+pub use mismatch::branch_notice;
 pub use place::{machines_to_add, project_folder};
 pub use pull_request::open_pull_request_checkout;
 pub use toolbar::toolbar;
@@ -61,6 +63,7 @@ pub(crate) struct Branches {
     pub drafts: HashMap<ThreadRef, Draft>,
     pub checkouts: HashMap<(EnvironmentId, String), checkout::Checkout>,
     pub repositories: HashMap<(EnvironmentId, Id), Vec<repositories::Repository>>,
+    pub notices: mismatch::Notices,
     /// Branches shown before the checkout reports them.
     pub holds: HashMap<ThreadRef, actions::Hold>,
     /// The latest pick of each thread. An older one still being confirmed gives way.
