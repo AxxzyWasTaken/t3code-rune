@@ -220,6 +220,29 @@ fn main() -> Result<(), Error> {
     run.key(Key::Enter, false);
     run.wait("a new group takes it", is(&threads[2], |it| it.group.is_some()))?;
 
+    let scratch = &threads[3];
+    let payload = serde_json::json!({"threadId": scratch.thread, "target": {"type": "scratch"}});
+    run.0.state.call(&home, "threads.moveWorkspace", payload, |_, _, result| {
+        result.expect("moves into a scratch folder");
+    });
+    run.wait("the thread has its own folder", is(scratch, |it| it.worktree_path.is_some()))?;
+    let scratch_path = run
+        .0
+        .state
+        .get::<Store>()
+        .thread(scratch)
+        .ok_or("missing scratch thread")?
+        .worktree_path
+        .clone();
+    run.menu(scratch, "Turn into project")?;
+    run.wait("the menu makes the folder a project", |store| {
+        let Some(row) = store.thread(scratch) else { return false };
+        row.worktree_path.is_none()
+            && store.project(&home, &row.project_id).is_some_and(|p| {
+                Some(&p.workspace_root) == scratch_path.as_ref() && p.title == row.title
+            })
+    })?;
+
     let three = threads[4].clone();
     run.menu(&three, "Archive")?;
     if run.0.a11y_json().contains("alertdialog") {
