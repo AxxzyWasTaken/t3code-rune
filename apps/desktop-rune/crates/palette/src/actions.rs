@@ -126,6 +126,15 @@ fn starting(app: &App, items: &mut Vec<Item>) {
                 .command("chat.newWithoutProject"),
         );
     }
+    if let Some(environment) = crate::triage::target(app) {
+        let terms = ["triage", "bug", "issue", "report", "broken", "debug", "help", "support"];
+        let mut item = act("triage", t("Triage an issue"), Icon::Bug, &terms, move |app, tx| {
+            crate::triage::start(app, tx, &environment);
+        });
+        let note = t("Investigate a Rune problem with an agent");
+        item.under = crate::item::Under::Note(note);
+        items.push(item);
+    }
     if let Some(environment) = bot_machine(app) {
         items.push(act(
             "new-bot",
