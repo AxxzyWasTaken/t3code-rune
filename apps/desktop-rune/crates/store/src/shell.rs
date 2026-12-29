@@ -38,6 +38,7 @@ pub struct Shell {
     pub(crate) label: String,
     loaded: bool,
     stale: bool,
+    pub(crate) synchronized: bool,
     error: Option<String>,
     sequence: u64,
     event_log: Option<Id>,
@@ -363,9 +364,16 @@ impl Shell {
         self.projects.values()
     }
 
-    /// The server row before any local changes.
-    pub(crate) fn original(&self, id: &str) -> Option<&Thread> {
-        self.threads.get(id).map(AsRef::as_ref)
+    /// A previous command's reply can beat the shell update. Include those accepted
+    /// changes in the replay check, but never the queued change itself.
+    pub(crate) fn confirmed(&self, id: &str) -> Option<Arc<Thread>> {
+        let mut row = self.threads.get(id)?.clone();
+        for overlay in &self.overlays {
+            if overlay.sequence.is_some() && &*overlay.thread == id {
+                (overlay.change)(Arc::make_mut(&mut row), overlay.made, true);
+            }
+        }
+        Some(row)
     }
 
     /// A thread as it should be shown: changes on their way to the server are already in it.
@@ -448,7 +456,11 @@ impl Shell {
                 *changed = true;
                 return Applied::Yes;
             }
-            ShellEvent::Synchronized | ShellEvent::SnapshotRequired => return Applied::Yes,
+            ShellEvent::Synchronized => {
+                self.synchronized = self.loaded && !self.stale;
+                return Applied::Yes;
+            }
+            ShellEvent::SnapshotRequired => return Applied::Resync,
             ShellEvent::Cursor(_) => {}
             ShellEvent::Project(_, mut project) => {
                 self.keep_repository(&mut project);
@@ -506,6 +518,7 @@ impl Shell {
             }
             return;
         }
+        self.synchronized = false;
         let same_log = self.event_log == snapshot.event_log;
         let mut projects = std::mem::take(&mut self.projects);
         for mut next in snapshot.projects {
@@ -570,6 +583,7 @@ impl Shell {
 
     pub(crate) fn set_stale(&mut self) {
         self.stale = true;
+        self.synchronized = false;
         self.revision = next_revision();
     }
 

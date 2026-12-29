@@ -110,9 +110,9 @@ fn start(app: &mut App, tx: &mut Tx, lane: Lane) {
         return finish(app, tx, lane, id, Err(not_connected()));
     }
     if let Some(command) = replay
-        && !crate::commands::triage::still_applies(app, &command)
+        && let Err(error) = crate::commands::triage::check_replay(app, &command)
     {
-        return finish(app, tx, lane, id, Err(RpcError::Failed(Value::Null)));
+        return finish(app, tx, lane, id, Err(error));
     }
     let environment = lane.0.clone();
     app.call(&environment, method, payload, move |app, tx, result| {

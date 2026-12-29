@@ -23,6 +23,7 @@ struct Entry {
     command: Id,
     action: Action,
     queued: Timestamp,
+    latest_run: Option<Id>,
     seen: Value,
     attempted: bool,
     #[serde(skip, default = "next_revision")]
@@ -52,7 +53,13 @@ impl Entry {
     fn payload(&self) -> Value {
         let mut command = json!({ "commandId": self.command, "threadId": self.thread });
         match self.action {
-            Action::Settle => command["type"] = "thread.settle".into(),
+            Action::Settle => {
+                command["type"] = "thread.settle".into();
+                // A run can start after our last shell check but before the server acts.
+                if let Some(run) = &self.latest_run {
+                    command["expectedLatestRunId"] = json!(run);
+                }
+            }
             Action::Snooze(until) => {
                 command["type"] = "thread.snooze".into();
                 command["snoozedUntil"] = json!(until);
@@ -62,10 +69,10 @@ impl Entry {
     }
 
     fn applies(&self, shell: &Shell, now: Timestamp) -> bool {
-        let Some(row) = shell.original(&self.thread) else {
+        let Some(row) = shell.confirmed(&self.thread) else {
             return false;
         };
-        if seen(row) != self.seen || row.is_archived() {
+        if row.latest_run_id != self.latest_run || seen(&row) != self.seen || row.is_archived() {
             return false;
         }
         match self.action {
@@ -75,7 +82,7 @@ impl Entry {
                     && !row.status.is_active()
             }
             Action::Snooze(until) => {
-                until > now && row.snoozed_until != Some(until) && shell.can_snooze(row, now)
+                until > now && row.snoozed_until != Some(until) && shell.can_snooze(&row, now)
             }
         }
     }
@@ -85,10 +92,12 @@ impl Entry {
 // the thread should. Match the shell fields compared by the desktop outbox.
 fn seen(row: &Thread) -> Value {
     json!([
-        row.latest_run_id,
+        row.project_id,
+        row.created_at,
         row.status,
         row.item_count,
         row.pending_runtime_request.as_ref().map(|it| &it.id),
+        row.pending_guest_message_count,
         row.settled_override,
         row.settled_at,
         row.unsettled_at,
@@ -104,18 +113,31 @@ fn seen(row: &Thread) -> Value {
 pub(crate) struct Outbox {
     file: Option<PathBuf>,
     entries: Vec<Entry>,
+    unreadable: bool,
 }
 
 impl Outbox {
     pub(crate) fn load(file: PathBuf) -> Self {
-        let entries = std::fs::read(&file)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
-        Self { file: Some(file), entries }
+        let entries = match std::fs::read(&file) {
+            Ok(bytes) => serde_json::from_slice(&bytes).ok(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(Vec::new()),
+            Err(_) => None,
+        };
+        Self {
+            file: Some(file),
+            unreadable: entries.is_none(),
+            entries: entries.unwrap_or_default(),
+        }
     }
 
     fn save(&self) -> Result<(), RpcError> {
+        // This file can be the only copy of an offline change. Never replace it
+        // with an empty queue after an I/O or decoding failure.
+        if self.unreadable {
+            return Err(RpcError::Failed(
+                json!({"message":"Could not read pending changes on this device."}),
+            ));
+        }
         let Some(file) = &self.file else {
             return Err(RpcError::Disconnected("not connected to the server".into()));
         };
@@ -141,8 +163,12 @@ impl Outbox {
 }
 
 pub(super) fn offline(app: &App, target: &ThreadRef) -> bool {
+    let store = app.get::<Store>();
     !lanes::is_connected(app, &target.environment)
-        || app.get::<Store>().shell(&target.environment).is_some_and(Shell::is_stale)
+        || store.shell(&target.environment).is_some_and(|shell| {
+            shell.is_stale()
+                || (!shell.synchronized && store.triage.entries.iter().any(|it| it.matches(target)))
+        })
 }
 
 pub(super) fn queue(
@@ -155,7 +181,7 @@ pub(super) fn queue(
     let Some(shell) = store.environments.get_mut(&target.environment) else {
         return Err(RpcError::Disconnected("not connected to the server".into()));
     };
-    let Some(row) = shell.original(&target.thread) else {
+    let Some(row) = shell.confirmed(&target.thread) else {
         return Err(RpcError::Disconnected("not connected to the server".into()));
     };
     let out = &mut store.triage;
@@ -177,7 +203,8 @@ pub(super) fn queue(
         thread: target.thread.clone(),
         action,
         command: new_id(),
-        seen: seen(row),
+        latest_run: row.latest_run_id.clone(),
+        seen: seen(&row),
         queued: Timestamp::now(),
         attempted: previous.is_some_and(|i| {
             let old = &out.entries[i];
@@ -234,20 +261,25 @@ pub(super) fn cancel(
     Ok(!old.attempted)
 }
 
-pub(crate) fn still_applies(app: &App, command: &Id) -> bool {
+pub(crate) fn check_replay(app: &App, command: &Id) -> Result<(), RpcError> {
     let store = app.get::<Store>();
     let Some(entry) = store.triage.entries.iter().find(|it| &it.command == command) else {
-        return false;
+        return Err(RpcError::Interrupted);
     };
-    store.shell(&entry.environment).is_some_and(|shell| entry.applies(shell, Timestamp::now()))
+    // A job can wait behind another command across a disconnect. Keep it queued
+    // until the replacement stream has sent the snapshot and its catch-up events.
+    let Some(shell) = store.shell(&entry.environment).filter(|shell| shell.synchronized) else {
+        return Err(RpcError::Interrupted);
+    };
+    if !entry.applies(shell, Timestamp::now()) {
+        return Err(RpcError::Failed(Value::Null));
+    }
+    Ok(())
 }
 
 pub(crate) fn replay(app: &mut App, tx: &mut Tx, environment: &EnvironmentId) {
     let store = app.get_mut::<Store>();
-    let Some(shell) = store
-        .environments
-        .get_mut(environment)
-        .filter(|shell| !shell.is_stale() && shell.is_loaded())
+    let Some(shell) = store.environments.get_mut(environment).filter(|shell| shell.synchronized)
     else {
         return;
     };
@@ -263,9 +295,9 @@ pub(crate) fn replay(app: &mut App, tx: &mut Tx, environment: &EnvironmentId) {
             shell.settled(entry.overlay, None);
             return false;
         }
+        send.push(entry.clone());
         entry.attempted = true;
         entry.sending = true;
-        send.push(entry.clone());
         true
     });
     if send.is_empty() && before == out.entries.len() {
@@ -273,7 +305,8 @@ pub(crate) fn replay(app: &mut App, tx: &mut Tx, environment: &EnvironmentId) {
     }
     if out.save().is_err() {
         for entry in &mut out.entries {
-            if send.iter().any(|pending| pending.command == entry.command) {
+            if let Some(old) = send.iter().find(|pending| pending.command == entry.command) {
+                entry.attempted = old.attempted;
                 entry.sending = false;
             }
         }
