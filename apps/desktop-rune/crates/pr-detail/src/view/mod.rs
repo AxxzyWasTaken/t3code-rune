@@ -11,6 +11,7 @@ mod people;
 mod stack;
 mod summary;
 
+pub use checks::check_rows;
 pub use menu::copy_number;
 
 use rune::{Color, Cx, El, ScrollPos, ScrollSpec, Spring, SpringPair, Tx, col, el, row, text};
@@ -128,6 +129,11 @@ pub fn stat(app: &App, additions: u32, deletions: u32) -> El {
         .gap(5.0)
         .child(part(format!("+{additions}"), c.success))
         .child(part(format!("-{deletions}"), c.error))
+}
+
+pub fn layer_mark(app: &App, layer: &crate::wire::Layer) -> (Icon, Color) {
+    let (glyph, color, _) = state_mark(app, layer.state, layer.is_draft);
+    (glyph, color)
 }
 
 pub fn state_mark(app: &App, state: State, draft: bool) -> (Icon, Color, &'static str) {

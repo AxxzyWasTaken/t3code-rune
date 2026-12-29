@@ -148,6 +148,7 @@ fn list_pane(app: &App, cx: &mut Cx<App>, expected: f32) -> El {
 }
 
 fn rows(app: &App, cx: &mut Cx<App>, width: f32) -> El {
+    crate::peek::show(app);
     let list = state(app);
     let known = list.overview();
     let shape = Shape {
@@ -313,7 +314,8 @@ fn list_key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
         Key::PageUp => step(app, tx, Step::By(-8)),
         Key::Home => step(app, tx, Step::First),
         Key::End => step(app, tx, Step::Last),
-        Key::Enter => {
+        // A focused check or stack button handles its own Return press.
+        Key::Enter if tx.focused() == Some(LIST) => {
             let list = state(app);
             let Some(row) = list.at.as_ref().and_then(|at| list.row(at)).cloned() else {
                 return false;

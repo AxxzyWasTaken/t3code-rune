@@ -1,6 +1,6 @@
 //! The pull requests page against a stand-in server on this machine. `SCENE` picks what it answers:
 //! `empty`, `signed-out`, `limited` (rate limited), `slow` (never), `merge` or `checkout` (both work),
-//! `stack` (two layers).
+//! `stack` (three layers), `checks` (a failed test).
 //! `OPEN=1` opens the first one. Under `scripts/test-server.sh` it asks that server instead, after
 //! adding the folder `REPO` as a project there.
 
@@ -148,6 +148,11 @@ fn answer(socket: &mut WebSocket<TcpStream>, request: &Value) {
         ("pullRequests.invalidate", _) => Ok(Value::Null),
         ("pullRequests.runAction", _) => Ok(json!({ "state": "closed", "isDraft": false,
             "updatedAt": "2026-12-25T10:00:00Z", "observedAt": 1_798_192_800_000_i64 })),
+        ("pullRequests.detail", "checks") => Ok(json!({"checks":[
+            {"name":"Linux tests","status":"failure","url":"https://github.com/acme/atlas/actions/runs/42"},
+            {"name":"Build desktop","status":"pending"},
+            {"name":"Lint","status":"success","url":"https://github.com/acme/atlas/actions/runs/43"}
+        ]})),
         ("pullRequests.detail", "merge") => Ok(json!({ "state": "open", "isDraft": false,
             "mergeability": "mergeable", "headSha": "4f1c2d3",
             "capabilities": { "actions": ["merge"], "mergeMethods": ["squash", "merge"],
@@ -168,7 +173,7 @@ fn answer(socket: &mut WebSocket<TcpStream>, request: &Value) {
                     "headBranch": format!("branch-{number}"), "isDraft": false })
             };
             Ok(json!({ "number": 12, "url": "https://github.com/acme/atlas/stacks/12",
-                "base": "main", "layers": [layer(409), layer(412)] }))
+                "base": "main", "layers": [layer(405),layer(409), layer(412)] }))
         }
         ("git.preparePullRequestThread", "checkout") => Ok(json!({ "branch": "branch-412",
             "worktreePath": "/home/dev/atlas-412", "isOnPullRequestHead": true })),
@@ -247,13 +252,14 @@ fn entries() -> Vec<Value> {
         entry.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         entry
     };
+    let checking = std::env::var("SCENE").is_ok_and(|scene| scene == "checks");
     let mut entries = vec![
         base(
             412,
             "Keep the importer running when one file fails",
             "sam-lee",
             4,
-            json!({ "reviewDecision": "approved", "checksState": "passing", "labels": [bug, web] }),
+            json!({ "reviewDecision": "approved", "checksState": if checking {"failing"} else {"passing"}, "labels": [bug, web] }),
         ),
         base(
             409,

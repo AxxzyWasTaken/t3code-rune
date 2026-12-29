@@ -22,6 +22,8 @@ use t3_pr_code::{ShowCode, ShowGuide};
 
 use crate::state::{Key, Tab};
 pub use link::{dialog as link_dialog, open as open_link_dialog};
+pub use view::{check_rows, layer_mark};
+pub use wire::{Check, Layer, Stack};
 
 /// Emitted on the pull requests page when another part of a stack is chosen there. Beside a
 /// thread the right panel opens it instead.
