@@ -388,13 +388,13 @@ impl WebView {
     /// callback as the picker, identified by the recording's request id.
     pub fn recording_input(&self, request: Arc<str>, keys: bool, clicks: bool) {
         let script = include_str!("recording.js");
-        let id = json!(request);
+        let id = json!(&*request);
         self.page.evaluate(request, &format!("{script}({id}, {keys}, {clicks})"));
     }
 
     pub fn stop_recording_input(&self, request: Arc<str>) {
         // Use the same script context as recording_input. On Windows run() is for framed pages.
-        let id = json!(request);
+        let id = json!(&*request);
         self.page.evaluate(
             request,
             &format!(
