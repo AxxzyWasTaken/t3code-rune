@@ -5,8 +5,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
-# Decoding is only for the waveform; playback goes through the system's player.
-rune = { workspace = true, features = ["audio-decode"] }
+# Audio decoding is only for the waveform. Playback goes through the system's player.
+rune = { workspace = true, features = ["audio-decode", "avif", "heif"] }
 rune-kit = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -23,6 +23,7 @@ t3-documents = { path = "../documents" }
 t3-files = { path = "../files" }
 t3-thread-find = { path = "../thread-find" }
 flate2 = "1"
+image = { version = "0.25", default-features = false, features = ["tiff"] }
 rusqlite = { version = "0.44", features = ["bundled", "serialize"] }
 sha2 = "0.11"
 tar = { version = "0.4", default-features = false }
