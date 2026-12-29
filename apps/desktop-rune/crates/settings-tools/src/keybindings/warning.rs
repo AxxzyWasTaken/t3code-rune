@@ -19,39 +19,53 @@ pub(super) struct Warning {
 }
 
 pub(super) fn register(app: &mut App) {
-    app.on::<server::KeybindingsConfig>(|app, tx, event| {
-        if server::primary_environment(app).as_ref() != Some(&event.environment) {
-            return;
+    app.on::<server::KeybindingsReloaded>(|app, tx, event| {
+        if server::primary_environment(app).as_ref() == Some(&event.0) {
+            update(app, tx, true);
         }
-        let issue = server::config(app, &event.environment)
-            .and_then(|config| config.get("issues"))
-            .and_then(message);
-        let Some(issue) = issue else {
-            if state(app).warning.take().is_some() {
-                dismiss_toast(app, tx, WARNING);
-            }
-            return;
-        };
-        let now = Instant::now();
-        if app.get::<Keybindings>().warning.as_ref().is_some_and(|last| {
-            last.environment == event.environment && last.repeated(issue, event.reload, now)
-        }) {
-            return;
-        }
-        let warning = Warning {
-            environment: event.environment.clone(),
-            message: issue.to_owned(),
-            at: now,
-            can_open: can_open(app, &event.environment),
-        };
-        state(app).warning = Some(warning);
-        show(app, tx);
     });
+    // The primary can change without either server sending another snapshot.
+    app.on::<t3_prefs::keys::KeybindingsChanged>(|app, tx, _| update(app, tx, false));
     // Permissions and editor discovery can arrive after the initial config.
     app.on::<PermissionsChanged>(|app, tx, changed| refresh(app, tx, &changed.0));
     app.on::<server::ServerConfigChanged>(|app, tx, changed| {
         refresh(app, tx, &changed.environment)
     });
+}
+
+fn update(app: &mut App, tx: &mut Tx, reload: bool) {
+    let primary = server::primary_environment(app);
+    let current = primary.as_ref().and_then(|id| server::keybinding_config(app, id));
+    let (Some(environment), Some(config)) = (primary, current) else {
+        // Keep the last diagnostic for deduplication when the same machine reconnects.
+        if is_toast_shown(app, WARNING) {
+            dismiss_toast(app, tx, WARNING);
+        }
+        return;
+    };
+    let Some(issue) = config.get("issues").and_then(message) else {
+        if state(app).warning.take().is_some() {
+            dismiss_toast(app, tx, WARNING);
+        }
+        return;
+    };
+    let now = Instant::now();
+    if app
+        .get::<Keybindings>()
+        .warning
+        .as_ref()
+        .is_some_and(|last| last.environment == environment && last.repeated(issue, reload, now))
+    {
+        return;
+    }
+    let warning = Warning {
+        message: issue.to_owned(),
+        at: now,
+        can_open: can_open(app, &environment),
+        environment,
+    };
+    state(app).warning = Some(warning);
+    show(app, tx);
 }
 
 fn refresh(app: &mut App, tx: &mut Tx, environment: &EnvironmentId) {
@@ -124,6 +138,25 @@ fn show(app: &mut App, tx: &mut Tx) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn losing_the_primary_machine_removes_its_open_file_action() {
+        let mut app = App::default();
+        let mut tx = Tx::default();
+        t3_ui::register(&mut app);
+        app.insert(Keybindings::default());
+        register(&mut app);
+        state(&mut app).warning = Some(Warning {
+            environment: "away".into(),
+            message: "bad rule".into(),
+            can_open: true,
+            at: Instant::now(),
+        });
+        show(&mut app, &mut tx);
+        assert!(is_toast_shown(&app, WARNING));
+        app.emit(&mut tx, t3_prefs::keys::KeybindingsChanged);
+        assert!(!is_toast_shown(&app, WARNING));
+    }
 
     #[test]
     fn only_the_first_shortcut_problem_is_reported() {

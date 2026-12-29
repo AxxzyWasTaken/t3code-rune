@@ -58,10 +58,12 @@ pub struct ServerConfigChanged {
     pub environment: EnvironmentId,
 }
 
-/// A keybindings file snapshot or reload, including issues even if the bindings did not change.
-pub struct KeybindingsConfig {
-    pub environment: EnvironmentId,
-    pub reload: bool,
+/// A save or file watcher event, as distinct from a reconnect or a change of primary.
+pub struct KeybindingsReloaded(pub EnvironmentId);
+
+/// A reconnect keeps the old bindings until the snapshot arrives. Do not warn about old issues.
+pub fn keybinding_config<'a>(app: &'a App, environment: &str) -> Option<&'a Json> {
+    server(app, environment).filter(|server| server.fresh).map(|server| &server.config)
 }
 
 #[derive(Default)]
@@ -692,7 +694,9 @@ fn receive(app: &mut App, tx: &mut Tx, environment: &EnvironmentId, update: Upda
         app.emit(tx, ProvidersChanged { environment: environment() });
     }
     if bindings {
-        app.emit(tx, KeybindingsConfig { environment: environment(), reload });
+        if reload {
+            app.emit(tx, KeybindingsReloaded(environment()));
+        }
         app.emit(tx, crate::keys::KeybindingsChanged);
     }
     if config {
