@@ -228,6 +228,7 @@ impl TextFile {
             timer: false,
             layout: Default::default(),
             commenting: None,
+            comments: Default::default(),
             moves: 0,
             table: None,
             page: None,
@@ -245,6 +246,8 @@ impl TextFile {
         self.edit.set_caret(caret);
         self.loaded = loaded;
         self.commenting = None;
+        // Never re-quote unrelated text after the file changed on disk.
+        self.comments = Default::default();
     }
 }
 

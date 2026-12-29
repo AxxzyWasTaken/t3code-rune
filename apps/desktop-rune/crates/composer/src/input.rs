@@ -45,7 +45,13 @@ pub(crate) fn replace(
     tx.animated();
 }
 
-pub(crate) fn add_context(app: &mut App, tx: &mut Tx, thread: &ThreadRef, label: &str, body: &str) {
+pub(crate) fn add_context(
+    app: &mut App,
+    tx: &mut Tx,
+    thread: &ThreadRef,
+    label: &str,
+    body: &str,
+) -> String {
     let id = format!("note_{}", new_id());
     let record = json!({
         "version": 1,
@@ -61,6 +67,7 @@ pub(crate) fn add_context(app: &mut App, tx: &mut Tx, thread: &ThreadRef, label:
     let joined = start > 0 && !draft.edit.text[..start].ends_with(char::is_whitespace);
     let space = if joined { " " } else { "" };
     replace(app, tx, thread, start..end, &format!("{space}{link} "));
+    id
 }
 
 /// Runs after every change of the text, whoever made it.

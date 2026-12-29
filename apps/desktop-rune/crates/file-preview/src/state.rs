@@ -153,6 +153,7 @@ pub struct TextFile {
     pub timer: bool,
     pub layout: CodeLayoutHandle,
     pub commenting: Option<Commenting>,
+    pub comments: crate::comments::Comments,
     /// Counts selection changes, so the buttons wait for the last one.
     pub moves: u64,
     /// The text as the table view reads it, made when that view opens.

@@ -679,6 +679,41 @@ mod tests {
     use super::{App, Composer, Tx, home, launch_place, plain, truncated};
 
     #[test]
+    fn file_notes_follow_the_draft_through_sending_and_failure() {
+        use crate::notes;
+
+        let app = &mut App::default();
+        let tx = &mut Tx::default();
+        let folder = std::env::temp_dir().join(&*t3_store::new_id());
+        t3_prefs::register_in(app, &folder);
+        t3_store::register(app);
+        t3_branch::register(app);
+        t3_model_picker::register(app);
+        t3_composer_menus::register(app);
+        app.insert(Composer::default());
+        let thread = super::ThreadRef { environment: "local".into(), thread: "main".into() };
+        let other = super::ThreadRef { thread: "side".into(), ..thread.clone() };
+        crate::insert(app, tx, &thread, "Look here");
+        let id = notes::add(app, tx, &thread, "a.rs L1", "old");
+        notes::update(app, &thread, &id, "a.rs L10", "new");
+        assert!(notes::contains(app, &thread, &id));
+        assert!(!notes::contains(app, &other, &id));
+
+        let sent = super::Sent::take(app, tx, &thread, Vec::new());
+        assert!(sent.prompt.starts_with("Look here [a.rs L10]"));
+        assert_eq!(sent.context.as_ref().unwrap()["records"][0]["payload"]["text"], "new");
+        assert!(!notes::contains(app, &thread, &id));
+        sent.give_back(app, tx, &thread, "offline".into());
+        assert!(notes::contains(app, &thread, &id));
+        notes::remove(app, tx, &thread, &id);
+        notes::update(app, &thread, &id, "a.rs L11", "gone");
+        assert_eq!(crate::text(app, &thread).trim(), "Look here");
+        assert!(app.get::<Composer>().drafts[&thread].context().is_none());
+        t3_prefs::flush(app);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
     fn a_failed_group_launch_keeps_the_groups_draft_separate() {
         let app = &mut App::default();
         let tx = &mut Tx::default();

@@ -12,6 +12,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 t3-branch = { path = "../branch" }
 t3-core = { path = "../core" }
+t3-composer = { path = "../composer" }
 t3-cloud = { path = "../cloud" }
 t3-store = { path = "../store" }
 t3-ui = { path = "../ui" }
@@ -33,3 +34,8 @@ zip = { version = "9", default-features = false, features = [
 
 [dev-dependencies]
 t3-rpc = { path = "../rpc" }
+t3-composer-menus = { path = "../composer-menus" }
+t3-model-picker = { path = "../model-picker" }
+t3-queue = { path = "../queue" }
+t3-attachments = { path = "../attachments" }
+t3-requests = { path = "../requests" }

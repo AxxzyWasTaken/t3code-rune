@@ -2,7 +2,7 @@
 
 use rune::{Cx, El, Key, KeyEvent, LineFill, TextStyle, Tx, el};
 use rune_kit::{CodeEditor, GutterEvent, GutterPhase};
-use t3_core::App;
+use t3_core::{App, ThreadRef};
 use t3_prefs::{client, t};
 use t3_settings_appearance::library::syntax_theme;
 
@@ -33,8 +33,17 @@ pub fn can_edit(app: &App, key: &FileKey, text: &TextFile) -> bool {
     !text.read_only && app.get::<Files>().can_write(key)
 }
 
-pub fn view(app: &App, cx: &mut Cx<App>, key: &FileKey, file: &OpenFile, text: &TextFile) -> El {
+pub fn view(
+    app: &App,
+    cx: &mut Cx<App>,
+    thread: &ThreadRef,
+    key: &FileKey,
+    file: &OpenFile,
+    text: &TextFile,
+) -> El {
     let c = &app.colors;
+    let mut shown: Vec<_> =
+        text.comments.entries.iter().filter(|it| it.shown(app, thread)).collect();
     let mut editor = CodeEditor::new(&text.edit)
         .key(editor_key(key))
         .label(t(app, "File contents", &[]))
@@ -58,11 +67,33 @@ pub fn view(app: &App, cx: &mut Cx<App>, key: &FileKey, file: &OpenFile, text: &
                 .into_iter()
                 .map(|(range, active)| find::highlight(app, range, active)),
         );
-    if let Some(size) = cx.layout(&body_key(key)) {
-        editor = editor.width(Some(size[2])).height(size[3]);
+    let mut cards = Vec::new();
+    if let Some([_, top, width, height]) = cx.layout(&body_key(key)) {
+        let mut available = width;
+        if !shown.is_empty() {
+            // Keep code and line numbers intact. The editor has no space between logical rows.
+            shown.sort_by_key(|it| it.bytes.end);
+            let margin = (width * 0.4).min(240.0);
+            available -= margin;
+            let input = format!("{}/body/code-pane/input", scroll_key(key));
+            if let Some([_, origin, ..]) = cx.window_layout(&input) {
+                cards = crate::comments::cards(
+                    app,
+                    text,
+                    &shown,
+                    [available, origin - top, margin, height],
+                );
+            }
+        }
+        editor = editor.width(Some(available)).height(height);
     }
     if let Some((start, end)) = file.marked_lines() {
         let bytes = text::line_bytes(&text.edit.text, start, end);
+        let fill = LineFill::new(bytes.start, bytes.end).bg(c.row_selected).radius(0.0);
+        editor = editor.line_fill(fill).line_fills_include_gutter(true);
+    }
+    for comment in &shown {
+        let bytes = &comment.bytes;
         let fill = LineFill::new(bytes.start, bytes.end).bg(c.row_selected).radius(0.0);
         editor = editor.line_fill(fill).line_fills_include_gutter(true);
     }
@@ -77,8 +108,9 @@ pub fn view(app: &App, cx: &mut Cx<App>, key: &FileKey, file: &OpenFile, text: &
             false
         })
         .child(editor)
+        .children(cards)
         .children(find::bar(app, key))
-        .children(selection::overlay(app, cx, key, text))
+        .children(selection::overlay(app, cx, thread, key, text))
 }
 
 /// The box the editor fills.

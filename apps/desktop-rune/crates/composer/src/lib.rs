@@ -16,6 +16,7 @@ mod home;
 mod input;
 mod limits;
 mod markdown;
+pub mod notes;
 mod offline;
 mod queued;
 mod reply;
@@ -141,8 +142,7 @@ pub fn register(app: &mut App) {
         focus(app, tx, &it.thread);
     });
     app.on::<intent::AddContext>(|app, tx, it| {
-        input::add_context(app, tx, &it.thread, &it.label, &it.body);
-        focus(app, tx, &it.thread);
+        notes::add(app, tx, &it.thread, &it.label, &it.body);
     });
     app.on::<intent::Navigate>(|app, tx, it| {
         saved::save_all(app);

@@ -15,6 +15,7 @@ mod actions;
 mod archive;
 mod asset;
 mod attachment;
+mod comments;
 mod database;
 mod editor;
 mod explorer;
@@ -156,7 +157,7 @@ fn page(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: FileKey) -> El {
     let content = match file {
         Some(file) => {
             editor::settle_reveal(app, cx, &key, file);
-            body(app, cx, &key, file)
+            body(app, cx, thread, &key, file)
         }
         None => states::loading(app),
     };
@@ -199,14 +200,14 @@ fn page(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: FileKey) -> El {
     )
 }
 
-fn body(app: &App, cx: &mut Cx<App>, key: &FileKey, file: &OpenFile) -> El {
+fn body(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: &FileKey, file: &OpenFile) -> El {
     match &file.content {
         Content::Loading => states::loading(app),
         Content::Failed(failed) => states::failed(app, key, failed),
         Content::Text(text) if actions::is_rendered(app, key, file) => {
             rendered(app, cx, key, file, text)
         }
-        Content::Text(text) => editor::view(app, cx, key, file, text),
+        Content::Text(text) => editor::view(app, cx, thread, key, file, text),
         Content::Large(large) => large::page(app, key, large),
         Content::Document(bytes) => {
             let viewer = t3_documents::viewer(app, cx, &key.path, bytes);
