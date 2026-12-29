@@ -39,9 +39,14 @@ pub fn register(app: &mut App) {
     app.on::<ShowGuide>(|app, tx, ShowGuide { environment, url }| {
         state::show_tab(app, tx, &Key::new(environment, url), Tab::Guide);
     });
-    app.command("thread.linkPullRequest", |app, tx| {
-        if let t3_core::Route::Thread(thread) = app.route.clone() {
-            link::open(app, tx, &thread);
+    app.on::<t3_core::intent::LinkPullRequest>(|app, tx, request| {
+        let thread = &request.0;
+        if app.route == t3_core::Route::Thread(thread.clone())
+            && app.environments.contains_key(&thread.environment)
+            && t3_prefs::server::capability(app, &thread.environment, "threadPullRequests")
+            && app.get::<t3_store::Store>().thread(thread).is_some()
+        {
+            link::open(app, tx, thread);
         }
     });
     app.fill(t3_core::Slot::Overlay("link-pull-request"), |app, _| {

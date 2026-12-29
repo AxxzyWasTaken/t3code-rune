@@ -58,6 +58,7 @@ pub fn register(app: &mut App) {
     app.command("theme.select", |app, tx| state::toggle(app, tx, Page::Themes));
     app.command("usage.open", |app, tx| app.emit(tx, Navigate(Route::Page("usage"))));
 
+    app.on::<t3_prefs::server::ServerConfigChanged>(|app, _, _| refresh(app, false));
     app.on::<ShellChanged>(|app, _, _| refresh(app, false));
     t3_settings_connections::bots::on_change(app, |app, _, environment| {
         if !t3_bots::enabled(app, environment) {

@@ -132,6 +132,9 @@ pub struct AddToMachine(pub ThreadRef);
 /// Opens the dialog that makes a guest link for a thread.
 pub struct ShareWithGuest(pub ThreadRef);
 
+/// Opens the pull request dialog for the thread shown when the action was offered.
+pub struct LinkPullRequest(pub ThreadRef);
+
 /// Scrolls the timeline to an item and marks it briefly.
 pub struct RevealItem {
     pub thread: ThreadRef,

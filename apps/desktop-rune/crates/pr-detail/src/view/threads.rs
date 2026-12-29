@@ -3,7 +3,7 @@
 use rune::Tx;
 use t3_core::{App, ThreadRef};
 use t3_prefs::t;
-use t3_store::{PullRequestLink, Store, Thread};
+use t3_store::{PullRequestLink, Store};
 use t3_ui::{Icon, Menu, MenuItem, Placement, Toast};
 
 use super::Scene;
@@ -12,12 +12,8 @@ use crate::state::{self, Key};
 
 const LINK: &str = "pr-link-thread";
 
-fn linked(thread: &Thread, link: &Link) -> bool {
-    thread.shown_pull_requests().any(|it| {
-        it.number == link.number
-            && it.host.eq_ignore_ascii_case(&link.host)
-            && it.repository.eq_ignore_ascii_case(&link.repository)
-    })
+fn linked(thread: &t3_store::Thread, link: &Link) -> bool {
+    crate::link::is_linked(thread, &link.host, &link.repository, link.number)
 }
 
 pub fn items(scene: &Scene, mut menu: Menu) -> Menu {
@@ -79,11 +75,12 @@ pub fn picker(scene: &Scene) {
                     title.push_str(&project.title);
                 }
                 let target = ThreadRef { environment: env.clone(), thread: thread.id.clone() };
-                let remove = linked(thread, &scene.pr.link);
+                let already_linked = linked(thread, &scene.pr.link);
                 MenuItem::new(title)
                     .key(thread.id.to_string())
-                    .checked(remove)
-                    .on_select(scene.on(move |app, tx, key| change(app, tx, key, &target, remove)))
+                    .checked(already_linked)
+                    .disabled(already_linked || scene.pr.is_busy(LINK))
+                    .on_select(scene.on(move |app, tx, key| change(app, tx, key, &target, false)))
             }))
         },
     );
@@ -140,6 +137,7 @@ fn change(app: &mut App, tx: &mut Tx, key: &Key, thread: &ThreadRef, remove: boo
 mod tests {
     use super::*;
     use crate::forge;
+    use t3_store::Thread;
 
     #[test]
     fn same_number_in_another_repository_is_not_linked_here() {

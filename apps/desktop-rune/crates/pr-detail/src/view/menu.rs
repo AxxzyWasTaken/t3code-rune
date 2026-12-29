@@ -30,7 +30,9 @@ pub fn button(scene: &Scene) -> El {
         if !threads.is_empty() {
             menu = menu.label(scene.t("Threads")).items(threads).separator();
         }
-        menu = super::threads::items(scene, menu).separator();
+        if t3_prefs::server::capability(app, &scene.key.environment, "threadPullRequests") {
+            menu = super::threads::items(scene, menu).separator();
+        }
         let refresh = MenuItem::new(scene.t("Refresh"))
             .icon(Icon::RefreshCw)
             .disabled(scene.pr.detail.loading)

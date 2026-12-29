@@ -46,14 +46,17 @@ pub fn all(app: &App) -> Vec<Item> {
     let mut items = Vec::new();
     starting(app, &mut items);
     if let Route::Thread(thread) = &app.route
+        && app.environments.contains_key(&thread.environment)
+        && server::capability(app, &thread.environment, "threadPullRequests")
         && app.get::<Store>().thread(thread).is_some()
     {
-        items.push(command(
+        let target = thread.clone();
+        items.push(act(
             "link-pull-request",
             t(app, "Link pull request to thread", &[]),
             Icon::Link2,
             &["link", "pull request", "pr", "merge request", "mr", "attach", "stack"],
-            "thread.linkPullRequest",
+            move |app, tx| app.emit(tx, t3_core::intent::LinkPullRequest(target.clone())),
         ));
     }
     if let Some(place) = place(app) {
