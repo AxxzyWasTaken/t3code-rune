@@ -27,10 +27,26 @@ pub fn register(app: &mut App) {
     app.on::<Cite>(|app, tx, Cite { target, quote }| {
         let link = quote.link();
         let draft = app.get_mut::<Composer>().draft_mut(target);
-        let (at, end) = draft.edit.range();
-        input::replace(app, tx, target, at..end, &format!("{link} "));
+        let at = insert(draft, &link);
+        input::changed(app, tx, target);
+        tx.animated();
         edit(app, tx, target, &link, quote, at);
     });
+}
+
+fn insert(draft: &mut crate::draft::Draft, link: &str) -> usize {
+    let (at, end) = draft.edit.range();
+    // Code is literal. Keep the code intact and put the editable quote below the draft.
+    let (range, prefix) = if crate::draft::block_at(&draft.edit, at) == rune::Block::Code {
+        let end = draft.edit.text.len();
+        (end..end, "\n")
+    } else {
+        (at..end, "")
+    };
+    let at = range.start + prefix.len();
+    let doc = crate::markdown::parse(&format!("{prefix}{link} "), draft.is_rich());
+    crate::draft::splice(&mut draft.edit, range, doc);
+    at
 }
 
 pub fn press(app: &mut App, tx: &mut Tx, thread: &ThreadRef, source: &str) -> bool {
@@ -172,4 +188,23 @@ pub fn draw(app: &App, thread: &ThreadRef) {
                 .child(field)
                 .child(buttons)
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn citing_from_a_code_block_creates_an_editable_quote_outside_it() {
+        let code = "```\nx\n```";
+        let mut draft = crate::draft::Draft::new(code, Vec::new(), true);
+        draft.edit.set_selection(4, 5);
+        let link = "[Assistant quote](t3-citation://v1/e/t/m?text=two+words&start=0&end=9&prefix=&suffix=)";
+        let at = insert(&mut draft, link);
+        let (range, id) = draft.edit.pills().next().unwrap();
+        assert_eq!((range.start, id), (at, link));
+        assert_eq!(draft.prompt().trim_end(), format!("{code}\n{link}"));
+        draft.edit.undo();
+        assert_eq!(draft.prompt(), code);
+    }
 }
