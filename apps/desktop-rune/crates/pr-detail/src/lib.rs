@@ -4,6 +4,7 @@
 //! panel. It loads when it appears and follows the server while it is open.
 
 mod actions;
+pub mod breakdown;
 mod forge;
 mod handoff;
 mod link;
@@ -31,6 +32,7 @@ pub struct ShowPullRequest {
 
 /// Call it after `t3_pr_code::register`, which learns here how to start a thread.
 pub fn register(app: &mut App) {
+    breakdown::register(app);
     state::register(app);
     app.insert_per_window::<link::Linking>();
     app.on::<ShowCode>(|app, tx, ShowCode { environment, url }| {

@@ -4760,6 +4760,7 @@ dependencies = [
  "t3-files",
  "t3-images",
  "t3-port-forward",
+ "t3-pr-detail",
  "t3-prefs",
  "t3-rpc",
  "t3-settings-appearance",

@@ -167,18 +167,42 @@ pub(crate) fn row_of(app: &App, thread: &ThreadRef, pull: &Pull) -> El {
     let shows_checks = !is_conflicting(detail) && !detail.is_draft;
     let checks = rollup(&detail.checks).filter(|_| shows_checks);
     let checks = checks.map(|it| checks::button(app, &format!("{key}-checks"), it, &detail.checks));
-    if action.is_none() && checks.is_none() && watch.is_none() {
+    let totals = (detail.additions > 0 || detail.deletions > 0).then(|| {
+        let part = |sign: char, value: u64, color| {
+            text(format!("{sign}{}", t3_prefs::tr(app).count(value as i64)))
+                .font(font::TINY.mono())
+                .color(color)
+        };
+        let counts = row()
+            .gap(4.0)
+            .mr(4.0)
+            .child(part('+', detail.additions, c.added))
+            .child(part('-', detail.deletions, c.removed));
+        t3_pr_detail::breakdown::on_changes(
+            counts,
+            format!("{key}-lines"),
+            &thread.environment,
+            pull.at.payload(),
+            t3_pr_detail::breakdown::Lines {
+                additions: detail.additions,
+                deletions: detail.deletions,
+            },
+        )
+    });
+    if action.is_none() && checks.is_none() && watch.is_none() && totals.is_none() {
         return head.key(key);
     }
     let foot = row()
         .key("pull-foot")
         .w_full()
-        .h(20.0)
+        .min_h(20.0)
+        .flex_wrap()
         .pl(36.0)
         .pr(10.0)
         .gap(2.0)
         .items_center()
         .child(text(format!("#{number}")).font(font::SMALL).color(c.text_muted).mr(4.0))
+        .children(totals)
         .children(checks)
         .children(watch)
         .child(rune::el().grow(1.0))
