@@ -180,3 +180,6 @@ pub struct RevealItem {
 pub struct Connected(pub EnvironmentId);
 
 pub struct Disconnected(pub EnvironmentId);
+
+/// The desktop pet can take clicks, including its menu's Quit command.
+pub struct DesktopPetVisible(pub bool);
