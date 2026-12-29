@@ -401,7 +401,7 @@ pub fn close(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
 pub fn power_off(app: &mut App, thread: &ThreadRef) {
     let state = thread_mut(app, thread);
     let Some((host, device)) = state.target.clone() else { return };
-    state.operation += 1;
+    // Powering off this tab must not cancel another tab's pending open.
     let operation = state.operation;
     state.error = None;
     let payload = json!({
@@ -471,6 +471,30 @@ pub fn check_support(app: &mut App, id: &EnvironmentId) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_session_cannot_borrow_the_same_device_id_from_another_host_or_thread() {
+        let mut app = App::default();
+        register(&mut app);
+        let thread = ThreadRef { environment: "studio".into(), thread: "one".into() };
+        let local = ("local".into(), "phone".into());
+        let remote = ("remote".into(), "phone".into());
+        environment_mut(&mut app, &thread.environment).state = ServiceState::read(json!({
+            "sessions":[
+                {"threadId":"one","hostId":"remote","deviceId":"phone","openedAt":"1"},
+                {"threadId":"two","hostId":"local","deviceId":"phone","openedAt":"2"}
+            ],
+            "devices":[
+                {"hostId":"local","id":"phone","name":"Local","platform":"ios"},
+                {"hostId":"remote","id":"phone","name":"Remote","platform":"ios"}
+            ]
+        }))
+        .unwrap();
+        assert!(session_device(&app, &thread, &local).is_none());
+        assert_eq!(session_device(&app, &thread, &remote).unwrap().name, "Remote");
+        environment_mut(&mut app, &thread.environment).state.devices.pop();
+        assert!(session_device(&app, &thread, &remote).is_none());
+    }
 
     #[test]
     fn only_new_sessions_with_a_device_and_no_picker_reveal() {

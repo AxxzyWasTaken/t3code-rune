@@ -69,6 +69,7 @@ pub fn floating(
     thread: &ThreadRef,
     key: &DeviceKey,
 ) -> Option<(El, f32)> {
+    app.environments.get(&thread.environment)?;
     let device = state::active(app, thread).filter(|device| device.is(key))?;
     let screen =
         live::live(app, thread).filter(|live| live.device.is(key)).and_then(|live| live.screen);
@@ -102,7 +103,7 @@ pub fn panel(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, target: Option<&De
         return root
             .child(Empty::new(title).icon(Icon::Smartphone).compact().action(set_up).build(app));
     }
-    if !app.environments.contains_key(&thread.environment) && !environment.loaded {
+    if !app.environments.contains_key(&thread.environment) {
         let message = t(app, "This environment is not connected.", &[]);
         return root.child(Empty::new(message).icon(Icon::Smartphone).compact().build(app));
     }
@@ -113,6 +114,10 @@ pub fn panel(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, target: Option<&De
     let body = match (active, loading) {
         (Some(device), _) => workspace::view(app, cx, thread, device, Some(width)),
         (None, Some(loading)) => loading,
+        (None, None) if target.is_some() => {
+            let message = t(app, "This device is no longer available.", &[]);
+            Empty::new(message).icon(Icon::Smartphone).compact().build(app)
+        }
         (None, None) => list::view(app, thread, environment),
     };
     let body = el().w_full().grow(1.0).min_h(0.0).shrink().child(body.w_full().h_full());

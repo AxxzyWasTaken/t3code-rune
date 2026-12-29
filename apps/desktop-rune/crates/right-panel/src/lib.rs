@@ -120,7 +120,7 @@ pub fn register(app: &mut App) {
         if !showing_device && t3_prefs::client::settings(app).browser_auto_show_floating_preview {
             t3_device::select(app, &opened.thread, opened.device.clone());
             t3_preview::float_device(app, tx, &owner, &opened.thread);
-        } else if tabs(app, &owner).is_none_or(|tabs| tabs.surface(&surface.id()).is_none()) {
+        } else {
             show(app, tx, &owner, surface);
         }
     });
@@ -474,8 +474,9 @@ fn apply(app: &mut App, tx: &mut Tx, thread: &ThreadRef, change: impl FnOnce(&mu
         let source = surface.source().unwrap_or_else(|| thread.clone());
         if surface.is_browser() {
             t3_preview::panel_closed(app, tx, thread, &source);
-        } else if surface.device().is_some()
+        } else if let Some(target) = surface.device()
             && t3_prefs::client::settings(app).browser_auto_show_floating_preview
+            && t3_device::active_key(app, &source).as_ref() == Some(&target.key)
         {
             t3_preview::float_device(app, tx, thread, &source);
         }
