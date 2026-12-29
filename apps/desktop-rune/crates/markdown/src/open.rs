@@ -288,6 +288,7 @@ fn web_items(app: &App, thread: Option<ThreadRef>, key: &str, url: String, menu:
 
 /// Menus and the enlarged diagram, which any message can open.
 pub fn overlay(app: &App, cx: &mut Cx<App>) -> El {
+    crate::preview::draw(app);
     let state = app.get::<State>();
     let mut layer = el().absolute(0.0, 0.0);
     if let Some(open) = &state.menu {

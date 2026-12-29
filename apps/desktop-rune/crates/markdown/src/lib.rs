@@ -15,6 +15,7 @@ mod page;
 mod paths;
 mod picture;
 mod plain;
+mod preview;
 mod references;
 mod state;
 mod style;
@@ -27,6 +28,7 @@ pub use media::{OpenUpload, written_out};
 pub use open::link_menu;
 pub use page::Page;
 pub use plain::{comment_preview, plain_text};
+pub use preview::{IssueInput, PullRequestInput};
 use rune::{Cx, El, Tx};
 use state::State;
 pub use style::code_fill;
@@ -40,8 +42,14 @@ pub fn register(app: &mut App) {
     app.insert(state);
     app.insert_per_window::<PanelRevision>();
     app.on::<OpenPanel>(|app, _, _| PanelRevision::advance(app));
-    app.on::<Connected>(|app, _, _| media::reconnected(app));
+    app.insert(preview::Cache::default());
+    app.insert_per_window::<preview::Hover>();
+    app.on::<Connected>(|app, _, Connected(environment)| {
+        app.get_mut::<preview::Cache>().forget(environment);
+        media::reconnected(app);
+    });
     app.on::<Navigate>(|app, _, Navigate(route)| {
+        preview::clear(app);
         if !route.is_modal() {
             PanelRevision::advance(app);
             app.get::<State>().media.trim();

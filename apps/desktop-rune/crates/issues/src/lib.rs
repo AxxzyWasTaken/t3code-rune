@@ -37,6 +37,13 @@ pub struct IssueChanged {
 
 pub fn register(app: &mut App) {
     state::restore(app);
+    app.insert(t3_markdown::IssueInput(|app, environment, url| {
+        if !t3_prefs::server::capability(app, environment, "issues") {
+            return None;
+        }
+        let reference = detail_state::reference(app, &(environment.clone(), url.into()))?;
+        Some(serde_json::json!(reference))
+    }));
     t3_images::register(app);
     app.fill(Slot::Page("issues"), page::view);
     t3_ui::keep_fresh(app, Route::Page("issues"), state::refresh_quietly);
