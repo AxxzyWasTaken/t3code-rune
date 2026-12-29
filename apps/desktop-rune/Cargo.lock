@@ -4904,6 +4904,7 @@ dependencies = [
  "t3-settings-appearance",
  "t3-settings-connections",
  "t3-settings-tools",
+ "t3-sidebar-row",
  "t3-store",
  "t3-thread-find",
  "t3-timeline-user",

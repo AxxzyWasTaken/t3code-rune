@@ -26,12 +26,16 @@ mod worktree;
 use rune::{Cx, El, Tx, el};
 use t3_core::{App, Slot, ThreadRef};
 
-pub use actions::{settle, snooze, toggle_pinned, toggle_settled, unpin, unpin_confirmed, wake};
+pub use actions::{
+    settle, snooze, toggle_pinned, toggle_settled, unpin, unpin_confirmed, unsettle, wake,
+};
 pub use group::{GroupHeading, NewThread, Section, group_row};
 pub use group_dialog::add as add_to_group;
 pub use menu::can_mark_unread;
+pub use snooze::dismiss_woke;
 pub use snooze::{ask as custom_snooze, choices as snooze_choices};
-pub use status::working_icon;
+pub use snooze_times::{INDEFINITE, wake_label};
+pub use status::{facts, working_icon};
 pub use worktree::delete_thread;
 
 /// Supplied by the sidebar, as bots themselves use the row through appearance settings.
