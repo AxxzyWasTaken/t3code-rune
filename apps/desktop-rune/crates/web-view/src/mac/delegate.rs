@@ -337,7 +337,7 @@ impl Delegate {
         let shown = unsafe { target.request() }.URL().and_then(|url| url.absoluteString());
         let is_page = shown.is_some_and(|url| without_fragment(&url.to_string()) == state.page);
         let stays = address(action).is_some_and(|url| without_fragment(&url) == state.page);
-        allow(!is_page || stays)
+        allow(stays || (!is_page && state.page != "about:srcdoc"))
     }
 
     fn open_window(

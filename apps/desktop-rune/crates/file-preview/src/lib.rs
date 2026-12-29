@@ -20,6 +20,7 @@ mod editor;
 mod explorer;
 mod find;
 mod header;
+mod html;
 mod kind;
 mod large;
 mod load;
@@ -44,6 +45,7 @@ pub struct Editing(pub ThreadRef);
 
 pub fn register(app: &mut App) {
     app.insert(Files::default());
+    app.insert(html::Pages::default());
     app.get_mut::<Files>().explorer = explorer::Explorer::saved(app);
     app.on::<Connected>(|app, tx, Connected(environment)| {
         let files = app.get_mut::<Files>();
@@ -223,9 +225,8 @@ fn body(app: &App, cx: &mut Cx<App>, key: &FileKey, file: &OpenFile) -> El {
 fn rendered(app: &App, cx: &mut Cx<App>, key: &FileKey, file: &OpenFile, text: &TextFile) -> El {
     let scroll = format!("{}:rendered:scroll", key.id());
     let width = 760.0;
-    if let Some(page) = &text.page {
-        let width = cx.layout_size(&scroll).map_or(width, |[wide, _]| (wide - 48.0).min(width));
-        return document(scroll, el().w(width).child(page.draw(app, width, 1.0)));
+    if file.kind == Kind::Html {
+        return html::page(app, cx, key, file, text);
     }
     if let Some(bytes) = text.table.as_ref().filter(|_| file.kind == Kind::Table) {
         let viewer = t3_documents::viewer(app, cx, &key.path, bytes);
@@ -254,6 +255,6 @@ fn rendered(app: &App, cx: &mut Cx<App>, key: &FileKey, file: &OpenFile, text: &
 
 fn document(key: String, page: El) -> El {
     let page = col().w_full().items_center().px(24.0).py(20.0).child(page);
-    let scroll = el().key(key).w_full().grow(1.0).min_h(0.0);
+    let scroll = col().key(key).w_full().grow(1.0).min_h(0.0);
     scroll.scroll(ScrollSpec::default()).child(page)
 }

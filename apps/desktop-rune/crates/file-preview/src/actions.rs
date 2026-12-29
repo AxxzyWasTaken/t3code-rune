@@ -17,6 +17,7 @@ use crate::{attachment, editor, text};
 fn setting(kind: Kind) -> Option<(&'static str, bool)> {
     match kind {
         Kind::Markdown => Some(("t3code.renderMarkdown", false)),
+        Kind::Html => Some(("t3code.renderBrowserFile", true)),
         Kind::Table => Some(("t3code.renderTable", true)),
         Kind::Mermaid => Some(("t3code.renderMermaid", true)),
         _ => None,
@@ -26,9 +27,12 @@ fn setting(kind: Kind) -> Option<(&'static str, bool)> {
 /// Whether the file has a view besides its text.
 fn can_render(file: &OpenFile) -> bool {
     let Content::Text(text) = &file.content else { return false };
+    if file.kind == Kind::Html {
+        return !text.truncated && (text.page.is_some() || t3_web_view::frames_supported());
+    }
     // The start of a table would read as all of it.
     let whole = !(text.truncated && file.kind == Kind::Table);
-    text.page.is_some() || (whole && setting(file.kind).is_some())
+    whole && setting(file.kind).is_some()
 }
 
 /// Whether the file shows as a page, table or drawing rather than as its text. Attachments start
@@ -52,10 +56,15 @@ fn toggle_rendered(app: &mut App, key: &FileKey) {
     let Some(file) = app.get_mut::<Files>().file_mut(key) else { return };
     file.source = key.attachment.is_some() && rendered;
     if let Content::Text(text) = &mut file.content
-        && file.kind == Kind::Table
         && !rendered
     {
-        text.table = Some(text.edit.text.as_bytes().into());
+        match file.kind {
+            Kind::Table => text.table = Some(text.edit.text.as_bytes().into()),
+            Kind::Html if text.saves.is_pending() => {
+                text.page = t3_documents::Html::read(text.edit.text.as_bytes());
+            }
+            _ => {}
+        }
     }
 }
 

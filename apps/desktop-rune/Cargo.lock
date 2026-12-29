@@ -3995,6 +3995,7 @@ dependencies = [
  "t3-store",
  "t3-thread-find",
  "t3-ui",
+ "t3-web-view",
  "tar",
  "ureq",
  "zip",
