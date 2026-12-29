@@ -32,6 +32,8 @@ struct Watching {
     running: Option<Id>,
     timeline: Option<u64>,
     chosen: bool,
+    // Links present on entry belong to the history, even if server config arrives later.
+    initial_pulls: Option<Vec<String>>,
     link: Option<String>,
 }
 
@@ -99,14 +101,20 @@ fn observe(app: &mut App, tx: &mut Tx) {
     let running =
         row.active_run_id.clone().or_else(|| detail?.active_run().map(|it| it.id.clone()));
     let new_turn = running.is_some() && running != watch.running;
-    let chosen = !new_turn && watch.chosen;
+    let existing = tabs(app, &owner);
+    let open = existing.is_some_and(|tabs| tabs.open);
+    // A selection can predate the first snapshot, or be restored on returning to this chat.
+    let chosen = (watch.chosen && (!new_turn || open || watch.initial_pulls.is_none()))
+        || (open
+            && (watch.initial_pulls.is_none()
+                || crate::has_focus(app)
+                || tx.focus_within(t3_prefs::keys::RIGHT_PANEL)));
     let link = row
         .linked_pull_request
         .as_ref()
         .or(row.branch_pull_request.as_ref())
         .map(|pr| pr.url.clone());
     let enabled = watch.enabled && client::settings(app).proactive_panels_enabled;
-    let existing = tabs(app, &owner);
     let previous = watch.link.as_ref();
     let follow = previous.is_some()
         && link.is_some()
@@ -124,12 +132,14 @@ fn observe(app: &mut App, tx: &mut Tx) {
             url: url.clone(),
         });
     }
+    let mut pulls: Vec<_> = row.shown_pull_requests().map(|pr| pr.url.clone()).collect();
+    if pulls.is_empty() {
+        pulls.extend(link.clone());
+    }
+    pulls.sort();
+    let initial = watch.initial_pulls.is_none();
+    let historical = watch.initial_pulls.as_ref().is_none_or(|old| old == &pulls);
     if enabled && let Some(next) = &mut next {
-        let mut pulls: Vec<_> = row.shown_pull_requests().map(|pr| pr.url.clone()).collect();
-        if pulls.is_empty() {
-            pulls.extend(link.clone());
-        }
-        pulls.sort();
         let mut agents = BTreeSet::new();
         let mut active = BTreeSet::new();
         if !subagents::is_empty(app, &owner) || detail.is_some_and(|d| !d.subagents.is_empty()) {
@@ -143,7 +153,7 @@ fn observe(app: &mut App, tx: &mut Tx) {
         let busy = !active.is_empty()
             || row.running_subagent_count.unwrap_or_default() > 0
             || row.pending_background_tasks.iter().any(|task| task.kind == TaskKind::Subagent);
-        if detail.is_some() && (busy || pulls.is_empty()) {
+        if detail.is_some() && !active.is_empty() {
             let yields = next.active().and_then(Surface::child).is_none_or(|child| {
                 app.window().is_some()
                     || t3_popout::is_open(app, &child)
@@ -151,7 +161,7 @@ fn observe(app: &mut App, tx: &mut Tx) {
             });
             next.offer_agents(agents, &active, chosen, yields);
         }
-        if !busy && !pulls.is_empty() && server::is_loaded(app, &owner.environment) {
+        if !busy && !pulls.is_empty() && !historical && server::is_loaded(app, &owner.environment) {
             let surface = match &link {
                 Some(url) if pulls.len() == 1 => Surface::PullRequest {
                     environment: owner.environment.to_string(),
@@ -159,7 +169,7 @@ fn observe(app: &mut App, tx: &mut Tx) {
                 },
                 _ => Surface::LinkedItems,
             };
-            next.offer_pulls(pulls, surface, chosen || follow);
+            next.offer_pulls(pulls.clone(), surface, chosen || follow);
         } else if !busy
             && pulls.is_empty()
             && running.is_none()
@@ -168,7 +178,7 @@ fn observe(app: &mut App, tx: &mut Tx) {
             && run.status == Status::Completed
             && row.latest_run_id.as_ref() == Some(&run.id)
             && row.status == Status::Completed
-            && watch.running.as_ref().is_none_or(|id| id == &run.id)
+            && watch.running.as_ref() == Some(&run.id)
             && next.offers.diff.as_ref() != Some(&run.id)
             && (chosen || substantial(detail, &run.id, t3_branch::is_git_repo(app, &owner)))
         {
@@ -177,8 +187,13 @@ fn observe(app: &mut App, tx: &mut Tx) {
     }
     let timeline = detail.map(ThreadDetail::timeline_revision);
     let watch = app.get_mut::<Watching>();
-    if running.is_some() {
+    if !enabled {
+        watch.running = None;
+    } else if running.is_some() {
         watch.running = running;
+    }
+    if initial || !enabled {
+        watch.initial_pulls = Some(pulls);
     }
     watch.timeline = timeline;
     watch.chosen = chosen;
@@ -204,11 +219,11 @@ impl Tabs {
         yields: bool,
     ) {
         let seen = &mut self.offers.agents;
-        if ids.is_subset(seen) {
+        if active.is_subset(seen) {
             return;
         }
         // A later, newly active child can bring back a closed panel mid-turn.
-        let reopen = !self.open && !seen.is_empty() && !active.is_subset(seen);
+        let reopen = !self.open && !seen.is_empty();
         seen.extend(ids);
         if (chosen && !reopen) || (self.open && self.surfaces.contains(&Surface::Subagents)) {
             return;
@@ -310,6 +325,74 @@ mod tests {
         assert!(!crate::is_open(&app, &owner));
         t3_prefs::flush(&app);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_panel_picked_before_the_first_snapshot_keeps_its_place() {
+        let mut app = App::default();
+        let dir = std::env::temp_dir().join(format!("offers-{}", t3_store::new_id()));
+        t3_prefs::register_in(&mut app, &dir);
+        t3_store::register(&mut app);
+        crate::register(&mut app);
+        let owner = t3_store::fixtures::fill(&mut app).long;
+        app.route = Route::Thread(owner.clone());
+        let tx = &mut Tx::default();
+        client::update(&mut app, tx, |s| s.proactive_panels_enabled = true);
+        let watch = app.get_mut::<Watching>();
+        watch.owner = Some(owner.clone());
+        watch.enabled = true;
+        crate::update(&mut app, tx, &owner, |tabs| tabs.show(Surface::Files));
+        observe(&mut app, tx);
+        assert!(tabs(&app, &owner).unwrap().is_showing(&Surface::Files));
+        app.emit(tx, ShellChanged(owner.environment.clone()));
+        assert!(tabs(&app, &owner).unwrap().is_showing(&Surface::Files));
+        t3_prefs::flush(&app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn recording_a_declined_offer_does_not_refocus_the_launcher() {
+        let size = (1100.0, 700.0);
+        let scene =
+            rune::App::new(rune::AppSpec::new("Panel", size, App::default, |_: &App, _| {
+                rune::row()
+                    .child(el().key("editor").w(300.0).h(80.0).focusable(true))
+                    .child(el().key(crate::add::LAUNCHER).w(300.0).h(80.0).focusable(true))
+            }));
+        let mut rt = scene.headless_runtime(size, rune::Env::default());
+        let dir = std::env::temp_dir().join(format!("offers-{}", t3_store::new_id()));
+        let app = &mut rt.state;
+        t3_prefs::register_in(app, &dir);
+        t3_store::register(app);
+        crate::register(app);
+        let owner = t3_store::fixtures::fill(app).long;
+        app.route = Route::Thread(owner.clone());
+        rt.update(|app, tx| {
+            client::update(app, tx, |s| s.proactive_panels_enabled = true);
+            let watch = app.get_mut::<Watching>();
+            watch.owner = Some(owner.clone());
+            watch.enabled = true;
+            crate::update(app, tx, &owner, Tabs::toggle);
+        });
+        rt.frame(0.016);
+        rt.update(|_, tx| tx.focus("editor", false));
+        rt.frame(0.016);
+        rt.update(|app, tx| {
+            assert!(tx.focus_within("editor"));
+            observe(app, tx);
+        });
+        rt.frame(0.016);
+        rt.update(|_, tx| assert!(tx.focus_within("editor")));
+        assert!(!tabs(&rt.state, &owner).unwrap().offers.agents.is_empty());
+        t3_prefs::flush(&rt.state);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn past_subagents_are_not_a_new_offer() {
+        let mut tabs = Tabs::default();
+        tabs.offer_agents(BTreeSet::from(["done".into()]), &BTreeSet::new(), false, true);
+        assert!(!tabs.open);
     }
 
     #[test]

@@ -382,7 +382,8 @@ fn apply(app: &mut App, tx: &mut Tx, thread: &ThreadRef, change: impl FnOnce(&mu
     if let Some(active) = after.active.as_ref().filter(|_| after.active != before.active) {
         tx.scroll_into_view_in(tabs::STRIP, tabs::tab_key(active));
     }
-    let empty = after.open && after.active().is_none();
+    let empty =
+        after.open && after.active().is_none() && (!before.open || before.active().is_some());
     // The tab is still there, so its page can stay on screen over the chat.
     let closed_on = before.active().filter(|active| {
         before.open && !after.open && after.surfaces.contains(active) && active.is_browser()
