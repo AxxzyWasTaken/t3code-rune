@@ -2,7 +2,7 @@
 
 use rune::{TextEdit, Tx};
 use t3_core::intent::Navigate;
-use t3_core::{App, Route, RpcError, ThreadRef};
+use t3_core::{App, ChatPane, Route, RpcError, ThreadRef};
 use t3_prefs::{client, server, t, t_in};
 use t3_sidebar_row::{toggle_pinned, toggle_settled};
 use t3_store::{Project, Store, Thread, ThreadGroup, Timestamp, new_id};
@@ -26,7 +26,12 @@ pub fn register(app: &mut App) {
         if tx.key_repeat() || t3_ui::any_open(app) {
             return;
         }
-        let Some(reference) = t3_core::ChatPane::focused(tx).thread(app).cloned() else { return };
+        // A page can embed a bot chat that reads incoming updates automatically.
+        let open = match ChatPane::focused(tx) {
+            ChatPane::Main => current(app),
+            ChatPane::Side => ChatPane::Side.thread(app),
+        };
+        let Some(reference) = open.cloned() else { return };
         let Some(thread) = app.get::<Store>().thread(&reference) else { return };
         if !t3_sidebar_row::can_mark_unread(thread) {
             return;
