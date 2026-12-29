@@ -3,7 +3,9 @@
 use rune::{Cx, El, Key, KeyEvent, Tx, col, row, text};
 use serde::Deserialize;
 use serde_json::json;
-use t3_core::intent::{Disconnected, DriftShortcutTaken, ModalChanged};
+use t3_core::intent::{
+    Connected, Disconnected, DriftShortcutTaken, ModalChanged, RecordingDriftShortcut,
+};
 use t3_core::{App, EnvironmentId, Route, Slot};
 use t3_prefs::types::KeyShortcut;
 use t3_prefs::{client, keys, server, t};
@@ -49,16 +51,18 @@ pub fn register(app: &mut App) {
     app.insert(Drift::default());
     // Pressing the shortcut being recorded must not run it.
     keys::suspend(app, |app, tx| app.get::<Drift>().recording && tx.focus_within(RECORDER));
-    app.on::<ModalChanged>(|app, _, ModalChanged(route)| {
+    app.on::<ModalChanged>(|app, tx, ModalChanged(route)| {
+        set_recording(app, tx, false);
         *app.get_mut::<Drift>() = Drift::default();
         if *route == Some(PAGE) {
-            follow(app);
+            follow(app, tx);
         }
     });
-    app.on::<server::ServerConfigChanged>(|app, _, _| follow(app));
-    app.on::<server::ServerSettingsChanged>(|app, _, _| follow(app));
-    app.on::<keys::KeybindingsChanged>(|app, _, _| follow(app));
-    app.on::<Disconnected>(|app, _, _| follow(app));
+    app.on::<server::ServerConfigChanged>(|app, tx, _| follow(app, tx));
+    app.on::<server::ServerSettingsChanged>(|app, tx, _| follow(app, tx));
+    app.on::<keys::KeybindingsChanged>(|app, tx, _| follow(app, tx));
+    app.on::<Connected>(|app, tx, _| follow(app, tx));
+    app.on::<Disconnected>(|app, tx, _| follow(app, tx));
     app.command("drift-check-computer-use", |app, _| {
         if let Some(here) = app.get::<Drift>().home.clone() {
             check(app, &here);
@@ -66,7 +70,7 @@ pub fn register(app: &mut App) {
     });
 }
 
-fn follow(app: &mut App) {
+fn follow(app: &mut App, tx: &mut Tx) {
     #[derive(Deserialize)]
     struct State {
         recent: Vec<Request>,
@@ -78,8 +82,12 @@ fn follow(app: &mut App) {
     if home == app.get::<Drift>().home {
         return;
     }
+    set_recording(app, tx, false);
     *app.get_mut::<Drift>() = Drift { home: home.clone(), ..Drift::default() };
-    let Some(here) = home else { return };
+    let Some(here) = home else {
+        app.close_modal(tx);
+        return;
+    };
     check(app, &here);
     let from = here.clone();
     let on = move |app: &mut App, tx: &mut Tx, event: StreamEvent| {
@@ -164,15 +172,22 @@ pub(super) fn stored(chord: &KeyEvent, tx: &Tx) -> Option<KeyShortcut> {
     Some(shortcut)
 }
 
+fn set_recording(app: &mut App, tx: &mut Tx, on: bool) {
+    if app.get::<Drift>().recording != on {
+        app.get_mut::<Drift>().recording = on;
+        app.emit(tx, RecordingDriftShortcut(on));
+    }
+}
+
 fn record(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
     if !app.get::<Drift>().recording || matches!(event.key, Key::Tab) {
         return false;
     }
     if matches!(event.key, Key::Escape) {
-        app.get_mut::<Drift>().recording = false;
+        set_recording(app, tx, false);
     } else if let Some(shortcut) = stored(event, tx) {
-        app.get_mut::<Drift>().recording = false;
         client::update(app, tx, |settings| settings.drift_shortcut = shortcut);
+        set_recording(app, tx, false);
     }
     tx.animated();
     true
@@ -193,14 +208,14 @@ fn shortcut(app: &App) -> El {
         .size(ButtonSize::Sm)
         .tooltip(t(app, "Change Drift's shortcut", &[]))
         .on_press(|app, tx| {
-            app.get_mut::<Drift>().recording = true;
+            set_recording(app, tx, true);
             tx.focus(RECORDER, false);
             tx.animated();
         })
         .build(app)
         .on_key(record)
         .on_focus_lost(|app: &mut App, tx: &mut Tx| {
-            app.get_mut::<Drift>().recording = false;
+            set_recording(app, tx, false);
             tx.animated();
         });
     let conflict = app.try_get::<DriftShortcutTaken>().is_some_and(|taken| taken.0);
@@ -281,10 +296,11 @@ mod tests {
             recent: vec![Request { said: "private".into(), reply: None, status: "working".into() }],
             ..Drift::default()
         });
-        follow(&mut app);
+        follow(&mut app, &mut Tx::default());
         let state = app.get::<Drift>();
         assert!(state.home.is_none() && state.live.is_none());
         assert!(state.computer_use.is_none() && state.recent.is_empty());
         assert!(!crate::index::has_section(&app, "drift"));
+        assert!(!app.shows(&PAGE));
     }
 }

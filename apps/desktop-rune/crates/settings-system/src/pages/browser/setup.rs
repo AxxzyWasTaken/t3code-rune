@@ -262,6 +262,9 @@ fn read_browsers(app: &mut App) {
 fn read_mac(app: &mut App) {
     let Some(setup) = computer(app) else { return };
     let asked = setup.chosen.clone();
+    if !server::has_computer_use(app, &asked) {
+        return;
+    }
     app.call(&asked.clone(), "computerUse.status", json!({}), move |app, _, answer| {
         let answer = answer.map_err(|error| words::why(app, &error));
         let state = answer.and_then(|it| Mac::deserialize(it).map_err(|error| error.to_string()));

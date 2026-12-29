@@ -14,7 +14,9 @@ use std::time::{Duration, Instant};
 use rune::{Shortcut, ShortcutError, ShortcutId, Tx};
 use serde::Deserialize;
 use serde_json::json;
-use t3_core::intent::{Connected, Disconnected, DriftShortcutTaken, Navigate};
+use t3_core::intent::{
+    Connected, Disconnected, DriftShortcutTaken, Navigate, RecordingDriftShortcut,
+};
 use t3_core::{App, EnvironmentId, Route, RpcError, StreamEvent, Subscription};
 use t3_prefs::client::{self, ClientSettingsChanged};
 use t3_prefs::server::{self, ServerConfigChanged};
@@ -85,6 +87,8 @@ struct Drift {
     /// The shortcut asked for, and the registration once the system gave it.
     wanted: Option<Shortcut>,
     held: Option<ShortcutId>,
+    registering: bool,
+    recording_shortcut: bool,
     pressed: Option<Instant>,
     agent: Agent,
     following: Option<(EnvironmentId, Option<Subscription>)>,
@@ -105,6 +109,10 @@ impl Drift {
 pub fn register(app: &mut App) {
     app.insert(Drift::default());
     app.insert(DriftShortcutTaken(false));
+    app.on::<RecordingDriftShortcut>(|app, tx, event| {
+        app.get_mut::<Drift>().recording_shortcut = event.0;
+        follow(app, tx);
+    });
     app.on::<ClientSettingsChanged>(|app, tx, _| follow(app, tx));
     app.on::<server::ServerSettingsChanged>(|app, tx, _| follow(app, tx));
     app.on::<t3_prefs::keys::KeybindingsChanged>(|app, tx, _| follow(app, tx));
@@ -131,19 +139,26 @@ fn follow(app: &mut App, tx: &mut Tx) {
     let settings = client::settings(app);
     let home = server::primary_environment(app)
         .filter(|home| settings.drift_enabled && server::has_computer_use(app, home));
-    let shortcut = home.as_ref().and_then(|_| accelerator(&settings.drift_shortcut));
+    let shortcut = home
+        .as_ref()
+        .filter(|_| !app.get::<Drift>().recording_shortcut)
+        .and_then(|_| accelerator(&settings.drift_shortcut));
     hold(app, shortcut);
 
     let drift = app.get::<Drift>();
-    if drift.following.as_ref().map(|(followed, _)| followed) == home.as_ref() {
+    let moved = drift.session.as_ref().is_some_and(|it| Some(&it.environment) != home.as_ref());
+    if !moved && drift.following.as_ref().map(|(followed, _)| followed) == home.as_ref() {
         return;
     }
-    let moved = drift.session.as_ref().is_some_and(|it| Some(&it.environment) != home.as_ref());
     if moved {
         turn_off(app, tx);
     }
     let stream = home.as_ref().and_then(|home| {
-        app.subscribe(home, "drift.subscribe", json!({}), |app, tx, event| {
+        let from = home.clone();
+        app.subscribe(home, "drift.subscribe", json!({}), move |app, tx, event| {
+            if app.get::<Drift>().following.as_ref().map(|(id, _)| id) != Some(&from) {
+                return;
+            }
             let StreamEvent::Values(mut values) = event else { return };
             let agent = values.pop().and_then(|value| serde_json::from_value(value).ok());
             if let Some(agent) = agent {
@@ -184,26 +199,47 @@ fn hold(app: &mut App, shortcut: Option<Shortcut>) {
         _ = handle.unregister_shortcut(held);
     }
     drift.wanted = shortcut.clone();
+    let pending = drift.registering;
     app.get_mut::<DriftShortcutTaken>().0 = false;
+    // Only one registration may be in flight. Otherwise a rapid A, B, A change
+    // can report a conflict with our own registration of A.
+    if pending {
+        return;
+    }
     let Some(shortcut) = shortcut else { return };
+    app.get_mut::<Drift>().registering = true;
     // On Wayland the person is asked first, which can take minutes.
     std::thread::spawn(move || {
-        let result = handle.register_shortcut_named(shortcut.clone(), "drift", "Drift", pressed);
-        let updates = handle.clone();
-        updates.update(move |app: &mut App, tx| {
-            let drift = app.get_mut::<Drift>();
-            match result {
-                Ok(id) if drift.wanted.as_ref() == Some(&shortcut) => drift.held = Some(id),
-                // Changed again while the system was deciding.
-                Ok(id) => _ = handle.unregister_shortcut(id),
-                Err(ShortcutError::Conflict) if drift.wanted.as_ref() == Some(&shortcut) => {
-                    app.get_mut::<DriftShortcutTaken>().0 = true;
-                    tx.animated();
+        let chord = shortcut.clone();
+        let result =
+            handle.register_shortcut_named(shortcut.clone(), "drift", "Drift", move |app, tx| {
+                let drift = app.get::<Drift>();
+                if drift.held.is_some() && drift.wanted.as_ref() == Some(&chord) {
+                    pressed(app, tx);
                 }
-                Err(_) => {}
-            }
-        });
+            });
+        handle.update(move |app: &mut App, tx| registered(app, tx, shortcut, result));
     });
+}
+
+fn registered(
+    app: &mut App,
+    tx: &mut Tx,
+    shortcut: Shortcut,
+    result: Result<ShortcutId, ShortcutError>,
+) {
+    let drift = app.get_mut::<Drift>();
+    drift.registering = false;
+    if drift.wanted.as_ref() != Some(&shortcut) {
+        let latest = drift.wanted.take();
+        if let (Ok(id), Some(handle)) = (result, &app.handle) {
+            _ = handle.unregister_shortcut(id);
+        }
+        return hold(app, latest);
+    }
+    drift.held = result.as_ref().ok().copied();
+    app.get_mut::<DriftShortcutTaken>().0 = matches!(result, Err(ShortcutError::Conflict));
+    tx.animated();
 }
 
 fn pressed(app: &mut App, tx: &mut Tx) {
@@ -221,7 +257,9 @@ fn turn_off(app: &mut App, tx: &mut Tx) {
     if let Some(microphone) = session.microphone {
         microphone.finish();
     }
-    app.call(&session.environment, "drift.end", json!({}), |_, _, _| {});
+    if server::has_computer_use(app, &session.environment) {
+        app.call(&session.environment, "drift.end", json!({}), |_, _, _| {});
+    }
     show(app, tx);
 }
 
@@ -261,7 +299,11 @@ fn model(app: &App, home: &EnvironmentId) -> Option<ModelSelection> {
 }
 
 fn turn_on(app: &mut App, tx: &mut Tx) {
-    let Some(home) = server::primary_environment(app) else { return };
+    let Some(home) = server::primary_environment(app)
+        .filter(|home| client::settings(app).drift_enabled && server::has_computer_use(app, home))
+    else {
+        return;
+    };
     let Some(model) = model(app, &home) else {
         let message = t(app, "Choose a model for Drift in Settings", &[]);
         return fail(app, tx, message);
@@ -297,7 +339,10 @@ fn turn_on(app: &mut App, tx: &mut Tx) {
                 session.ready = true;
                 say(app, id);
             }
-            Err(why) => fail(app, tx, reason(&why)),
+            Err(why) => {
+                app.get_mut::<Drift>().session = None;
+                fail(app, tx, reason(&why));
+            }
         }
     });
     let microphone = voice::open(app, id);
@@ -438,6 +483,24 @@ pub fn set_fixture(app: &mut App, look: &str, text: &str, screen: serde_json::Va
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_conflict_for_the_current_shortcut_warns() {
+        let mut app = App::default();
+        register(&mut app);
+        let tx = &mut Tx::default();
+        let chord: Shortcut = "ctrl+space".parse().unwrap();
+        app.get_mut::<Drift>().wanted = Some(chord.clone());
+        registered(&mut app, tx, chord.clone(), Err(ShortcutError::PermissionDenied));
+        assert!(!shortcut_taken(&app));
+        registered(&mut app, tx, chord.clone(), Err(ShortcutError::Conflict));
+        assert!(shortcut_taken(&app));
+        registered(&mut app, tx, chord.clone(), Ok(ShortcutId(1)));
+        assert!(!shortcut_taken(&app));
+        app.get_mut::<Drift>().wanted = None;
+        registered(&mut app, tx, chord, Err(ShortcutError::Conflict));
+        assert!(!shortcut_taken(&app));
+    }
 
     #[test]
     fn saved_shortcuts_are_ones_the_system_can_hold() {
