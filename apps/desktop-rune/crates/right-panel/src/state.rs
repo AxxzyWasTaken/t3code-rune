@@ -178,12 +178,14 @@ pub struct Tabs {
     pub surfaces: Vec<Surface>,
     pub preview: Option<String>,
     pub device_title: Option<String>,
+    #[serde(skip_serializing_if = "crate::proactive::Offers::is_empty")]
+    pub offers: crate::proactive::Offers,
 }
 
 impl Tabs {
     /// Nothing worth remembering.
     pub fn is_blank(&self) -> bool {
-        !self.open && self.surfaces.is_empty()
+        !self.open && self.surfaces.is_empty() && self.offers.is_empty()
     }
 
     pub fn active(&self) -> Option<&Surface> {
@@ -332,6 +334,7 @@ mod tests {
             maximized: false,
             preview: None,
             device_title: None,
+            offers: Default::default(),
             active: Some(active.into()),
             surfaces: vec![Surface::Diff, Surface::Files, file("a"), Surface::Terminal],
         }

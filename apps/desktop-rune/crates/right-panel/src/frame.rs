@@ -181,6 +181,7 @@ pub fn docked(app: &App, cx: &mut Cx<App>) -> El {
     // conversation's text again on every frame.
     let place = el()
         .key(format!("right-panel-{owner}"))
+        .child(crate::proactive::watch(app, &thread, room.window > SHEET_BELOW))
         .h_full()
         .frame_motion(Anim::INSTANT)
         .transition(Transition::none());

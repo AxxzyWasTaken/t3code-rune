@@ -6,6 +6,7 @@ mod drag;
 mod frame;
 mod linked;
 mod page_notes;
+mod proactive;
 mod reopen;
 mod state;
 mod subagents;
@@ -28,7 +29,7 @@ const WIDTH: &str = "rightPanel.width";
 const SPLIT_WIDTH: &str = "rightPanel.splitWidth";
 
 struct RightPanel {
-    /// By `environment:thread`. Threads without tabs or an open panel are left out.
+    /// By `environment:thread`. Includes closed panels with previous automatic offers.
     threads: HashMap<String, Tabs>,
     /// As the person left it; a narrow window shows less without changing it.
     width: f32,
@@ -64,6 +65,7 @@ pub fn register(app: &mut App) {
     app.insert_per_window::<Shown>();
     reopen::register(app);
     page_notes::register(app);
+    proactive::register(app);
     app.fill(Slot::RightPanel, frame::docked);
     app.fill(Slot::Overlay("right-panel"), frame::sheet);
     app.on::<OpenPanel>(|app, tx, open| {
@@ -347,8 +349,9 @@ fn toggle_surface(app: &mut App, tx: &mut Tx, surface: Surface) {
     }
 }
 
-/// Every change to a thread's tabs goes through here, so it is saved and seen.
+/// Explicit panel choices take precedence over automatic changes for the rest of the turn.
 fn update(app: &mut App, tx: &mut Tx, thread: &ThreadRef, change: impl FnOnce(&mut Tabs)) {
+    proactive::chose(app, thread);
     let toggled = apply(app, tx, thread, change);
     // The halves of a split view share one panel. Closed, it must not uncover another.
     if let Some(other) = other_half(app, thread).filter(|_| toggled) {

@@ -70,6 +70,12 @@ impl Branches {
     }
 }
 
+/// What the branch toolbar has learned about this checkout. Unknown until status arrives.
+pub fn is_git_repo(app: &App, thread: &ThreadRef) -> Option<bool> {
+    let (_, cwd) = project_folder(app, thread)?;
+    checkout::is_repo(app, &thread.environment, cwd)
+}
+
 /// A project's folder has its repository now, so what was known of it is out of date.
 pub fn cloned(app: &mut App, environment: &EnvironmentId, project: &t3_store::Id) {
     let project = app.get::<t3_store::Store>().project(environment, project);
