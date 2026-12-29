@@ -6,6 +6,7 @@ mod drag;
 mod frame;
 mod linked;
 mod page_notes;
+mod proactive;
 mod reopen;
 mod state;
 mod subagents;
@@ -28,7 +29,7 @@ const WIDTH: &str = "rightPanel.width";
 const SPLIT_WIDTH: &str = "rightPanel.splitWidth";
 
 struct RightPanel {
-    /// By `environment:thread`. Threads without tabs or an open panel are left out.
+    /// By `environment:thread`. Includes closed panels with previous automatic offers.
     threads: HashMap<String, Tabs>,
 }
 
@@ -59,6 +60,7 @@ pub fn register(app: &mut App) {
     app.insert_per_window::<Shown>();
     reopen::register(app);
     page_notes::register(app);
+    proactive::register(app);
     app.fill(Slot::RightPanel, frame::docked);
     app.fill(Slot::Overlay("right-panel"), frame::sheet);
     app.on::<OpenPanel>(|app, tx, open| {
@@ -342,8 +344,9 @@ fn toggle_surface(app: &mut App, tx: &mut Tx, surface: Surface) {
     }
 }
 
-/// Every change to a thread's tabs goes through here, so it is saved and seen.
+/// Explicit panel choices take precedence over automatic changes for the rest of the turn.
 fn update(app: &mut App, tx: &mut Tx, thread: &ThreadRef, change: impl FnOnce(&mut Tabs)) {
+    proactive::chose(app, thread);
     let toggled = apply(app, tx, thread, change);
     // The halves of a split view share one panel. Closed, it must not uncover another.
     if let Some(other) = other_half(app, thread).filter(|_| toggled) {
@@ -377,7 +380,8 @@ fn apply(app: &mut App, tx: &mut Tx, thread: &ThreadRef, change: impl FnOnce(&mu
     if let Some(active) = after.active.as_ref().filter(|_| after.active != before.active) {
         tx.scroll_into_view_in(tabs::STRIP, tabs::tab_key(active));
     }
-    let empty = after.open && after.active().is_none();
+    let empty =
+        after.open && after.active().is_none() && (!before.open || before.active().is_some());
     // The tab is still there, so its page can stay on screen over the chat.
     let closed_on = before.active().filter(|active| {
         before.open && !after.open && after.surfaces.contains(active) && active.is_browser()

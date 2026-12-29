@@ -76,6 +76,14 @@ pub fn register(app: &mut App) {
     app.on::<ClientSettingsChanged>(|app, _, _| for_open_panels(app, load::ensure));
 }
 
+/// An automatic opening starts at the preferred scope, even after inspecting a particular turn.
+pub fn select_default_scope(app: &mut App, thread: &ThreadRef) {
+    load::open(app, thread);
+    let panel = app.get_mut::<Diffs>().panel_mut(thread);
+    panel.scope = None;
+    panel.reveal = None;
+}
+
 fn for_open_panels(app: &mut App, run: impl Fn(&mut App, &ThreadRef)) {
     let threads: Vec<_> = app.get::<Diffs>().on_screen().cloned().collect();
     for thread in &threads {
