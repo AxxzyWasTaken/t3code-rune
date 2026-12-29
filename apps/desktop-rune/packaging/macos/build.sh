@@ -18,6 +18,11 @@ install -m 755 "$BINARY" "$APP/Contents/MacOS/t3code"
 # A copy with its own DATA_HOME gets no package type: the published app would drop that setting, so
 # this one never replaces itself with it.
 stage_resources "$APP/Contents/Resources" "$([[ -n ${DATA_HOME:-} ]] || echo mac)"
+# SpeechAnalyzer was introduced in the macOS 26 SDK. Sign the helper with the other resources.
+if [[ $(xcrun --sdk macosx --show-sdk-version | cut -d. -f1) -ge 26 ]]; then
+  xcrun swiftc -parse-as-library -O -target "${MAC_ARCH}-apple-macosx13.0" \
+    "$HERE/AppleSpeech.swift" -o "$APP/Contents/Resources/t3-apple-speech"
+fi
 sed "s/@VERSION@/$VERSION/" "$HERE/Info.plist" > "$APP/Contents/Info.plist"
 if [[ -n ${DATA_HOME:-} ]]; then
   [[ $DATA_HOME == /* ]] || { echo "DATA_HOME must be absolute" >&2; exit 1; }

@@ -108,9 +108,9 @@ pub fn open(
     provider: &'static str,
 ) {
     let active = match purpose {
-        Purpose::Dictation => consent::choice(app)
-            .flatten()
-            .is_some_and(|to| to.provider() == Some(provider) && *to.environment() == *environment),
+        Purpose::Dictation => consent::choice(app).flatten().is_some_and(|to| {
+            to.provider() == Some(provider) && to.environment() == Some(&*environment)
+        }),
         Purpose::ReadAloud => {
             let now = &client::settings(app).read_aloud;
             now.provider.as_str() == provider

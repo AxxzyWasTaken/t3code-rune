@@ -11,6 +11,7 @@ const RAW_AUDIO: &str = "t3code:voice-raw-audio:v1";
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Destination {
+    Device,
     Environment {
         environment_id: String,
     },
@@ -24,17 +25,18 @@ pub enum Destination {
 }
 
 impl Destination {
-    pub fn environment(&self) -> &str {
+    pub fn environment(&self) -> Option<&str> {
         match self {
+            Self::Device => None,
             Self::Environment { environment_id } | Self::Cloud { environment_id, .. } => {
-                environment_id
+                Some(environment_id)
             }
         }
     }
 
     pub fn provider(&self) -> Option<&str> {
         match self {
-            Self::Environment { .. } => None,
+            Self::Device | Self::Environment { .. } => None,
             Self::Cloud { provider, .. } => Some(provider),
         }
     }

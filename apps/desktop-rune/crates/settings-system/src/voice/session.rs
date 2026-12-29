@@ -91,7 +91,10 @@ pub fn start(app: &mut App, tx: &mut Tx, target: Target) {
         submit: None,
     });
     match destination {
-        None => open_microphone(app, id),
+        Some(Destination::Device) if apple_locales(app).is_empty() => {
+            fail(app, id, "Apple Speech is not available on this Mac.");
+        }
+        None | Some(Destination::Device) => open_microphone(app, id),
         Some(Destination::Cloud { provider, model, environment_id }) => {
             if provider == "openrouter" && model.is_none() {
                 return fail(app, id, "Choose an OpenRouter model in Settings → Voice.");
@@ -391,19 +394,32 @@ fn transcribe(app: &mut App, id: u64) {
     let Some(destination) = session.destination.clone() else {
         return;
     };
-    let environment = destination.environment().to_owned();
+    let (environment, path, timeout) =
+        match destination {
+            Destination::Device => {
+                session.options.speech_translate_to_english = false;
+                let samples = session.samples.clone();
+                let language = session.options.speech_language.clone();
+                return transcribe_device(app, samples, &language, move |app, tx, result| {
+                    match result {
+                        Ok(text) => finish(app, tx, id, text),
+                        Err(why) => fail(app, id, why),
+                    }
+                });
+            }
+            Destination::Environment { environment_id } => {
+                (environment_id, "/api/voice/transcribe".to_owned(), LONG)
+            }
+            Destination::Cloud { environment_id, provider, model } => {
+                let model = model.as_ref().map(|model| format!("?model={}", http::encode(model)));
+                let model = model.unwrap_or_default();
+                let path = format!("/api/voice/cloud/{provider}/transcribe{model}");
+                (environment_id, path, Duration::from_secs(130))
+            }
+        };
     let half = server::capability(app, &environment, "voicePcm16");
     let session = current(app, id).expect("checked above");
     let body = Body::Bytes(speech::upload(&session.samples, &session.options, half));
-    let (path, timeout) = match &destination {
-        Destination::Environment { .. } => ("/api/voice/transcribe".to_owned(), LONG),
-        Destination::Cloud { provider, model, .. } => {
-            let model = model.as_ref().map(|model| format!("?model={}", http::encode(model)));
-            let model = model.unwrap_or_default();
-            let path = format!("/api/voice/cloud/{provider}/transcribe{model}");
-            (path, Duration::from_secs(130))
-        }
-    };
     http::call(
         app,
         &environment,
