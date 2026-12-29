@@ -364,6 +364,16 @@ fn tab_bar(scene: &Scene, shown: Tab) -> El {
 
 /// Markdown someone wrote, no wider than is comfortable to read.
 pub fn prose(scene: &Scene, cx: &mut Cx<App>, key: &str, body: &str) -> El {
+    prose_with_tasks(scene, cx, key, body, None)
+}
+
+fn prose_with_tasks(
+    scene: &Scene,
+    cx: &mut Cx<App>,
+    key: &str,
+    body: &str,
+    tasks: Option<t3_markdown::TaskChange>,
+) -> El {
     let thread = crate::handoff::beside(scene.app, scene.key);
     // The panel moves between the dock and a sheet. Retaining its old Markdown subtrees
     // across those moves can break Rune's layout rollback when a dialog opens.
@@ -373,7 +383,7 @@ pub fn prose(scene: &Scene, cx: &mut Cx<App>, key: &str, body: &str) -> El {
         repository: Some(&detail.repository),
         ..Page::new(&detail.provider, &detail.url, &scene.key.environment)
     };
-    let words = t3_markdown::preview(scene.app, cx, key, body, thread.as_ref(), &page);
+    let words = t3_markdown::preview(scene.app, cx, key, body, thread.as_ref(), &page, tasks);
     el().w_full().max_w(680.0).child(words)
 }
 

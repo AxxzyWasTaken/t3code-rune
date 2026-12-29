@@ -30,6 +30,8 @@ const RUN: usize = 1200;
 #[derive(Default)]
 pub struct Piece {
     pub text: String,
+    /// Task marker offsets in the rendered run and in the original source.
+    pub tasks: Rc<Vec<(usize, usize)>>,
     /// Changes whenever `text` did anything but grow.
     pub epoch: u64,
     pub fences: Rc<Vec<Fence>>,
@@ -226,9 +228,10 @@ impl Doc {
         }
         while let Some(length) = raw[self.read..].find('\n') {
             let line = &raw[self.read..self.read + length];
-            self.read += length + 1;
-            let ahead = if rules.page.is_some() { &raw[self.read..] } else { "" };
+            let next = self.read + length + 1;
+            let ahead = if rules.page.is_some() { &raw[next..] } else { "" };
             self.line(line.trim_end_matches('\r'), false, &Rules { ahead, ..*rules });
+            self.read = next;
         }
         let rest = &raw[self.read..];
         if streaming {
@@ -302,6 +305,7 @@ impl Doc {
     }
 
     fn line(&mut self, line: &str, partial: bool, rules: &Rules<'_>) {
+        let original_len = line.len();
         let line = match last_alert(&mut self.parts) {
             Some(alert) if alert.kind == AlertKind::Insight => {
                 let ruled = line.trim().trim_matches('`');
@@ -329,7 +333,23 @@ impl Doc {
             None => line,
         };
         match &mut self.mode {
-            Mode::Text => self.text_line(line, partial, rules),
+            Mode::Text => {
+                // Links, emoji and HTML can change the length of everything before this line.
+                if !partial && line.contains('[') {
+                    let (prefix, _, marked) = line_prefix(line);
+                    if marked
+                        && matches!(
+                            &line.as_bytes()[prefix..],
+                            [b'[', b' ' | b'x' | b'X' | b'~', b']', ..]
+                        )
+                    {
+                        let source = self.read + (original_len - line.len()) + prefix;
+                        let piece = self.piece();
+                        Rc::make_mut(&mut piece.tasks).push((piece.text.len() + prefix, source));
+                    }
+                }
+                self.text_line(line, partial, rules)
+            }
             Mode::Fence { mark, length, quoted, first, titled } => {
                 let inner =
                     line.trim_start_matches(|c: char| c.is_whitespace() || (*quoted && c == '>'));

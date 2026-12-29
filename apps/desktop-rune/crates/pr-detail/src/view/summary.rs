@@ -9,7 +9,7 @@ use t3_ui::{
 };
 
 use super::comments::{self, Editor, card, pencil, reactions};
-use super::{PAD, Scene, checks, faint, muted, people, prose, remark};
+use super::{PAD, Scene, checks, faint, muted, people, prose_with_tasks, remark};
 use crate::actions::{self, BODY};
 use crate::logic::{self, visible_body};
 use crate::state;
@@ -136,11 +136,23 @@ fn description(scene: &Scene, cx: &mut Cx<App>) -> El {
         }
         .build(scene, edit);
     }
+    let editable = logic::can_edit(detail) && !scene.pr.is_busy(BODY);
     let words = match visible_body(&detail.body) {
-        Some(body) => prose(scene, cx, "pr-description-md", &body),
+        Some(_) => {
+            let tasks = editable.then(|| {
+                let key = scene.key.clone();
+                let body = detail.body.clone();
+                let change: t3_markdown::TaskChange =
+                    std::rc::Rc::new(move |app, tx, offset, checked| {
+                        actions::toggle_task(app, tx, &key, &body, offset, checked);
+                    });
+                change
+            });
+            prose_with_tasks(scene, cx, "pr-description-md", &detail.body, tasks)
+        }
         None => faint(scene.app, scene.t("No description provided.")),
     };
-    let edit = logic::can_edit(detail).then(|| {
+    let edit = editable.then(|| {
         pencil(scene, "Edit description", "pr-description-words", scene.on(actions::edit_body))
     });
     let can = scene.forge.reacts_to_description() && detail.capabilities.reactions;

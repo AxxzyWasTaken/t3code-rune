@@ -132,7 +132,7 @@ pub enum Source<'a> {
     Message,
     File(&'a str),
     Page(&'a Page<'a>),
-    Preview(&'a Page<'a>),
+    Preview(&'a Page<'a>, Option<crate::TaskChange>),
 }
 
 pub fn draw(
@@ -149,7 +149,7 @@ pub fn draw(
         _ => None,
     };
     let page = match origin {
-        Source::Page(page) | Source::Preview(page) => Some(*page),
+        Source::Page(page) | Source::Preview(page, _) => Some(*page),
         _ => None,
     };
     let state = app.get::<State>();
@@ -226,7 +226,11 @@ pub fn draw(
         marks,
         page,
         streaming,
-        preview: matches!(origin, Source::Preview(_)),
+        preview: matches!(origin, Source::Preview(..)),
+        tasks: match origin {
+            Source::Preview(_, tasks) => tasks,
+            _ => None,
+        },
         dialect: Dialect::new().hard_breaks(page.is_some_and(|page| page.breaks)),
         wrap: prefs.word_wrap,
         around: hash((version, state.formulas, width.map(f32::to_bits))),
@@ -258,6 +262,7 @@ struct Painter<'a> {
     page: Option<Page<'a>>,
     streaming: bool,
     preview: bool,
+    tasks: Option<crate::TaskChange>,
     dialect: Dialect,
     wrap: bool,
     /// Changes with anything but its own text that a run of Markdown shows.
@@ -336,6 +341,19 @@ impl Painter<'_> {
             let title = document::title(&fences, frame.index, frame.language, frame.source);
             code::code(&look, number, title, card, frame)
         });
+        let markdown = if let Some(change) = &self.tasks
+            && !piece.tasks.is_empty()
+        {
+            let tasks = piece.tasks.clone();
+            let change = change.clone();
+            markdown.on_task_tx(move |app: &mut App, _, offset, checked, tx| {
+                if let Some((_, source)) = tasks.iter().find(|(at, _)| *at == offset) {
+                    change(app, tx, *source, checked);
+                }
+            })
+        } else {
+            markdown
+        };
         self.wire(markdown.streaming(growing), number)
             .highlights(found)
             .style(self.prose.clone())
@@ -364,7 +382,6 @@ impl Painter<'_> {
             .scroll_wide(true)
             // A long address would run out of a narrow chat.
             .wrap_anywhere(true)
-            .tasks_read_only()
             .code_frame_key(version)
             .code_wrap(move |index, _| *choices.wrap.get(&(number, index)).unwrap_or(&wrap))
             .code_wrap_key(version)

@@ -38,6 +38,17 @@ fn reads(text: &str, expected: &str) {
 }
 
 #[test]
+fn task_offsets_survive_rewritten_text_and_identical_markers() {
+    let raw = "é <b>bold</b>\r\n<!-- - [ ] hidden -->\r\n\r\n- [ ] same\r\n  - [ ] same";
+    let doc = read(raw, false);
+    let Part::Text(piece) = &doc.parts[0] else { panic!() };
+    let rendered = piece.text.rfind("[ ]").unwrap();
+    assert_ne!(rendered, raw.rfind("[ ]").unwrap());
+    assert_eq!(piece.tasks.len(), 2);
+    assert_eq!(piece.tasks[1], (rendered, raw.rfind("[ ]").unwrap()));
+}
+
+#[test]
 fn html_becomes_markdown() {
     reads("a<br>b", "a\\\nb");
     reads("<p align=\"center\">\n  <b>Hi</b> there\n</p>\nnext", "**Hi** there\n\nnext");

@@ -314,6 +314,47 @@ pub fn edit_body(app: &mut App, tx: &mut Tx, key: &Key) {
 pub fn save_body(app: &mut App, tx: &mut Tx, key: &Key) {
     let edited = pr(app, key).and_then(|pr| pr.body.as_ref()).map(|edit| edit.text.clone());
     let Some(body) = edited else { return };
+    update_body(app, tx, key, body);
+}
+
+pub fn toggle_task(
+    app: &mut App,
+    tx: &mut Tx,
+    key: &Key,
+    shown: &str,
+    offset: usize,
+    checked: bool,
+) {
+    let Some(pr) = pr(app, key) else { return };
+    let Some(detail) = pr.detail.get() else { return };
+    if pr.body.is_some() || detail.body != shown || !logic::can_edit(detail) {
+        return;
+    }
+    let Some(body) = task_body(shown, offset, checked) else { return };
+    update_body(app, tx, key, body);
+}
+
+fn task_body(shown: &str, offset: usize, checked: bool) -> Option<String> {
+    match (shown.get(offset..offset + 3)?, checked) {
+        ("[ ]" | "[~]", true) | ("[x]" | "[X]", false) => (),
+        _ => return None,
+    }
+    let mut body = shown.to_owned();
+    body.replace_range(offset + 1..offset + 2, if checked { "x" } else { " " });
+    Some(body)
+}
+
+#[test]
+fn only_changes_the_clicked_marker() {
+    let body = "<!-- [ ] -->\r\n- [ ] one\r\n- [ ] two";
+    let at = body.rfind('[').unwrap();
+    let done = task_body(body, at, true).unwrap();
+    assert_eq!(done, "<!-- [ ] -->\r\n- [ ] one\r\n- [x] two");
+    assert_eq!(task_body(&done, at, false).as_deref(), Some(body));
+    assert_eq!(task_body(&done, at, true), None);
+}
+
+fn update_body(app: &mut App, tx: &mut Tx, key: &Key, body: String) {
     let extra = json!({ "body": body });
     change(app, tx, key, BODY.into(), "pullRequests.update", extra, |app, tx, key, result| {
         match result {
