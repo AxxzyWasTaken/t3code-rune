@@ -11,6 +11,7 @@ use t3_requests::pasted::Keys;
 
 pub(crate) struct Draft {
     pub edit: TextEdit,
+    pub preview: Option<crate::chips::Preview>,
     /// Records of the context chips in the text.
     pub contexts: Vec<Value>,
     /// Why the last message did not go.
@@ -31,6 +32,7 @@ impl Draft {
     pub fn new(prompt: &str, contexts: Vec<Value>, rich: bool) -> Self {
         Self {
             edit: editor(markdown::parse(prompt, rich), rich),
+            preview: None,
             contexts,
             error: None,
             background_refusal: false,

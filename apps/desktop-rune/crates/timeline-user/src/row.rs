@@ -10,7 +10,7 @@ use t3_prefs::{now_ms, t, tr};
 use t3_store::{Attachment, Item, ItemBody, SendingMessage, Store, ThreadDetail, UserMessage};
 use t3_thread_find::Marks;
 use t3_ui::{
-    Button, ButtonKind, ButtonSize, Icon, copy_button, disclosure_chevron, font, icon, motion,
+    Button, ButtonKind, ButtonSize, Icon, copy_rich_button, disclosure_chevron, font, icon, motion,
 };
 
 use crate::actions::{ask_edit, can_edit, fork_from_run, plain_text};
@@ -431,12 +431,22 @@ impl Body<'_> {
         let words = plain_text(&raw, self.message);
         if !words.trim().is_empty() {
             let copied = words.clone();
-            line = line.child(copy_button(
+            let thread = self.thread.clone();
+            let item = place.detail.and_then(|(detail, item)| detail.item(&item.id)).cloned();
+            line = line.child(copy_rich_button(
                 app,
                 &format!("copy-{}", self.key),
                 &t!(app, "Copy message"),
                 ButtonSize::Xs,
-                move |_| copied.clone(),
+                move |_| {
+                    let records = item.as_ref().and_then(|item| {
+                        let ItemBody::UserMessage(message) = &item.body else { return None };
+                        message.context.as_ref()?["records"].as_array()
+                    });
+                    records
+                        .and_then(|records| t3_queue::clipboard::copy(&thread, &raw, records))
+                        .unwrap_or_else(|| copied.clone().into())
+                },
             ));
         }
         if shown == Sender::Person
