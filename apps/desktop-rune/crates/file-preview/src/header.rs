@@ -48,6 +48,12 @@ struct Entries {
 }
 
 impl Entry {
+    fn line(&self, app: &App) -> El {
+        let lead =
+            if self.is_folder() { folder_icon(app, 14.0) } else { file_icon(&self.path, 14.0) };
+        menu_row(app, self.path.clone(), lead, self.name(), self.ignored)
+    }
+
     fn is_folder(&self) -> bool {
         self.kind == "directory"
     }
@@ -103,6 +109,67 @@ fn children(entries: Vec<Entry>, folder: &str) -> Arc<[Entry]> {
     entries.into()
 }
 
+/// A host directory is its own root. Its entries must never be resolved against the project.
+pub struct HostFolder {
+    entries: Arc<[Entry]>,
+    partial: bool,
+}
+
+impl HostFolder {
+    pub fn read(value: serde_json::Value) -> Option<Self> {
+        let mut read = serde_json::from_value::<Entries>(value).ok()?;
+        read.entries.retain(|entry| {
+            !matches!(entry.path.as_str(), "." | "..")
+                && !entry.path.contains('\\')
+                && !crate::kind::is_host_path(&entry.path)
+        });
+        Some(Self { entries: children(read.entries, ""), partial: read.truncated })
+    }
+
+    pub fn view(&self, app: &App, thread: &ThreadRef, key: &FileKey, file: &OpenFile) -> El {
+        let path = trail(app, key, Some(file));
+        let header = row().w_full().h(39.0).px(8.0).items_center().child(path);
+        let mut page = col().w_full().h_full().child(header).child(t3_ui::separator(app));
+        if self.entries.is_empty() {
+            return page.child(said(app, "This folder is empty."));
+        }
+        let (names, entries) = (self.entries.clone(), self.entries.clone());
+        let (thread, root) = (thread.clone(), key.path.clone());
+        let rows = col().w_full().growth(GrowthSpec::default()).virtual_rows(
+            entries.len(),
+            ROW,
+            move |_: &App, at| names[at].path.clone().into(),
+            move |app: &App, at| {
+                let entry = &entries[at];
+                let item = entry.line(app);
+                let path = crate::kind::absolute(&root, &entry.path);
+                let thread = thread.clone();
+                item.role("button")
+                    .focusable(true)
+                    .press_on_return()
+                    .hover_fill(app.colors.hover())
+                    .focus_ring(1.5, -1.5, app.colors.focus)
+                    .on_press(move |app: &mut App, tx: &mut Tx| {
+                        let panel = Panel::File { path: path.clone(), line: None };
+                        app.emit(tx, OpenPanel { thread: thread.clone(), panel });
+                    })
+            },
+        );
+        let list = el()
+            .key(format!("{}:entries", key.id()))
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec::default())
+            .child(rows);
+        page = page.child(list);
+        if self.partial {
+            page = page.child(said(app, "Some workspace entries are not shown."));
+        }
+        page
+    }
+}
+
 fn list(app: &mut App, key: &FileKey, folder: &str) {
     let folders = &mut app.get_mut::<Files>().folders;
     folders.at = folder.to_owned();
@@ -142,7 +209,11 @@ fn crumbs(path: &str, project: Option<&str>) -> Vec<(String, String)> {
         let end = start + part.len();
         let label = part.trim_end_matches(['/', '\\']);
         let label = if label.is_empty() { part } else { label };
-        let whole = path[..end].trim_end_matches(['/', '\\']);
+        let whole = if end == 3 && path.as_bytes().get(1) == Some(&b':') {
+            &path[..end]
+        } else {
+            path[..end].trim_end_matches(['/', '\\'])
+        };
         crumbs.push((label.to_owned(), if whole.is_empty() { part } else { whole }.to_owned()));
         start = end;
     }
@@ -220,8 +291,13 @@ fn crumb(
         return crumb.child(name.font(font::SMALL_MEDIUM).color(c.text)).children(end);
     }
     let name = name.font(font::SMALL).color(c.text_muted);
-    let Some(file) = file.filter(|_| !key.is_host()) else { return crumb.child(name) };
+    let Some(file) = file else { return crumb.child(name) };
     let thread = file.thread.clone();
+    let panel = if key.is_host() {
+        Panel::File { path: path.to_owned(), line: None }
+    } else {
+        Panel::Files
+    };
     crumb
         .hover_group()
         .role("button")
@@ -231,7 +307,7 @@ fn crumb(
         .focus_ring(1.5, -1.5, c.focus)
         .child(name.group_color(c.text))
         .on_press(move |app: &mut App, tx: &mut Tx| {
-            app.emit(tx, OpenPanel { thread: thread.clone(), panel: Panel::Files });
+            app.emit(tx, OpenPanel { thread: thread.clone(), panel: panel.clone() });
         })
 }
 
@@ -360,9 +436,7 @@ fn folder_menu(app: &App, key: &FileKey, popover: &str, root: &str, project: &st
 }
 
 fn entry_row(app: &App, key: &FileKey, popover: &str, entry: &Entry) -> El {
-    let lead =
-        if entry.is_folder() { folder_icon(app, 14.0) } else { file_icon(&entry.path, 14.0) };
-    let item = menu_row(app, entry.path.clone(), lead, entry.name(), entry.ignored);
+    let item = entry.line(app);
     let (of, path) = (key.clone(), entry.path.clone());
     if entry.is_folder() {
         let more = icon(Icon::ChevronRight, 14.0).color(app.colors.text_faint);
@@ -397,6 +471,26 @@ mod tests {
         };
         assert_eq!(labels("src/a.rs", Some("app")), ["app=", "src=src", "a.rs=src/a.rs"]);
         assert_eq!(labels("/etc/hosts", None), ["/=/", "etc=/etc", "hosts=/etc/hosts"]);
+    }
+
+    #[test]
+    fn host_folder_only_opens_direct_children_on_the_same_machine() {
+        let list = HostFolder::read(json!({ "entries": [
+            {"path":"docs","kind":"directory"},
+            {"path":"docs/notes.txt","kind":"file"},
+            {"path":"../elsewhere","kind":"file"},
+            {"path":"..","kind":"directory"},
+            {"path":r"C:\private","kind":"directory"},
+            {"path":"/private","kind":"file"},
+            {"path":"~/outside","kind":"file"},
+            {"path":"report.txt","kind":"file"}
+        ], "truncated": true }))
+        .unwrap();
+        assert!(list.partial);
+        let names: Vec<_> = list.entries.iter().map(Entry::name).collect();
+        assert_eq!(names, ["docs", "report.txt"]);
+        assert_eq!(crate::kind::absolute("/outside", names[1]), "/outside/report.txt");
+        assert_eq!(crate::kind::absolute(r"C:\outside", names[1]), r"C:\outside\report.txt");
     }
 
     #[test]
