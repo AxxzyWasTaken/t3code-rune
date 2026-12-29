@@ -1,17 +1,23 @@
-use rune::{Env, Mods, PhysicalInput, Runtime};
+use rune::{Env, Mods, PhysicalInput, PointerButton, Runtime, Tx};
 use t3_core::{
     App, ThreadRef,
     intent::{OpenPanel, Panel},
 };
 
 #[test]
-fn pull_request_in_a_table_opens_the_panel_or_system_browser() {
+fn links_in_a_table_open_the_panel_or_system_browser() {
     let url = "https://github.com/acme/atlas/pull/482";
-    let table = format!("| PR | CI |\n| --- | --- |\n| [#482]({url}) | Passed |");
+    let site = "https://example.com/docs";
+    let table = format!("| PR | Docs |\n| --- | --- |\n| [#482]({url}) | [Read]({site}) |");
     let mut app = App::default();
     t3_markdown::register(&mut app);
     app.insert(Vec::<Panel>::new());
     app.on::<OpenPanel>(|app, _, open| app.get_mut::<Vec<Panel>>().push(open.panel.clone()));
+    let dir = std::env::temp_dir().join(format!("link-target-{}", std::process::id()));
+    t3_prefs::register_in(&mut app, &dir);
+    t3_prefs::client::update(&mut app, &mut Tx::default(), |settings| {
+        settings.browser_link_target = t3_prefs::client::BrowserLinkTarget::App;
+    });
     app.insert(table);
     let mut rt = Runtime::new(
         app,
@@ -26,22 +32,34 @@ fn pull_request_in_a_table_opens_the_panel_or_system_browser() {
     let number = rt.find(url).unwrap();
     let [x, y, w, h] = rt.elements().into_iter().find(|el| el.role == "icon").unwrap().rect;
     let icon = (x + w / 2.0, y + h / 2.0);
-    let mut click = |(x, y), mods| {
+    let docs = rt.find(site).unwrap();
+    let mut click = |(x, y), mods, button| {
         rt.physical_input(PhysicalInput::Modifiers(mods));
         rt.pointer_move(x, y);
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
+        rt.button_down(x, y, button);
+        rt.button_up(x, y, button);
         rt.frame(1.0); // Keep successive clicks outside the double-click interval.
         (std::mem::take(rt.state.get_mut::<Vec<Panel>>()), rt.take_url_requests())
     };
     let expected = Panel::PullRequest { environment: "local".into(), url: url.into() };
-    for point in [number, icon] {
-        assert_eq!(click(point, Mods::default()), (vec![expected.clone()], vec![]));
-        for mods in [Mods { ctrl: true, ..Mods::default() }, Mods { cmd: true, ..Mods::default() }]
-        {
-            assert_eq!(click(point, mods), (vec![], vec![url.to_string()]));
+    let browser = Panel::Browser { url: Some(site.into()) };
+    for (point, target, panel) in
+        [(number, url, expected.clone()), (icon, url, expected), (docs, site, browser)]
+    {
+        assert_eq!(click(point, Mods::NONE, PointerButton::Primary), (vec![panel], vec![]));
+        for mods in [Mods::CTRL, Mods::CMD, Mods::SHIFT, Mods::ALT] {
+            assert_eq!(
+                click(point, mods, PointerButton::Primary),
+                (vec![], vec![target.to_owned()])
+            );
         }
+        assert_eq!(
+            click(point, Mods::NONE, PointerButton::Middle),
+            (vec![], vec![target.to_owned()])
+        );
     }
+    t3_prefs::flush(&rt.state);
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
