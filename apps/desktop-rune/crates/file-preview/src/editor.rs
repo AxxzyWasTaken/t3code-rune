@@ -33,6 +33,36 @@ pub fn can_edit(app: &App, key: &FileKey, text: &TextFile) -> bool {
     !text.read_only && app.get::<Files>().can_write(key)
 }
 
+pub fn task_handler(key: FileKey, revision: u64) -> t3_markdown::TaskChange {
+    std::rc::Rc::new(move |app, tx, at, checked| {
+        // A reload or a new edit may have moved a different marker to this byte.
+        let Some(text) = app.get::<Files>().text(&key) else { return };
+        if text.edit.content_revision() != revision || !can_edit(app, &key, text) {
+            return;
+        }
+        if let Some(text) = app.get_mut::<Files>().text_mut(&key)
+            && set_task(&mut text.edit, at, checked)
+        {
+            write::edited(app, tx, &key);
+        }
+    })
+}
+
+fn set_task(edit: &mut rune::TextEdit, at: usize, checked: bool) -> bool {
+    let Some([b'[', mark @ (b' ' | b'x' | b'X' | b'~'), b']', ..]) = edit.text.as_bytes().get(at..)
+    else {
+        return false;
+    };
+    if matches!(mark, b'x' | b'X') == checked {
+        return false;
+    }
+    let (anchor, focus) = (edit.anchor, edit.focus);
+    edit.set_selection(at + 1, at + 2);
+    edit.insert(if checked { "x" } else { " " });
+    edit.set_selection(anchor, focus);
+    true
+}
+
 pub fn view(app: &App, cx: &mut Cx<App>, key: &FileKey, file: &OpenFile, text: &TextFile) -> El {
     let c = &app.colors;
     let mut editor = CodeEditor::new(&text.edit)
@@ -178,4 +208,22 @@ pub fn settle_reveal(app: &App, cx: &mut Cx<App>, key: &FileKey, file: &OpenFile
             _ => file.reveal = None,
         }
     });
+}
+
+#[cfg(test)]
+mod task_tests {
+    use super::*;
+
+    #[test]
+    fn changing_a_task_is_one_undoable_byte_edit() {
+        let source = "Résumé\n- [ ] one\n  - [X] two";
+        let mut edit = rune::TextEdit::new(source);
+        let at = source.find("[X]").unwrap();
+        assert!(!set_task(&mut edit, at - 1, false));
+        assert!(set_task(&mut edit, at, false));
+        assert_eq!(edit.text, source.replace("[X]", "[ ]"));
+        assert!(!set_task(&mut edit, at, false));
+        edit.undo();
+        assert_eq!(edit.text, source);
+    }
 }

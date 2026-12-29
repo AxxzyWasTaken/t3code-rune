@@ -243,7 +243,12 @@ fn rendered(app: &App, cx: &mut Cx<App>, key: &FileKey, file: &OpenFile, text: &
     let folder = path.rfind(['/', '\\']).map_or("", |at| &path[..at]);
     // An attachment lies in no folder, so its links to files lead nowhere.
     let thread = key.attachment.is_none().then_some(&file.thread);
-    let page = t3_markdown::document(app, cx, &id, source, thread, folder);
+    let task = if file.kind == Kind::Markdown && editor::can_edit(app, key, text) {
+        Some(editor::task_handler(key.clone(), text.edit.content_revision()))
+    } else {
+        None
+    };
+    let page = t3_markdown::document(app, cx, &id, source, thread, folder, task);
     document(scroll, el().w_full().max_w(width).child(page))
 }
 
