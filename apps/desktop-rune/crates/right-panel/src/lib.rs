@@ -30,10 +30,6 @@ const SPLIT_WIDTH: &str = "rightPanel.splitWidth";
 struct RightPanel {
     /// By `environment:thread`. Threads without tabs or an open panel are left out.
     threads: HashMap<String, Tabs>,
-    /// As the person left it; a narrow window shows less without changing it.
-    width: f32,
-    /// The same beside a split view, where there is less to share.
-    split_width: f32,
 }
 
 /// The panel as one window has it on screen.
@@ -47,6 +43,7 @@ struct Shown {
     rename: Option<rune::TextEdit>,
     strip: tabs::Strip,
     widths: frame::Widths,
+    resizing: Option<(String, f32)>,
     /// The row of the empty panel's list that Enter opens.
     highlight: Option<char>,
 }
@@ -58,9 +55,7 @@ pub fn register(app: &mut App) {
         Some((key[THREADS.len()..].to_owned(), tabs))
     });
     let threads = threads.collect();
-    let width = ui_state::get(app, WIDTH).unwrap_or(frame::DEFAULT_WIDTH);
-    let split_width = ui_state::get(app, SPLIT_WIDTH).unwrap_or(frame::SPLIT_DEFAULT_WIDTH);
-    app.insert(RightPanel { threads, width, split_width });
+    app.insert(RightPanel { threads });
     app.insert_per_window::<Shown>();
     reopen::register(app);
     page_notes::register(app);

@@ -6,17 +6,17 @@ use rune::{Anim, Cx, El, Live, Transition, Tx, col, el, row};
 use rune_kit::headless::Dialog;
 use t3_core::intent::AttachedFile;
 use t3_core::{App, Split, ThreadRef, motion};
-use t3_prefs::{t, ui_state};
+use t3_prefs::{client, t, ui_state};
 use t3_ui::{SplitAxis, SplitHandle};
 
 use crate::state::{Surface, Tabs};
 use crate::{
-    RightPanel, SPLIT_WIDTH, Shown, WIDTH, add, current, linked, storage_key, subagents, tabs,
-    thread_pane,
+    SPLIT_WIDTH, Shown, WIDTH, add, current, linked, storage_key, subagents, tabs, thread_pane,
 };
 
 pub const DEFAULT_WIDTH: f32 = 540.0;
 pub const SPLIT_DEFAULT_WIDTH: f32 = 420.0;
+const WIDTH_LIMIT: usize = 256;
 const MIN_WIDTH: f32 = 360.0;
 /// What each half of a split view keeps beside the panel.
 pub const HALF_WIDTH: f32 = 320.0;
@@ -172,8 +172,6 @@ pub fn docked(app: &App, cx: &mut Cx<App>) -> El {
         Some(_) => Form::Docked,
     };
     widths.takes(form, opened);
-    let widest = room.widest();
-    let width = app.get::<RightPanel>().width.clamp(MIN_WIDTH, widest);
     // Beside a split view it is a card of its own, see [`drawer`].
     let shown = open.filter(|_| form == Form::Docked);
     // One per thread, so going to another thread shows its panel as it was left. It takes its
@@ -196,13 +194,16 @@ pub fn docked(app: &App, cx: &mut Cx<App>) -> El {
             if form == Form::Closed { anchor } else { anchor.child_exit(Transition::none()) };
         return place.w(0.0).child(anchor);
     };
+    let widest = room.widest();
+    let key = width_key(app, &thread, WIDTH);
+    let width = panel_width(app, &key, DEFAULT_WIDTH).clamp(MIN_WIDTH, widest);
     let across = if shown.maximized { room.main } else { width };
     widths.aim(across, shown.maximized, opened);
     let edge = (!shown.maximized).then(|| {
         SplitHandle::new("right-panel-edge", SplitAxis::Horizontal, width, MIN_WIDTH..=widest)
             .resizes_next()
             .reset(DEFAULT_WIDTH.min(widest))
-            .on_resize(resize)
+            .on_resize(move |app, width, done, _| resize(app, &key, width, done))
             .build(app)
     });
     let panel = row()
@@ -233,8 +234,11 @@ pub fn drawer_width(app: &App, cx: &Cx<App>, room: f32) -> Option<f32> {
     let place = Room::read(app, cx);
     let shown = tabs(app, &thread).filter(|tabs| tabs.open)?;
     let widest = (room - 2.0 * HALF_WIDTH).max(MIN_WIDTH);
-    (place.split && !place.is_sheet(shown))
-        .then(|| app.get::<RightPanel>().split_width.clamp(MIN_WIDTH, widest).round())
+    (place.split && !place.is_sheet(shown)).then(|| {
+        panel_width(app, &width_key(app, &thread, SPLIT_WIDTH), SPLIT_DEFAULT_WIDTH)
+            .clamp(MIN_WIDTH, widest)
+            .round()
+    })
 }
 
 /// Whether the panel went from a card to its place beside one conversation. The card has to go at
@@ -250,17 +254,13 @@ pub fn drawer(app: &App, cx: &mut Cx<App>, room: f32, gap: f32) -> Option<Drawer
     let thread = current(app)?;
     let shown = tabs(app, &thread)?;
     let widest = (room - 2.0 * HALF_WIDTH).max(MIN_WIDTH);
+    let key = width_key(app, &thread, SPLIT_WIDTH);
     let edge =
         SplitHandle::new("right-panel-edge", SplitAxis::Horizontal, width, MIN_WIDTH..=widest)
             .resizes_next()
             .reset(SPLIT_DEFAULT_WIDTH.min(widest))
             .gap(gap)
-            .on_resize(|app, width, done, _| {
-                app.get_mut::<RightPanel>().split_width = width;
-                if done {
-                    ui_state::set(app, SPLIT_WIDTH, &width);
-                }
-            })
+            .on_resize(move |app, width, done, _| resize(app, &key, width, done))
             .build(app);
     let across = if shown.maximized { room + gap } else { width };
     let view = row()
@@ -272,10 +272,45 @@ pub fn drawer(app: &App, cx: &mut Cx<App>, room: f32, gap: f32) -> Option<Drawer
     Some(Drawer { width, maximized: shown.maximized, edge, view })
 }
 
-fn resize(app: &mut App, width: f32, done: bool, _: &mut Tx) {
-    app.get_mut::<RightPanel>().width = width;
+fn width_key(app: &App, thread: &ThreadRef, base: &str) -> String {
+    if client::settings(app).shared_panel_width {
+        base.to_owned()
+    } else {
+        format!("{base}.{}", storage_key(thread))
+    }
+}
+
+fn panel_width(app: &App, key: &str, default: f32) -> f32 {
+    if let Some((dragging, width)) = &app.get::<Shown>().resizing
+        && dragging == key
+    {
+        return *width;
+    }
+    ui_state::get(app, key).unwrap_or(default)
+}
+
+// Only the final width goes to disk, under the key that owned the handle.
+fn resize(app: &mut App, key: &str, width: f32, done: bool) {
     if done {
-        ui_state::set(app, WIDTH, &width);
+        app.get_mut::<Shown>().resizing = None;
+        ui_state::set(app, key, &width);
+        // Keep the most recently resized threads per layout, including offline machines.
+        for base in [WIDTH, SPLIT_WIDTH] {
+            let Some(owner) = key.strip_prefix(base).and_then(|s| s.strip_prefix('.')) else {
+                continue;
+            };
+            let saved = format!("{base}History");
+            let mut recent: Vec<String> = ui_state::get(app, &saved).unwrap_or_default();
+            recent.retain(|other| other != owner);
+            recent.insert(0, owner.to_owned());
+            for old in recent.iter().skip(WIDTH_LIMIT) {
+                ui_state::remove(app, &format!("{base}.{old}"));
+            }
+            recent.truncate(WIDTH_LIMIT);
+            ui_state::set(app, &saved, &recent);
+        }
+    } else {
+        app.get_mut::<Shown>().resizing = Some((key.to_owned(), width));
     }
 }
 
@@ -383,5 +418,72 @@ fn body(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, surface: &Surface) -> E
         Surface::Issue { environment, url } => {
             t3_issues::panel(app, cx, &environment.as_str().into(), url)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recent_sizes_survive_restart_without_accumulating_old_threads() {
+        let dir = std::env::temp_dir().join(format!("width-{}", t3_store::new_id()));
+        let mut app = App::default();
+        t3_prefs::register_in(&mut app, &dir);
+        app.insert_per_window::<Shown>();
+        ui_state::set(&mut app, WIDTH, &705.0);
+        ui_state::set(&mut app, SPLIT_WIDTH, &480.0);
+        let key = |i: usize| format!("{WIDTH}.local:{i}");
+        for i in 0..WIDTH_LIMIT {
+            resize(&mut app, &key(i), 510.0, true);
+        }
+        resize(&mut app, &key(0), 410.0, true);
+        resize(&mut app, &key(WIDTH_LIMIT), 610.0, true);
+        t3_prefs::flush(&app);
+        drop(app);
+
+        let mut app = App::default();
+        t3_prefs::register_in(&mut app, &dir);
+        app.insert_per_window::<Shown>();
+        assert_eq!(panel_width(&app, &key(1), DEFAULT_WIDTH), DEFAULT_WIDTH);
+        assert_eq!(panel_width(&app, &key(0), DEFAULT_WIDTH), 410.0);
+        assert_eq!(panel_width(&app, WIDTH, DEFAULT_WIDTH), 705.0);
+        assert_eq!(panel_width(&app, SPLIT_WIDTH, SPLIT_DEFAULT_WIDTH), 480.0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn sharing_keeps_private_widths_for_each_thread_and_layout() {
+        let dir = std::env::temp_dir().join(format!("width-{}", t3_store::new_id()));
+        let mut app = App::default();
+        t3_prefs::register_in(&mut app, &dir);
+        app.insert_per_window::<Shown>();
+        let first = ThreadRef { environment: "local".into(), thread: "one".into() };
+        let second = ThreadRef { thread: "two".into(), ..first.clone() };
+        let remote = ThreadRef { environment: "remote".into(), ..first.clone() };
+        let width = |app: &App, thread: &ThreadRef| {
+            panel_width(app, &width_key(app, thread, WIDTH), DEFAULT_WIDTH)
+        };
+        let key = width_key(&app, &first, WIDTH);
+        resize(&mut app, &key, 620.0, false);
+        assert_eq!(width(&app, &first), 620.0);
+        assert_eq!(width(&app, &second), DEFAULT_WIDTH);
+        resize(&mut app, &key, 635.0, true);
+        assert_eq!(width(&app, &remote), DEFAULT_WIDTH);
+        let split = width_key(&app, &first, SPLIT_WIDTH);
+        resize(&mut app, &split, 410.0, true);
+
+        let tx = &mut Tx::default();
+        client::update(&mut app, tx, |s| s.shared_panel_width = true);
+        let shared = width_key(&app, &second, WIDTH);
+        resize(&mut app, &shared, 570.0, true);
+        assert_eq!(width(&app, &first), 570.0);
+        assert_eq!(width(&app, &remote), 570.0);
+        client::update(&mut app, tx, |s| s.shared_panel_width = false);
+        assert_eq!(width(&app, &first), 635.0);
+        assert_eq!(width(&app, &second), DEFAULT_WIDTH);
+        assert_eq!(panel_width(&app, &split, SPLIT_DEFAULT_WIDTH), 410.0);
+        t3_prefs::flush(&app);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
