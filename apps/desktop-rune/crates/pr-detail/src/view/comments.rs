@@ -20,6 +20,35 @@ use crate::state;
 use crate::talk::{Item, more_replies};
 use crate::wire::*;
 
+/// The second submit button in the comment form.
+pub fn follow_up(scene: &Scene) -> Option<Button> {
+    let button = if logic::can(scene.detail, Action::Close) {
+        let words = super::merge::Words {
+            rest: scene.t("Close with comment"),
+            ask: "Confirm close?",
+            busy: "Closing...",
+        };
+        let busy = scene.pr.is_busy(Action::Close.as_str());
+        super::merge::twice(scene, "comment-close", words, busy, |app, tx, key| {
+            actions::comment_and_run(app, tx, key, Action::Close);
+        })
+        .kind(ButtonKind::DangerOutline)
+        .lead(Icon::GitPullRequestClosed)
+    } else if logic::can(scene.detail, Action::Reopen) {
+        let busy = scene.pr.is_busy(Action::Reopen.as_str());
+        Button::new(scene.t(if busy { "Reopening..." } else { "Reopen with comment" }))
+            .key("pr-comment-reopen")
+            .busy(busy)
+            .lead(Icon::GitPullRequestArrow)
+            .on_press(
+                scene.on(|app, tx, key| actions::comment_and_run(app, tx, key, Action::Reopen)),
+            )
+    } else {
+        return None;
+    };
+    Some(button.size(ButtonSize::Xs))
+}
+
 /// A longer body is cut here until someone asks for the rest.
 const CLIP: f32 = 240.0;
 /// How much must be hidden for cutting to be worth a button.

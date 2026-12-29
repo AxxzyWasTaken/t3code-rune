@@ -69,6 +69,34 @@ pub fn run(app: &mut App, tx: &mut Tx, key: &Key, action: Action) {
     run_with(app, tx, key, action, json!({}), Failed::plain(action));
 }
 
+pub fn comment_and_run(app: &mut App, tx: &mut Tx, key: &Key, action: Action) {
+    let Some(panel) = pr(app, key) else { return };
+    if panel.is_busy(action.as_str()) || !panel.detail.get().is_some_and(|d| logic::can(d, action))
+    {
+        return;
+    }
+    let target = key.clone();
+    let started =
+        t3_pr_code::post_comment(app, &key.environment, &key.url, move |app, tx, posted| {
+            if let Some(panel) = pr_mut(app, &target) {
+                panel.busy.remove(action.as_str());
+            }
+            if posted {
+                let mut failed = Failed::plain(action);
+                failed.title = match action {
+                    Action::Close => "Comment posted, but could not close this pull request",
+                    _ => "Comment posted, but could not reopen this pull request",
+                };
+                state::load_activity(app, tx, &target);
+                run_with(app, tx, &target, action, json!({}), failed);
+            }
+        });
+    if started && let Some(panel) = pr_mut(app, key) {
+        panel.busy.insert(action.as_str().to_owned(), false);
+        tx.animated();
+    }
+}
+
 pub fn update_branch(app: &mut App, tx: &mut Tx, key: &Key, method: UpdateMethod) {
     let mut failed = Failed::plain(Action::UpdateBranch);
     if method == UpdateMethod::Rebase {

@@ -62,8 +62,25 @@ pub fn has_guide_tab(app: &App, environment: &EnvironmentId) -> bool {
 
 /// The floating button that opens the comment and review form. Place it over the page's bottom
 /// right corner; empty where nothing can be written.
-pub fn review_button(app: &App, cx: &mut Cx<App>, environment: &EnvironmentId, url: &str) -> El {
-    review::button(app, cx, &Key::new(environment, url))
+pub fn review_button(
+    app: &App,
+    cx: &mut Cx<App>,
+    environment: &EnvironmentId,
+    url: &str,
+    follow_up: Option<t3_ui::Button>,
+) -> El {
+    review::button(app, cx, &Key::new(environment, url), follow_up)
+}
+
+/// Starts posting the current comment. When started, reports whether it was posted
+/// after saving the remaining draft, so a follow-up can fail independently.
+pub fn post_comment(
+    app: &mut App,
+    environment: &EnvironmentId,
+    url: &str,
+    done: impl FnOnce(&mut App, &mut Tx, bool) + Send + 'static,
+) -> bool {
+    act::post_comment(app, &Key::new(environment, url), done)
 }
 
 /// Scrolls the code tab to a file, loading more of the diff if it has to.

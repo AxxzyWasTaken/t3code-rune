@@ -299,7 +299,10 @@ pub fn close(app: &mut App, key: &Key) {
         pr.armed = None;
         pr.picker = None;
     }
-    let hidden = panels.prs.iter().filter(|(_, pr)| !pr.is_shown() && !pr.has_draft());
+    let hidden = panels
+        .prs
+        .iter()
+        .filter(|(_, pr)| !pr.is_shown() && !pr.has_draft() && pr.busy.values().all(|done| *done));
     let mut hidden: Vec<(u64, Key)> = hidden.map(|(key, pr)| (pr.used, key.clone())).collect();
     hidden.sort_by_key(|(used, _)| std::cmp::Reverse(*used));
     for (_, key) in hidden.into_iter().skip(KEPT) {
