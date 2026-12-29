@@ -92,6 +92,13 @@ pub fn register(app: &mut App) {
         }
         place::reveal(app, tx, &quote.thread, &quote.message, Some(quote.clone()));
     });
+    // An automatic word change should not reopen folds or replace an outstanding jump.
+    app.on_per_window::<t3_settings_system::read_aloud::Follow>(|app, tx, it| {
+        let Some(pane) = showing(app, &it.thread) else { return };
+        if !t3_thread_find::is_open(app, &it.thread) {
+            place::follow(tx, &it.thread, pane, &it.item);
+        }
+    });
     app.on::<t3_timeline_work::Toggled>(|app, tx, it| {
         if it.open && showing(app, &it.thread).is_some() {
             tx.release_stick_bottom(viewport_key(&it.thread));

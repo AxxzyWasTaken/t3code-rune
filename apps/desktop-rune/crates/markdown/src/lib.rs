@@ -175,6 +175,74 @@ pub fn searched(
     view::draw(app, cx, key, text, streaming, (thread, Source::Message), marks)
 }
 
+/// Highlight source ranges without altering the reply or its selection.
+pub fn reading(
+    app: &App,
+    cx: &mut Cx<App>,
+    key: &str,
+    text: &str,
+    thread: &ThreadRef,
+    paragraph: &std::ops::Range<usize>,
+    word: &std::ops::Range<usize>,
+) -> El {
+    view::draw(app, cx, key, text, false, (Some(thread), Source::Reading { paragraph, word }), None)
+}
+
+pub const CURRENT_WORD: &str = "read-aloud-word";
+
+/// Only ask Rune for the words' bounds on a click. Read the resulting marks
+/// after layout so wrapping, scrolling and inline styles are accounted for.
+pub fn clicked_word(
+    app: &App,
+    tx: &mut Tx,
+    key: &str,
+    viewport: String,
+    words: Vec<std::ops::Range<usize>>,
+    clicked: impl FnOnce(&mut App, &mut Tx, usize) + 'static,
+) {
+    let Some(point) = tx.press_point() else { return };
+    if tx.text_selection().is_some_and(|selection| !selection.text().is_empty()) {
+        return;
+    }
+    let message = app.get::<State>().message(key);
+    locate_word(message, tx, viewport, [point.window_x, point.window_y], words, clicked);
+}
+
+fn locate_word(
+    message: std::rc::Rc<state::Message>,
+    tx: &mut Tx,
+    viewport: String,
+    point: [f32; 2],
+    words: Vec<std::ops::Range<usize>>,
+    clicked: impl FnOnce(&mut App, &mut Tx, usize) + 'static,
+) {
+    // On a long reply, narrow down the clicked region before asking for individual
+    // word bounds. This limits each layout pass to 512 temporary highlights.
+    let group = words.len().div_ceil(512).max(1);
+    let targets = words
+        .chunks(group)
+        .map(|chunk| chunk[0].start..chunk[chunk.len() - 1].end)
+        .collect::<Vec<_>>();
+    let keys = (0..targets.len()).map(|i| format!("read-at-{i}"));
+    message.hit_test.replace(targets);
+    tx.read_highlights_after_layout(viewport.clone(), keys, move |app: &mut App, batch, tx| {
+        message.hit_test.take();
+        for (chunk, hit) in words.chunks(group).zip(&batch.highlights) {
+            let Some(hit) = hit else { continue };
+            if batch.window_lines(hit).iter().any(|&[x, y, w, h]| {
+                (x..x + w).contains(&point[0]) && (y..y + h).contains(&point[1])
+            }) {
+                if chunk.len() == 1 {
+                    clicked(app, tx, chunk[0].start);
+                } else {
+                    locate_word(message, tx, viewport, point, chunk.to_vec(), clicked);
+                }
+                break;
+            }
+        }
+    });
+}
+
 /// Changes when message `key` must be drawn again although its text is the same.
 pub fn revision(app: &App, key: &str) -> u64 {
     let state = app.get::<State>();

@@ -248,7 +248,7 @@ fn list(
             .tab_index(-1)
             .focus_ring(1.5, -1.5, app.colors.focus)
     };
-    viewport
+    let viewport = viewport
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -267,7 +267,8 @@ fn list(
             let thread = thread.clone();
             move |app: &mut App, _: &mut Tx| read_aloud::leave_thread(app, &thread)
         })
-        .scroll_bar(&app.kit)
+        .scroll_bar(&app.kit);
+    read_aloud::watch_scroll(app, thread, viewport)
 }
 
 /// Draws again when the running time reads differently, while it is on screen.

@@ -135,6 +135,7 @@ fn find_thread(
 pub enum Source<'a> {
     Message,
     Reply,
+    Reading { paragraph: &'a Range<usize>, word: &'a Range<usize> },
     File { folder: &'a str, dialog: bool, tasks: Option<crate::TaskChange> },
     Page(&'a Page<'a>),
     Preview(&'a Page<'a>, Option<crate::TaskChange>),
@@ -197,7 +198,7 @@ pub fn draw(
     let choices = Rc::clone(state.choices(key));
     let arrived = state.media.arrived.get();
     let words = Words::new(app);
-    let can_run = matches!(origin, Source::Reply) && !streaming;
+    let can_run = matches!(origin, Source::Reply | Source::Reading { .. }) && !streaming;
     let version = hash((
         message.id,
         choices.revision,
@@ -213,7 +214,13 @@ pub fn draw(
         colors: app.colors,
         thread: thread.cloned(),
         can_run,
-        message: matches!(origin, Source::Message | Source::Reply | Source::File { dialog: true, .. }),
+        message: matches!(
+            origin,
+            Source::Message
+                | Source::Reply
+                | Source::Reading { .. }
+                | Source::File { dialog: true, .. }
+        ),
         choices,
         media: state.media.clone(),
         picture_prefix,
@@ -241,6 +248,12 @@ pub fn draw(
         look: Rc::new(look),
         prose,
         marks,
+        reading: match origin {
+            Source::Reading { paragraph, word } => {
+                Some(Reading { source, cursor: Cell::new(0), paragraph, word })
+            }
+            _ => None,
+        },
         page,
         streaming,
         preview: matches!(origin, Source::Preview(..)),
@@ -269,6 +282,72 @@ pub fn dress(markdown: Markdown, look: &Rc<Look>) -> Markdown {
         .on_inline_text(move |ctx, words| chips::decorate(&chips, ctx, words))
 }
 
+struct Reading<'a> {
+    source: &'a str,
+    cursor: Cell<usize>,
+    paragraph: &'a Range<usize>,
+    word: &'a Range<usize>,
+}
+
+impl Reading<'_> {
+    // Each rendered part has its own offsets. The document can add blank lines,
+    // split long replies and put attachments in separate parts.
+    fn ranges(
+        &self,
+        words: &str,
+        targets: &[Range<usize>],
+        hits: &mut Found,
+    ) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
+        let mut paragraph = Vec::new();
+        let mut word = Vec::new();
+        let mut offset = 0;
+        for raw in words.split_inclusive('\n') {
+            let line = raw.trim_end();
+            let base = offset;
+            offset += raw.len();
+            if line.is_empty() {
+                continue;
+            }
+            let cursor = self.cursor.get();
+            let Some(start) = self.source[cursor..].find(line) else { continue };
+            let start = cursor + start;
+            self.cursor.set(start + line.len());
+            let local = |range: &Range<usize>| {
+                let at = |n: usize| base + n.saturating_sub(start).min(line.len());
+                let range = at(range.start)..at(range.end);
+                (!range.is_empty()).then_some(range)
+            };
+            paragraph.extend(local(self.paragraph));
+            word.extend(local(self.word));
+            let first = targets.partition_point(|range| range.end <= start);
+            for (i, target) in targets.iter().enumerate().skip(first) {
+                if target.start >= self.cursor.get() {
+                    break;
+                }
+                if let Some(range) = local(target) {
+                    let hit = Highlight::new().key(format!("read-at-{i}")).bg(Color::TRANSPARENT);
+                    hits.push((std::iter::once(range).collect(), hit));
+                }
+            }
+        }
+        (paragraph, word)
+    }
+}
+
+#[test]
+fn reading_marks_the_right_occurrence_across_parts() {
+    let reading = Reading {
+        source: "Read this.\n\nRead this.",
+        cursor: Cell::new(0),
+        paragraph: &(12..22),
+        word: &(17..21),
+    };
+    assert_eq!(reading.ranges("Read this.\n", &[], &mut vec![]), (vec![], vec![]));
+    let (paragraph, word) = reading.ranges("\nRead this.\n", &[], &mut vec![]);
+    assert_eq!(paragraph.first(), Some(&(1..11)));
+    assert_eq!(word.first(), Some(&(6..10)));
+}
+
 struct Painter<'a> {
     app: &'a App,
     message: &'a Message,
@@ -276,6 +355,7 @@ struct Painter<'a> {
     look: Rc<Look>,
     prose: MarkdownStyle,
     marks: Option<&'a Marks>,
+    reading: Option<Reading<'a>>,
     page: Option<Page<'a>>,
     streaming: bool,
     preview: bool,
@@ -346,7 +426,24 @@ impl Painter<'_> {
 
     /// What find marks in the next run of Markdown. Called in reading order, as it counts.
     fn found(&self, words: &str) -> Found {
-        self.marks.map(|marks| marks.markdown(words, self.dialect)).unwrap_or_default()
+        let Some(reading) = &self.reading else {
+            return self.marks.map(|marks| marks.markdown(words, self.dialect)).unwrap_or_default();
+        };
+        let mut found = vec![];
+        let (paragraph, current) =
+            reading.ranges(words, &self.message.hit_test.borrow(), &mut found);
+        if paragraph.is_empty() {
+            return found;
+        }
+        let colors = &self.app.colors;
+        found.push((paragraph, Highlight::new().bg(colors.accent.alpha(0.12))));
+        if !current.is_empty() {
+            found.push((
+                current,
+                Highlight::new().bg(colors.accent).fg(colors.canvas).key(crate::CURRENT_WORD),
+            ));
+        }
+        found
     }
 
     fn piece(&self, piece: &Piece, number: usize, growing: bool, found: Found) -> El {
@@ -493,7 +590,8 @@ impl Painter<'_> {
     fn details(&self, details: &Details, growing: bool) -> El {
         let c = &self.app.colors;
         let open = self.look.choices.details.get(&details.id).copied().unwrap_or(details.open)
-            || self.marks.is_some();
+            || self.marks.is_some()
+            || self.reading.is_some();
         let (key, id) = (self.look.key.clone(), details.id);
         let summary = match details.summary.trim() {
             "" => t!(self.app, "Details"),

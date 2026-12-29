@@ -330,8 +330,24 @@ fn occurrence<'a>(plain: &'a str, quote: &t3_core::citation::Citation) -> Option
     Some((words, index))
 }
 
+pub fn follow(tx: &mut Tx, thread: &ThreadRef, pane: ChatPane, item: &str) {
+    let viewport = viewport_key(thread);
+    tx.release_stick_bottom(&viewport);
+    tx.scroll_center_highlight_unless_visible_in(
+        viewport,
+        row_key(pane, item),
+        t3_markdown::CURRENT_WORD,
+    );
+}
+
 fn land_on(app: &mut App, tx: &mut Tx, thread: &ThreadRef, row: Key, item: &str) {
     let pane = ChatPane::of(app, thread);
+    if !t3_thread_find::is_open(app, thread)
+        && t3_settings_system::read_aloud::position(app, thread, item).is_some()
+    {
+        follow(tx, thread, pane, &row);
+        return;
+    }
     let viewport = viewport_key(thread);
     tx.release_stick_bottom(&viewport);
     let citation = pane.get_mut::<Timeline>(app).citation.take();
