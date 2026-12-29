@@ -32,6 +32,21 @@ pub(crate) struct Hover {
 #[derive(Default)]
 pub(crate) struct Cache(HashMap<Link, (Instant, Option<Card>)>);
 
+impl Cache {
+    pub fn forget(&mut self, environment: &EnvironmentId) {
+        self.0.retain(|link, _| !matches!(link, Link::Web(id, _) if id == environment));
+    }
+
+    fn finish(&mut self, link: &Link, started: Instant, card: Option<Card>) {
+        // A reconnect or a newer read may have replaced this request.
+        if let Some(entry) = self.0.get_mut(link)
+            && entry.0 == started
+        {
+            *entry = (Instant::now(), card);
+        }
+    }
+}
+
 struct Card {
     scope: String,
     title: String,
@@ -121,10 +136,11 @@ pub fn over(
         };
         let Some(input) = input else { return };
         let environment = environment.clone();
-        app.get_mut::<Cache>().0.insert(link.clone(), (Instant::now(), None));
+        let started = Instant::now();
+        app.get_mut::<Cache>().0.insert(link.clone(), (started, None));
         app.call(&environment, method, input, move |app, tx, answer| {
             let card = answer.ok().and_then(|value| Card::read(&value, kind));
-            app.get_mut::<Cache>().0.insert(link, (Instant::now(), card));
+            app.get_mut::<Cache>().finish(&link, started, card);
             tx.animated();
         });
     });
@@ -209,6 +225,25 @@ pub fn draw(app: &App) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_late_answer_cannot_replace_a_newer_read_or_another_machines_card() {
+        let mut cache = Cache::default();
+        let link = |id: &str| Link::Web(id.into(), "https://github.com/team/app/pull/12".into());
+        let (a, b) = (link("a"), link("b"));
+        let started = Instant::now();
+        cache.0.insert(a.clone(), (started, None));
+        cache.0.insert(b.clone(), (started, None));
+        cache.forget(&"a".into());
+        assert!(!cache.0.contains_key(&a));
+        assert!(cache.0.contains_key(&b));
+        cache.0.insert(a.clone(), (started + Duration::from_secs(1), None));
+        let value = json!({"repository":"team/app","number":12,"title":"Old","state":"open"});
+        cache.finish(&a, started, Card::read(&value, Change::PullRequest));
+        assert!(cache.0[&a].1.is_none());
+        cache.finish(&b, started, Card::read(&value, Change::PullRequest));
+        assert_eq!(cache.0[&b].1.as_ref().unwrap().title, "Old");
+    }
 
     #[test]
     fn issue_and_pull_request_previews_read_their_own_tracker_fields() {

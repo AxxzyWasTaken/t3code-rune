@@ -41,7 +41,10 @@ pub fn register(app: &mut App) {
     app.insert(state);
     app.insert(preview::Cache::default());
     app.insert_per_window::<preview::Hover>();
-    app.on::<Connected>(|app, _, _| media::reconnected(app));
+    app.on::<Connected>(|app, _, Connected(environment)| {
+        app.get_mut::<preview::Cache>().forget(environment);
+        media::reconnected(app);
+    });
     app.on::<Navigate>(|app, _, Navigate(route)| {
         preview::clear(app);
         if !route.is_modal() {

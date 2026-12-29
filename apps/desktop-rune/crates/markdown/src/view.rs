@@ -192,7 +192,9 @@ pub fn draw(
     let choices = Rc::clone(state.choices(key));
     let arrived = state.media.arrived.get();
     let words = Words::new(app);
-    let version = hash((message.id, choices.revision, prefs.word_wrap, arrived, &words, page));
+    // Cached link handlers capture the conversation, and item IDs can repeat on another machine.
+    let version =
+        hash((message.id, thread, choices.revision, prefs.word_wrap, arrived, &words, page));
     let look = Look {
         key: key.into(),
         colors: app.colors,
