@@ -3,7 +3,7 @@
 use rune::{Cx, El, Tx, el};
 use rune_kit::{ImageZoom, Preview};
 use serde_json::json;
-use t3_core::intent::{Navigate, OpenPanel, OpenPicture, Panel};
+use t3_core::intent::{Navigate, OpenPanel, OpenPicture, Panel, PanelRevision};
 use t3_core::{App, Route, ThreadRef};
 use t3_prefs::client::BrowserLinkTarget;
 use t3_prefs::client::settings;
@@ -51,16 +51,68 @@ pub fn follow(app: &mut App, tx: &mut Tx, look: &Look, href: &str) {
 }
 
 pub fn web(app: &mut App, tx: &mut Tx, thread: Option<&ThreadRef>, url: &str) {
+    PanelRevision::advance(app);
     let Some(thread) = thread else { return t3_ui::open_link(app, tx, url) };
     if let Some(panel) = links::workflow_run(url) {
         return show(app, tx, thread, panel);
     }
-    let change = links::change(url);
-    if change.is_some() && (tx.mods().cmd || tx.mods().ctrl) {
+    let commit = commit_sha(app, thread, url);
+    let mods = tx.mods();
+    if (commit.is_some() && (mods.alt || mods.shift))
+        || ((mods.cmd || mods.ctrl) && (commit.is_some() || links::change(url).is_some()))
+    {
         return t3_ui::open_link(app, tx, url);
     }
+    if settings(app).pull_request_links_open_in_app
+        && let Some(sha) = commit
+        && let Some(cwd) = root(app, Some(thread))
+        && app.environments.contains_key(&thread.environment)
+    {
+        let revision = PanelRevision::current(app);
+        let input = json!({
+            "cwd": cwd, "commitSha": sha, "metadataOnly": true,
+            "ignoreWhitespace": settings(app).diff_ignore_whitespace,
+        });
+        let owner = thread.clone();
+        let url = url.to_owned();
+        return app.call(
+            &thread.environment,
+            "review.getDiffPreview",
+            input,
+            move |app, tx, reply| {
+                if revision != PanelRevision::current(app)
+                    || root(app, Some(&owner)) != Some(cwd)
+                    || commit_sha(app, &owner, &url).as_ref() != Some(&sha)
+                {
+                    return;
+                }
+                let found = reply.ok().is_some_and(|preview| {
+                    preview["sources"].as_array().is_some_and(|sources| {
+                        sources
+                            .iter()
+                            .any(|source| source["kind"] == "commit" && source["headRef"] == sha)
+                    })
+                });
+                if found {
+                    show(app, tx, &owner, Panel::Commit(sha.into()));
+                } else {
+                    open_web(app, tx, &owner, &url);
+                }
+            },
+        );
+    }
+    open_web(app, tx, thread, url);
+}
+
+fn commit_sha(app: &App, thread: &ThreadRef, url: &str) -> Option<String> {
+    let store = app.try_get::<t3_store::Store>()?;
+    let project = store.project(&thread.environment, &store.thread(thread)?.project_id)?;
+    project.repository_identity.as_ref()?.commit_sha(url)
+}
+
+fn open_web(app: &mut App, tx: &mut Tx, thread: &ThreadRef, url: &str) {
     let environment = thread.environment.clone();
-    match change.filter(|_| settings(app).pull_request_links_open_in_app) {
+    match links::change(url).filter(|_| settings(app).pull_request_links_open_in_app) {
         Some(Change::PullRequest) => {
             show(app, tx, thread, Panel::PullRequest { environment, url: url.to_owned() });
         }
