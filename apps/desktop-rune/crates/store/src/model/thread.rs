@@ -128,6 +128,9 @@ records! {
         /// A refusal can arrive before the shell lists the work that blocked the command.
         #[serde(skip)]
         pub background_work_refused: bool,
+        /// A change saved on this device until the machine can take it.
+        #[serde(skip)]
+        pub pending_triage: bool,
         pub running_subagent_count: Option<u32>,
         pub provider_instance_history: Vec<Id>,
         pub goal: Option<Box<Goal>>,

@@ -342,6 +342,12 @@ impl RowView<'_> {
             .shrink_by(0.0)
             .items_center()
             .justify_end()
+            .children(self.facts.thread.pending_triage.then(|| {
+                text(t(self.app, "Pending", &[]))
+                    .font(font::SMALL)
+                    .color(self.app.colors.text_muted)
+                    .mr(6.0)
+            }))
             .child(self.corner())
             .child(self.controls(menu_open))
     }
