@@ -135,7 +135,7 @@ pub fn register(app: &mut App) {
     app.on(folders::added);
     home::register(app);
     input::register(app);
-    app.insert(workspace::Recovery::default());
+    workspace::register(app);
     offline::register(app);
     stop::register(app);
     suggestion::register(app);

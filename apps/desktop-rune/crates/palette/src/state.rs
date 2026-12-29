@@ -268,7 +268,6 @@ fn follow_text(app: &mut App, tx: &mut Tx) -> bool {
         Page::Root if is_path => {
             let Some(home) = search::home_machine(app) else { return false };
             palette_mut(app).write("");
-            browse::forget(app);
             push(app, tx, Page::Folder(home, Purpose::AddProject), &typed);
         }
         Page::Folder(_, Purpose::AddProject) if !is_path && from_root => {

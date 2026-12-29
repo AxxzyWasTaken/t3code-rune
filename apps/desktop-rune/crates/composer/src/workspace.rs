@@ -1,10 +1,11 @@
 //! A failed turn can point at a folder which has since come back, or been replaced.
 
 use std::collections::HashMap;
+use std::time::Instant;
 
 use rune::{El, Tx, col, el, row, text};
 use serde_json::json;
-use t3_core::{App, ThreadRef};
+use t3_core::{App, RpcError, ThreadRef, intent};
 use t3_prefs::{server, t};
 use t3_store::{Id, Store};
 use t3_ui::{Button, ButtonKind, ButtonSize, Confirm, Icon, Toast, confirm, font, icon, toast};
@@ -23,14 +24,33 @@ pub struct MissingWorkspace {
 
 #[derive(Clone, Copy, PartialEq)]
 enum State {
-    Checking,
+    Checking(Instant),
     Missing,
     Clear,
-    Moving,
+    Moving(Instant),
 }
 
 #[derive(Default)]
-pub(crate) struct Recovery(HashMap<ThreadRef, (MissingWorkspace, State)>);
+struct Recovery(HashMap<ThreadRef, (MissingWorkspace, State)>);
+
+pub(crate) fn register(app: &mut App) {
+    app.insert(Recovery::default());
+    // The folder might return while the machine is away. Recheck it on reconnect.
+    app.on::<intent::Disconnected>(|app, _, intent::Disconnected(environment)| {
+        app.get_mut::<Recovery>().0.retain(|thread, _| &thread.environment != environment);
+    });
+}
+
+fn checked(answer: Result<serde_json::Value, RpcError>) -> State {
+    match answer {
+        // A lost connection says nothing about whether the missing folder came back.
+        Err(RpcError::Disconnected(_) | RpcError::Interrupted) => State::Missing,
+        // A connection without filesystem read permission must still be able to send.
+        Err(_) => State::Clear,
+        Ok(value) if value["entries"][0]["kind"] == "directory" => State::Clear,
+        Ok(_) => State::Missing,
+    }
+}
 
 fn failure(app: &App, thread: &ThreadRef) -> Option<MissingWorkspace> {
     let store = app.get::<Store>();
@@ -63,12 +83,14 @@ impl MissingWorkspace {
     }
 
     fn check(&self, app: &mut App, tx: &mut Tx) {
-        if failure(app, &self.thread).as_ref() != Some(self)
-            || matches!(self.state(app), Some(State::Checking | State::Moving))
+        if !app.environments.contains_key(&self.thread.environment)
+            || failure(app, &self.thread).as_ref() != Some(self)
+            || matches!(self.state(app), Some(State::Checking(_) | State::Moving(_)))
         {
             return;
         }
-        self.set(app, State::Checking);
+        let checking = State::Checking(Instant::now());
+        self.set(app, checking);
         tx.animated();
         let request = self.clone();
         let input = json!({"paths":[self.path]});
@@ -77,15 +99,10 @@ impl MissingWorkspace {
             "filesystem.getMetadata",
             input,
             move |app, tx, answer| {
-                if request.state(app) != Some(State::Checking) {
+                if request.state(app) != Some(checking) {
                     return;
                 }
-                // A connection without filesystem read permission must still be able to send.
-                let missing = answer
-                    .ok()
-                    .and_then(|value| Some(value.get("entries")?.get(0)?["kind"] != "directory"))
-                    .unwrap_or(false);
-                request.set(app, if missing { State::Missing } else { State::Clear });
+                request.set(app, checked(answer));
                 tx.animated();
             },
         );
@@ -135,7 +152,8 @@ impl MissingWorkspace {
             }
             None => json!({"type":"scratch"}),
         };
-        self.set(app, State::Moving);
+        let moving = State::Moving(Instant::now());
+        self.set(app, moving);
         tx.animated();
         let request = self.clone();
         let input = json!({"threadId":self.thread.thread,"target":target});
@@ -144,7 +162,7 @@ impl MissingWorkspace {
             "threads.moveWorkspace",
             input,
             move |app, tx, result| {
-                if request.state(app) != Some(State::Moving) {
+                if request.state(app) != Some(moving) {
                     return;
                 }
                 let message = match result {
@@ -218,7 +236,8 @@ pub(crate) fn banner(app: &App, thread: &ThreadRef) -> Option<El> {
             );
         }
     }
-    let check = if state == Some(State::Checking) { "Checking…" } else { "Check again" };
+    let check =
+        if matches!(state, Some(State::Checking(_))) { "Checking…" } else { "Check again" };
     actions = actions.child(
         button("workspace-check", check)
             .kind(ButtonKind::Ghost)
@@ -244,11 +263,20 @@ mod tests {
     use t3_store::fixtures;
 
     #[test]
+    fn checking_distinguishes_a_returned_folder_from_a_lost_connection() {
+        assert!(checked(Ok(json!({"entries":[null]}))) == State::Missing);
+        assert!(checked(Ok(json!({"entries":[{"kind":"file"}]}))) == State::Missing);
+        assert!(checked(Err(RpcError::Disconnected("offline".into()))) == State::Missing);
+        assert!(checked(Err(RpcError::Failed(json!({})))) == State::Clear);
+        assert!(checked(Ok(json!({"entries":[{"kind":"directory"}]}))) == State::Clear);
+    }
+
+    #[test]
     fn only_the_current_failure_blocks_its_folder_until_recovery() {
         let mut app = App::default();
         t3_store::register(&mut app);
         t3_prefs::register_in(&mut app, &std::env::temp_dir().join(t3_store::new_id().as_ref()));
-        app.insert(Recovery::default());
+        register(&mut app);
         let thread = fixtures::fill(&mut app).long;
         let mut tx = Tx::default();
         let path = "/home/dev/.worktrees/atlas/search";
@@ -260,6 +288,11 @@ mod tests {
         assert!(blocked(&app, &thread));
         missing.set(&mut app, State::Clear);
         assert!(!blocked(&app, &thread));
+        app.emit(&mut tx, intent::Disconnected("another".into()));
+        assert!(!blocked(&app, &thread));
+        app.emit(&mut tx, intent::Disconnected(thread.environment.clone()));
+        assert!(blocked(&app, &thread));
+        missing.set(&mut app, State::Clear);
         fixtures::patch(&mut app, &mut tx, &thread.thread, json!({"latestRunId":"new"}));
         assert!(blocked(&app, &thread));
         fixtures::patch(&mut app, &mut tx, &thread.thread, json!({"worktreePath":null}));
