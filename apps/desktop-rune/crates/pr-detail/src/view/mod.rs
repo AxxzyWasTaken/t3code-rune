@@ -10,6 +10,7 @@ mod merge;
 mod people;
 mod stack;
 mod summary;
+mod threads;
 
 pub use menu::copy_number;
 

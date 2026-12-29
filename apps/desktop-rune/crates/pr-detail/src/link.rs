@@ -149,11 +149,9 @@ fn submit(app: &mut App, tx: &mut Tx) {
     });
 }
 
-pub fn dialog(app: &App, thread: &ThreadRef) {
+pub fn dialog(app: &App) {
     let state = app.get::<Linking>();
-    if state.thread.as_ref() != Some(thread) {
-        return;
-    }
+    let Some(thread) = state.thread.as_ref() else { return };
     Dialog::new(DIALOG, t(app, "Link pull request", &[]))
         .description(t(app, "Paste a pull request URL or enter 123 / #123.", &[]))
         .width(440.0)

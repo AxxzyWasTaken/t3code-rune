@@ -20,7 +20,7 @@ use t3_core::{App, EnvironmentId};
 use t3_pr_code::{ShowCode, ShowGuide};
 
 use crate::state::{Key, Tab};
-pub use link::{dialog as link_dialog, open as open_link_dialog};
+pub use link::open as open_link_dialog;
 
 /// Emitted on the pull requests page when another part of a stack is chosen there. Beside a
 /// thread the right panel opens it instead.
@@ -38,6 +38,15 @@ pub fn register(app: &mut App) {
     });
     app.on::<ShowGuide>(|app, tx, ShowGuide { environment, url }| {
         state::show_tab(app, tx, &Key::new(environment, url), Tab::Guide);
+    });
+    app.command("thread.linkPullRequest", |app, tx| {
+        if let t3_core::Route::Thread(thread) = app.route.clone() {
+            link::open(app, tx, &thread);
+        }
+    });
+    app.fill(t3_core::Slot::Overlay("link-pull-request"), |app, _| {
+        link::dialog(app);
+        rune::el().absolute(0.0, 0.0)
     });
     app.command("pullRequest.copyNumber", |app, tx| {
         if let Some(key) = state::front(app) {

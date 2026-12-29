@@ -23,12 +23,14 @@ pub fn button(scene: &Scene) -> El {
         .size(ButtonSize::Sm)
         .kind(ButtonKind::GhostMuted)
         .build(app);
+    super::threads::picker(scene);
     menu(app, "pr-menu", trigger, |menu| {
         let mut menu = menu.placement(Placement::BottomEnd).min_width(230.0).max_width(300.0);
         let threads = threads(scene);
         if !threads.is_empty() {
             menu = menu.label(scene.t("Threads")).items(threads).separator();
         }
+        menu = super::threads::items(scene, menu).separator();
         let refresh = MenuItem::new(scene.t("Refresh"))
             .icon(Icon::RefreshCw)
             .disabled(scene.pr.detail.loading)

@@ -45,6 +45,17 @@ fn page(key: &str, title: String, icon: Icon, terms: &[&str], to: Page) -> Item 
 pub fn all(app: &App) -> Vec<Item> {
     let mut items = Vec::new();
     starting(app, &mut items);
+    if let Route::Thread(thread) = &app.route
+        && app.get::<Store>().thread(thread).is_some()
+    {
+        items.push(command(
+            "link-pull-request",
+            t(app, "Link pull request to thread", &[]),
+            Icon::Link2,
+            &["link", "pull request", "pr", "merge request", "mr", "attach", "stack"],
+            "thread.linkPullRequest",
+        ));
+    }
     if let Some(place) = place(app) {
         if matches!(app.route, Route::Thread(_)) {
             open_thread(app, &place, &mut items);
