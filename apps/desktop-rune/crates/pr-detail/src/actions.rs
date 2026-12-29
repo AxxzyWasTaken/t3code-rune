@@ -598,7 +598,10 @@ mod tests {
         };
         let mut app = open();
         assert_eq!(merge_method(&app, &key), Some(MergeMethod::Merge));
+        ui_state::set(&mut app, ui_state::PULL_REQUEST_MERGE_METHOD, &"invalid");
+        assert_eq!(merge_method(&app, &key), Some(MergeMethod::Merge));
         choose_method(&mut app, &mut Tx::default(), &key, MergeMethod::Rebase);
+        assert!(pr(&app, &key).unwrap().busy.is_empty());
         t3_prefs::flush(&app);
         drop(app);
         let reopened = open();

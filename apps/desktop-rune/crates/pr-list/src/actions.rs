@@ -128,7 +128,7 @@ fn merge_method(
     {
         return Err(refused);
     }
-    let allowed = |method: &&str| detail["mergeCapabilities"].get(*method) != Some(&json!(false));
+    let allowed = |method: &&str| detail["mergeCapabilities"][*method] == true;
     let methods = names(detail, "/capabilities/mergeMethods").into_iter().filter(allowed);
     let methods: Vec<&str> = methods.collect();
     let method = preferred.into_iter().find(|method| methods.contains(method));
@@ -379,6 +379,11 @@ mod tests {
         });
         assert_eq!(merge_method(&detail, ["merge", "rebase"]).as_deref(), Ok("rebase"));
         assert_eq!(merge_method(&detail, ["merge"]).as_deref(), Ok("squash"));
+        let mut missing = detail.clone();
+        missing["capabilities"]["mergeMethods"] = json!(["fast-forward", "squash"]);
+        assert_eq!(merge_method(&missing, ["fast-forward"]).as_deref(), Ok("squash"));
+        missing["mergeCapabilities"] = Value::Null;
+        assert!(merge_method(&missing, ["squash"]).is_err());
         let draft = with(detail.clone(), &json!({ "isDraft": true }));
         assert!(merge_method(&draft, []).is_err());
         let refused = with(detail, &json!({ "viewerPermissions": { "actions": [] } }));

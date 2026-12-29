@@ -28,12 +28,12 @@ pub(crate) struct Pull {
     pub link: Option<PullRequestLink>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 enum Action {
     Resolve,
     Ready,
     Fix,
-    Merge,
+    Merge(String),
 }
 
 fn can(detail: &PullDetail, action: &str) -> bool {
@@ -45,7 +45,10 @@ fn is_conflicting(detail: &PullDetail) -> bool {
     detail.state == "open" && detail.mergeability == "conflicting"
 }
 
-fn next_action(detail: &PullDetail) -> Option<Action> {
+fn next_action(
+    detail: &PullDetail,
+    preferred: impl IntoIterator<Item = &'static str>,
+) -> Option<Action> {
     if detail.state != "open" {
         return None;
     }
@@ -58,23 +61,25 @@ fn next_action(detail: &PullDetail) -> Option<Action> {
     match rollup(&detail.checks) {
         Some(Rollup::Failing) => Some(Action::Fix),
         Some(Rollup::Pending) => None,
-        _ => can(detail, "merge").then_some(Action::Merge),
+        _ if can(detail, "merge") => merge_method(detail, preferred).map(Action::Merge),
+        _ => None,
     }
 }
 
 /// Skip preferences the host refuses, falling back to its first available method.
-fn merge_method(detail: &PullDetail, preferred: impl IntoIterator<Item = &'static str>) -> String {
-    let refused = |method: &str| {
-        detail.merge_capabilities.as_ref().is_some_and(|it| it.get(method) == Some(&false))
-    };
-    let allowed = detail.capabilities.merge_methods.iter().filter(|method| !refused(method));
-    let allowed: Vec<_> = allowed.map(String::as_str).collect();
-    preferred
-        .into_iter()
-        .find(|method| allowed.contains(method))
-        .or_else(|| allowed.first().copied())
-        .unwrap_or("merge")
-        .to_owned()
+fn merge_method(
+    detail: &PullDetail,
+    preferred: impl IntoIterator<Item = &'static str>,
+) -> Option<String> {
+    let permissions = detail.merge_capabilities.as_ref()?;
+    let methods = &detail.capabilities.merge_methods;
+    let allowed = |method: &str| permissions.get(method) == Some(&true);
+    for name in preferred {
+        if allowed(name) && methods.iter().any(|method| method == name) {
+            return Some(name.to_owned());
+        }
+    }
+    methods.iter().find(|method| allowed(method)).cloned()
 }
 
 fn is_gitlab(app: &App, thread: &ThreadRef, pull: &Pull) -> bool {
@@ -166,8 +171,10 @@ pub(crate) fn row_of(app: &App, thread: &ThreadRef, pull: &Pull) -> El {
         .child(mark)
         .child(title);
     let head = pressable(app, head, label, open);
-    let action =
-        next_action(detail).map(|next| action_button(app, thread, pull, detail, next, gitlab));
+    let settings = server::project_settings(app, &thread.environment, &pull.at.project);
+    let preferred = ui_state::merge_methods(app, settings.pull_request_merge_method);
+    let action = next_action(detail, preferred)
+        .map(|next| action_button(app, thread, pull, detail, next, gitlab));
     let shows_checks = !is_conflicting(detail) && !detail.is_draft;
     let checks = rollup(&detail.checks).filter(|_| shows_checks);
     let checks = checks.map(|it| checks::button(app, &format!("{key}-checks"), it, &detail.checks));
@@ -251,9 +258,6 @@ fn action_button(
     let what = busy_key(&pull.at);
     let is_waiting = is_busy(app, &what);
     let term = if gitlab { "merge request" } else { "pull request" };
-    let settings = server::project_settings(app, &thread.environment, &pull.at.project);
-    let preferred = ui_state::merge_methods(app, settings.pull_request_merge_method);
-    let method = merge_method(detail, preferred);
     let (label, tip) = match next {
         Action::Resolve => (
             t_in(app, "verb, resolves merge conflicts", "Resolve", &[]),
@@ -268,18 +272,18 @@ fn action_button(
             t_in(app, "verb, marks a draft pull request ready for review", "Ready", &[]),
             t3_prefs::t!(app, "Mark this {term} as ready for review", term = term),
         ),
-        Action::Merge if is_waiting => (t(app, "Merging...", &[]), String::new()),
-        Action::Merge => (
+        Action::Merge(_) if is_waiting => (t(app, "Merging...", &[]), String::new()),
+        Action::Merge(ref method) => (
             t_in(app, "verb, merges a pull request", "Merge", &[]),
             t3_prefs::t!(app, "Merge this {term} ({method})", term = term, method = method.clone()),
         ),
     };
-    let blocked = next == Action::Merge && detail.unresolved_threads_block_merge;
+    let blocked = matches!(next, Action::Merge(_)) && detail.unresolved_threads_block_merge;
     let tip = if blocked { t(app, "Resolve all threads before merging", &[]) } else { tip };
     let (reference, pull, detail) = (thread.clone(), pull.clone(), detail.clone());
     let kind = match next {
         Action::Resolve | Action::Fix => ButtonKind::GhostDanger,
-        Action::Ready | Action::Merge => ButtonKind::Ghost,
+        Action::Ready | Action::Merge(_) => ButtonKind::Ghost,
     };
     Button::new(label)
         .key(format!("{what}-action"))
@@ -295,7 +299,9 @@ fn action_button(
                 }
                 Action::Fix => write(app, tx, &reference, prompts::fix(&detail, number, url)),
                 Action::Ready => run(app, tx, &reference, &pull.at, "ready", None, &detail),
-                Action::Merge => ask(app, tx, &reference, &pull.at, &method, &detail, gitlab),
+                Action::Merge(ref method) => {
+                    ask(app, tx, &reference, &pull.at, method, &detail, gitlab)
+                }
             }
         })
         .build(app)
@@ -390,6 +396,7 @@ mod tests {
                 actions: actions.clone(),
                 merge_methods: vec!["merge".into(), "squash".into()],
             },
+            merge_capabilities: Some([("merge".into(), true), ("squash".into(), true)].into()),
             viewer_permissions: PullPermissions { actions },
             ..PullDetail::default()
         }
@@ -399,28 +406,32 @@ mod tests {
     fn the_button_offers_what_stands_in_the_way() {
         let check = |status: &str| vec![Check { status: status.into(), ..Check::default() }];
         let mut detail = open();
-        assert_eq!(next_action(&detail), Some(Action::Merge));
+        assert_eq!(next_action(&detail, []), Some(Action::Merge("merge".into())));
         detail.checks = check("pending");
-        assert_eq!(next_action(&detail), None);
+        assert_eq!(next_action(&detail, []), None);
         detail.checks = check("failure");
-        assert_eq!(next_action(&detail), Some(Action::Fix));
+        assert_eq!(next_action(&detail, []), Some(Action::Fix));
         detail.is_draft = true;
-        assert_eq!(next_action(&detail), Some(Action::Ready));
+        assert_eq!(next_action(&detail, []), Some(Action::Ready));
         detail.viewer_permissions.actions.clear();
-        assert_eq!(next_action(&detail), None);
+        assert_eq!(next_action(&detail, []), None);
         detail.mergeability = "conflicting".into();
-        assert_eq!(next_action(&detail), Some(Action::Resolve));
+        assert_eq!(next_action(&detail, []), Some(Action::Resolve));
         detail.state = "merged".into();
-        assert_eq!(next_action(&detail), None);
+        assert_eq!(next_action(&detail, []), None);
     }
 
     #[test]
     fn a_merge_uses_the_projects_method_only_where_it_is_allowed() {
         let mut detail = open();
-        assert_eq!(merge_method(&detail, ["squash", "merge"]), "squash");
-        assert_eq!(merge_method(&detail, ["rebase", "squash"]), "squash");
-        assert_eq!(merge_method(&detail, ["rebase"]), "merge");
-        detail.merge_capabilities = Some([("merge".to_owned(), false)].into());
-        assert_eq!(merge_method(&detail, []), "squash");
+        assert_eq!(merge_method(&detail, ["squash", "merge"]).as_deref(), Some("squash"));
+        assert_eq!(merge_method(&detail, ["rebase", "squash"]).as_deref(), Some("squash"));
+        assert_eq!(merge_method(&detail, ["rebase"]).as_deref(), Some("merge"));
+        detail.merge_capabilities = Some([("merge".into(), false), ("squash".into(), true)].into());
+        assert_eq!(merge_method(&detail, ["merge"]).as_deref(), Some("squash"));
+        detail.merge_capabilities = Some([("merge".into(), false)].into());
+        assert_eq!(next_action(&detail, ["merge", "squash"]), None);
+        detail.merge_capabilities = None;
+        assert_eq!(next_action(&detail, ["squash"]), None);
     }
 }
