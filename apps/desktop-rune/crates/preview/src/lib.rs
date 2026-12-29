@@ -35,8 +35,8 @@ use t3_prefs::keys;
 
 pub use annotate::{NoteTools, Written, comment, comment_mut, connect_notes};
 pub use float::{
-    FloatRequested, Revealed, float, float_current, float_device, hide_device, panel_closed,
-    view as floating,
+    DockDevice, FloatRequested, Revealed, float, float_current, float_device, hide_device,
+    panel_closed, view as floating,
 };
 use state::{Browser, browser};
 pub use state::{PageClosed, is_incognito, reopen};

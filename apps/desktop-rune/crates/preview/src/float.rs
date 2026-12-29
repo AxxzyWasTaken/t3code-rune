@@ -31,6 +31,12 @@ pub struct Revealed {
 /// The person wants the page of this thread's panel over the chat, and the panel closed.
 pub struct FloatRequested(pub ThreadRef);
 
+pub struct DockDevice {
+    pub host: ThreadRef,
+    pub thread: ThreadRef,
+    pub target: t3_device::Target,
+}
+
 pub struct Float {
     /// Whose tab it is: the chat's own thread, or a side chat in its panel.
     pub thread: ThreadRef,
@@ -162,8 +168,10 @@ pub fn dock(app: &mut App, tx: &mut Tx, host: &ThreadRef) {
         }
         Content::Device(key) => {
             t3_device::set_floating(app, &thread, false);
-            t3_device::select(app, &thread, key);
-            Panel::Device
+            if let Some(target) = t3_device::Target::find(app, &thread, &key) {
+                app.emit(tx, DockDevice { host: host.clone(), thread, target });
+            }
+            return;
         }
     };
     app.emit(tx, OpenPanel { thread, panel });

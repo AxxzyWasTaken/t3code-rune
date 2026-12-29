@@ -25,10 +25,14 @@ pub fn view(
     let floating = panel_width.is_none();
     let key = format!("device-{}-{}-{}", thread.environment, device.host_id, device.id);
     let (started, ended, gone) = (thread.clone(), thread.clone(), device.key());
+    let target = device.key();
     let root = row()
         .key(key)
         .min_h(0.0)
-        .on_mount(move |app: &mut App, _: &mut Tx| live::start(app, &started, floating))
+        .on_mount(move |app: &mut App, _: &mut Tx| {
+            state::select(app, &started, target.clone());
+            live::start(app, &started, floating)
+        })
         .on_unmount(move |app: &mut App, _: &mut Tx| live::end(app, &ended, &gone, floating));
     let Some(live) = live::live(app, thread).filter(|live| live.device.is(&device.key())) else {
         return root;

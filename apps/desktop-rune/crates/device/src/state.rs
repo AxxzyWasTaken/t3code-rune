@@ -162,6 +162,14 @@ pub fn thread_mut<'a>(app: &'a mut App, thread: &ThreadRef) -> &'a mut Thread {
 /// The device `thread` shows: the one picked for it, while the server keeps it open.
 pub fn active<'a>(app: &'a App, thread: &ThreadRef) -> Option<&'a Device> {
     let target = self::thread(app, thread)?.target.as_ref()?;
+    session_device(app, thread, target)
+}
+
+pub fn session_device<'a>(
+    app: &'a App,
+    thread: &ThreadRef,
+    target: &DeviceKey,
+) -> Option<&'a Device> {
     let state = &environment(app, &thread.environment)?.state;
     let open = |session: &Session| {
         session.thread_id == *thread.thread
@@ -348,19 +356,30 @@ pub fn open(app: &mut App, thread: &ThreadRef, device: Device) {
     state.error = None;
     let of = thread.clone();
     app.call(&thread.environment, "device.open", payload, move |app, tx, result| {
+        let on_screen = crate::live::live(app, &of).is_some();
         let state = thread_mut(app, &of);
         if state.operation != operation {
             return;
         }
-        state.opening = None;
+        let Some(requested) = state.opening.take() else { return };
         match result {
             Ok(session) => {
                 let id = |name: &str| session[name].as_str().unwrap_or_default().to_owned();
-                state.target = Some((id("hostId"), id("deviceId")));
+                let key = (id("hostId"), id("deviceId"));
+                let target = crate::Target {
+                    key: key.clone(),
+                    name: requested.name,
+                    platform: requested.platform,
+                };
+                // Another tab may have come to the front while this device booted.
+                if !on_screen {
+                    state.target = Some(key);
+                }
                 // Some servers acknowledge an open before publishing the snapshot.
                 if let Ok(opened) = serde_json::from_value::<Session>(session) {
                     environment_mut(app, &of.environment).seen.insert(opened);
                 }
+                app.emit(tx, crate::Picked(of, target));
             }
             Err(error) => state.error = Some(model::error_text(&error)),
         }
@@ -372,9 +391,11 @@ pub fn select(app: &mut App, thread: &ThreadRef, key: DeviceKey) {
     thread_mut(app, thread).target = Some(key);
 }
 
-/// Back to the list. The device keeps running and stays open for the thread.
-pub fn close(app: &mut App, thread: &ThreadRef) {
-    thread_mut(app, thread).target = None;
+/// Closing a tab leaves its device running and open for the thread.
+pub fn close(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
+    if let Some(key) = thread_mut(app, thread).target.take() {
+        app.emit(tx, crate::Closed(thread.clone(), key));
+    }
 }
 
 pub fn power_off(app: &mut App, thread: &ThreadRef) {
@@ -391,7 +412,13 @@ pub fn power_off(app: &mut App, thread: &ThreadRef) {
         let state = thread_mut(app, &of);
         if state.operation == operation {
             match result {
-                Ok(_) => state.target = None,
+                Ok(_) => {
+                    let key = (host, device);
+                    if state.target.as_ref() == Some(&key) {
+                        state.target = None;
+                    }
+                    app.emit(tx, crate::Closed(of, key));
+                }
                 Err(error) => state.error = Some(model::error_text(&error)),
             }
             tx.animated();
