@@ -89,6 +89,7 @@ pub fn build(app: &App, target: &ThreadRef, look: RowLook) -> El {
         (facts.unread, facts.woke, facts.snoozed, facts.can_snooze, tick),
         (shape, look, menu_open, &*layout, Split::is_right(app, target, look.selected)),
         (driver, provider_name, &view.machine, tr(app).code(), t3_images::revision(app)),
+        settings.sidebar_thread_group_tint,
     );
     rune::memo(id, version, || view.draw(&layout, menu_open))
 }
@@ -106,7 +107,14 @@ impl RowView<'_> {
         match self.look.place {
             Place::Group { last, active } => {
                 let row = row.grow(1.0).min_w(0.0);
-                rune::row().w_full().child(self.rail(last, active)).child(row)
+                let icon = self.facts.thread.group.as_ref().and_then(|group| group.icon.as_ref());
+                let bottom = if last { 8.0 } else { 0.0 };
+                rune::row()
+                    .w_full()
+                    .corners([0.0, 0.0, bottom, bottom])
+                    .fill(crate::group::tint(self.app, icon))
+                    .child(self.rail(last, active))
+                    .child(row)
             }
             _ => row.w_full(),
         }

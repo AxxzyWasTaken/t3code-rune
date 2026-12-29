@@ -6,6 +6,9 @@
 
 mod files;
 
+mod icon_data;
+pub mod icon_picker;
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::mpsc::{Sender, channel};

@@ -26,7 +26,6 @@ pulldown-cmark = { version = "0.13", default-features = false }
 # Playback, MP3 decoding and, through its re-exported cpal, the microphone.
 rodio = { version = "0.23", default-features = false, features = ["playback", "mp3"] }
 tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
-unicode-segmentation = "1"
 ureq = { version = "3", features = ["json"] }
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
