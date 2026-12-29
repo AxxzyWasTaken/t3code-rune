@@ -11,6 +11,7 @@ use crate::speech::CallPhase;
 pub struct Snapshot {
     /// The bot, as `desktopPetKey` names it.
     pub key: String,
+    pub thread: Id,
     pub name: String,
     pub art: Art,
     /// The state to draw.
@@ -117,6 +118,14 @@ pub struct Call {
     pub text: String,
 }
 
+/// The pet, chat and display the person chose from the overlay.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScreenRequest {
+    pub key: String,
+    pub thread: Id,
+    pub display: [i32; 4],
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Hide,
@@ -135,8 +144,8 @@ pub enum Action {
         card: Id,
         approve: bool,
     },
-    Look(String),
-    Watch(String),
+    Look(ScreenRequest),
+    Watch(ScreenRequest),
     StopWatching,
     ScreenSettings,
     DismissCall(String),

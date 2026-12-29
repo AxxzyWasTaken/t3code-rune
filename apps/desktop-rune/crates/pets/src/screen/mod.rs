@@ -19,13 +19,13 @@ use rune::{
 };
 use serde_json::{Value, json};
 use t3_core::{App, ThreadRef};
-use t3_prefs::{server, t, ui_state};
+use t3_prefs::{server, t};
 use t3_store::{Attachment, Id, NewMessage, send_message};
 
 use crate::{
     bots::{self, Entry},
     publisher,
-    snapshot::Place,
+    snapshot::ScreenRequest,
     talk,
 };
 
@@ -45,12 +45,21 @@ pub struct Screen {
     last_look: Option<Instant>,
 }
 
+impl Drop for Screen {
+    fn drop(&mut self) {
+        if let Some(target) = &self.target {
+            target.cancelled.store(true, Ordering::Release);
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Target {
     key: String,
     bot: Id,
     thread: ThreadRef,
     connection: u64,
+    display: [i32; 4],
     cancelled: Arc<AtomicBool>,
 }
 
@@ -78,7 +87,9 @@ impl Target {
             && allowed()
             && publisher::can_watch(app)
             && (!watching(app) || publisher::shows_watch(app, &self.key))
-            && bots::entries(app).iter().any(|entry| self.matches(app, entry))
+            && t3_prefs::client::settings(app).desktop_pets_enabled
+            && publisher::master(app, &bots::entries(app))
+                .is_some_and(|entry| self.matches(app, &entry))
     }
 }
 
@@ -95,9 +106,8 @@ pub fn sync(app: &mut App, master: Option<&Entry>) {
         && publisher::can_watch(app)
     {
         if let Some(watch) = &mut app.get_mut::<Screen>().watch {
-            if entry.bot.screen_watch.is_some() {
-                watch.confirmed = true;
-            } else if watch.confirmed {
+            let since = entry.bot.screen_watch.as_ref().and_then(|watch| watch["since"].as_str());
+            if !watch.same_session(since) {
                 clear(app);
             }
         }
@@ -129,18 +139,25 @@ pub fn stop(app: &mut App) {
     clear(app);
 }
 
-fn begin(app: &mut App, key: &str) -> Option<Target> {
+fn begin(app: &mut App, request: ScreenRequest) -> Option<Target> {
     let entry = publisher::master(app, &bots::entries(app))?;
-    if entry.key() != key || !allowed() || !publisher::can_watch(app) {
+    if entry.key() != request.key
+        || entry.bot.thread_id != request.thread
+        || !t3_prefs::client::settings(app).desktop_pets_enabled
+        || !allowed()
+        || !publisher::can_watch(app)
+    {
         return None;
     }
     let connection = server::connection(app, &entry.environment)?;
     if let Some(target) = &app.get::<Screen>().target {
-        return target.matches(app, &entry).then(|| target.clone());
+        return (target.matches(app, &entry) && target.display == request.display)
+            .then(|| target.clone());
     }
     let screen = app.get_mut::<Screen>();
     let target = Target {
-        key: entry.key(),
+        key: request.key,
+        display: request.display,
         thread: entry.thread(),
         bot: entry.bot.id,
         connection,
@@ -150,11 +167,11 @@ fn begin(app: &mut App, key: &str) -> Option<Target> {
     Some(target)
 }
 
-pub fn start(app: &mut App, key: &str) {
+pub fn start(app: &mut App, request: ScreenRequest) {
     if watching(app) {
         return;
     }
-    let Some(target) = begin(app, key) else { return };
+    let Some(target) = begin(app, request) else { return };
     app.get_mut::<Screen>().watch = Some(Watch::default());
     let payload = json!({"botId": target.bot, "on": true});
     app.call(
@@ -165,8 +182,10 @@ pub fn start(app: &mut App, key: &str) {
             if !target.active(app, tx) || !watching(app) {
                 return;
             }
-            if !result.is_ok_and(|bot| bot.get("screenWatch").is_some_and(|watch| !watch.is_null()))
-            {
+            let since = result.as_ref().ok().and_then(|bot| bot["screenWatch"]["since"].as_str());
+            let Some(watch) = &mut app.get_mut::<Screen>().watch else { return };
+            watch.acknowledged = since.map(str::to_owned);
+            if since.is_none() || (watch.since.is_some() && !watch.confirmed()) {
                 clear(app);
                 failed(app, tx);
             } else {
@@ -182,8 +201,7 @@ fn poll(app: &App, target: Target) {
         if target.cancelled.load(Ordering::Acquire) || !watching(app) {
             return;
         }
-        if !target.current(app)
-            || !app.get::<Screen>().watch.as_ref().is_some_and(|watch| watch.confirmed)
+        if !target.current(app) || !app.get::<Screen>().watch.as_ref().is_some_and(Watch::confirmed)
         {
             stop(app);
             publisher::refresh(app, tx);
@@ -195,8 +213,8 @@ fn poll(app: &App, target: Target) {
     });
 }
 
-pub fn look(app: &mut App, key: &str) {
-    if let Some(target) = begin(app, key) {
+pub fn look(app: &mut App, request: ScreenRequest) {
+    if let Some(target) = begin(app, request) {
         capture(app, target, Trigger::Click);
     }
 }
@@ -205,7 +223,7 @@ pub fn look(app: &mut App, key: &str) {
 pub fn listen(app: &mut App, key: &str) {
     let screen = app.get::<Screen>();
     let Some(target) = screen.target.clone() else { return };
-    if !screen.watch.as_ref().is_some_and(|watch| watch.confirmed)
+    if !screen.watch.as_ref().is_some_and(Watch::confirmed)
         || target.key != key
         || !target.current(app)
         || screen.last_look.is_some_and(|when| when.elapsed() < Duration::from_secs(10))
@@ -213,10 +231,9 @@ pub fn listen(app: &mut App, key: &str) {
         return;
     }
     let Some(handle) = app.handle.clone() else { return };
-    let Some(display) = display(app) else { return };
     let recording = screen.recording;
     std::thread::spawn(move || {
-        let image = grab(Some(display), &target.cancelled).and_then(|frame| frame.image());
+        let image = grab(target.display, false, &target.cancelled).and_then(|frame| frame.image());
         handle.update(move |app: &mut App, _| {
             if target.current(app) && app.get::<Screen>().recording == recording {
                 app.get_mut::<Screen>().voice = image;
@@ -266,26 +283,19 @@ enum Trigger {
     Change,
 }
 
-fn display(app: &App) -> Option<[i32; 4]> {
-    let saved = ui_state::get::<Place>(app, talk::PLACE).and_then(|place| place.display);
-    let displays = rune::displays();
-    let display = displays
-        .iter()
-        .find(|it| it.name == saved && saved.is_some())
-        .or_else(|| displays.iter().find(|it| it.primary))?;
-    Some(display.native_bounds().map(|v| v.round() as i32))
+/// A change of monitors must not silently move a capture to a different screen.
+pub fn display_changed(app: &mut App, tx: &mut Tx) {
+    if app.get::<Screen>().target.is_some() {
+        stop(app);
+        publisher::refresh(app, tx);
+    }
 }
 
 fn capture(app: &App, target: Target, trigger: Trigger) {
     let Some(handle) = app.handle.clone() else { return };
     let change = matches!(trigger, Trigger::Change);
-    let display = if change { None } else { display(app) };
     std::thread::spawn(move || {
-        let frame = if change {
-            grab(None, &target.cancelled)
-        } else {
-            display.and_then(|bounds| grab(Some(bounds), &target.cancelled))
-        };
+        let frame = grab(target.display, change, &target.cancelled);
         handle.update(move |app: &mut App, tx| {
             if !target.active(app, tx) {
                 return;
@@ -320,7 +330,7 @@ use macos::capture as grab;
 #[cfg(windows)]
 use windows::capture as grab;
 #[cfg(not(any(target_os = "macos", windows)))]
-fn grab(_: Option<[i32; 4]>, _: &AtomicBool) -> Option<Frame> {
+fn grab(_: [i32; 4], _: bool, _: &AtomicBool) -> Option<Frame> {
     None
 }
 
@@ -423,6 +433,13 @@ fn persist(app: &App, target: Target, trigger: Trigger, frame: Frame) {
     });
 }
 
+/// A watch belongs to the display the person put the pet on.
+#[cfg(any(target_os = "macos", windows, test))]
+fn on_display([x, y]: [i32; 2], [left, top, width, height]: [i32; 4]) -> bool {
+    (left..left.saturating_add(width)).contains(&x)
+        && (top..top.saturating_add(height)).contains(&y)
+}
+
 struct Window {
     key: String,
     title: String,
@@ -483,13 +500,30 @@ impl Frame {
 
 #[derive(Default)]
 struct Watch {
-    confirmed: bool,
+    since: Option<String>,
+    acknowledged: Option<String>,
     previous: Option<(String, Vec<u8>)>,
     dirty: bool,
     last: Option<Instant>,
 }
 
 impl Watch {
+    fn confirmed(&self) -> bool {
+        self.since.is_some() && self.since == self.acknowledged
+    }
+
+    // A stop followed immediately by another desktop starting a watch may arrive
+    // as one stream update. The replacement session has no local consent.
+    fn same_session(&mut self, since: Option<&str>) -> bool {
+        match &self.since {
+            Some(original) => Some(original.as_str()) == since,
+            None => {
+                self.since = since.map(str::to_owned);
+                since.is_none() || self.acknowledged.is_none() || self.confirmed()
+            }
+        }
+    }
+
     /// The first frame is a baseline. Send a changed window after it holds still for one check.
     fn observe(&mut self, key: String, pixels: Vec<u8>, now: Instant) -> (bool, bool) {
         let Some((before, old)) = self.previous.as_ref() else {

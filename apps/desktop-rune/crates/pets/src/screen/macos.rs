@@ -17,7 +17,7 @@ struct Active {
     bounds: [f64; 4],
 }
 
-fn run(command: &mut Command) -> Option<Vec<u8>> {
+fn run(command: &mut Command, cancelled: &AtomicBool) -> Option<Vec<u8>> {
     let mut child = command.stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     let start = Instant::now();
     loop {
@@ -25,7 +25,10 @@ fn run(command: &mut Command) -> Option<Vec<u8>> {
             Ok(Some(status)) if status.success() => {
                 return Some(child.wait_with_output().ok()?.stdout);
             }
-            Ok(None) if start.elapsed() < Duration::from_secs(5) => {
+            Ok(None)
+                if !cancelled.load(Ordering::Acquire)
+                    && start.elapsed() < Duration::from_secs(5) =>
+            {
                 std::thread::sleep(Duration::from_millis(20))
             }
             _ => {
@@ -37,16 +40,19 @@ fn run(command: &mut Command) -> Option<Vec<u8>> {
     }
 }
 
-fn active(text: bool) -> Option<Active> {
+fn active(text: bool, cancelled: &AtomicBool) -> Option<Active> {
     let script = include_str!("window.jxa.js");
-    let bytes = run(Command::new("/usr/bin/osascript").args([
-        "-l",
-        "JavaScript",
-        "-e",
-        script,
-        if text { "text" } else { "image" },
-        &std::process::id().to_string(),
-    ]))?;
+    let bytes = run(
+        Command::new("/usr/bin/osascript").args([
+            "-l",
+            "JavaScript",
+            "-e",
+            script,
+            if text { "text" } else { "image" },
+            &std::process::id().to_string(),
+        ]),
+        cancelled,
+    )?;
     let active: Active = serde_json::from_slice(&bytes).ok()?;
     (active.pid != std::process::id()).then_some(active)
 }
@@ -55,7 +61,7 @@ fn active(text: bool) -> Option<Active> {
 pub(super) fn with_labels(mut window: Window, cancelled: &AtomicBool) -> Window {
     if !cancelled.load(Ordering::Acquire)
         && privacy::status(Permission::Accessibility).is_granted()
-        && let Some(current) = active(true)
+        && let Some(current) = active(true, cancelled)
         && window.key == format!("{}:{}:{}", current.pid, current.id, current.title)
     {
         window.text = current.text;
@@ -63,7 +69,7 @@ pub(super) fn with_labels(mut window: Window, cancelled: &AtomicBool) -> Window 
     window
 }
 
-pub(super) fn capture(display: Option<[i32; 4]>, cancelled: &AtomicBool) -> Option<Frame> {
+pub(super) fn capture(display: [i32; 4], watching: bool, cancelled: &AtomicBool) -> Option<Frame> {
     if cancelled.load(Ordering::Acquire) {
         return None;
     }
@@ -72,17 +78,22 @@ pub(super) fn capture(display: Option<[i32; 4]>, cancelled: &AtomicBool) -> Opti
     }
     let mut command = Command::new("/usr/sbin/screencapture");
     command.args(["-x", "-o", "-t", "jpg"]);
-    let window = if let Some([x, y, w, h]) = display {
+    let window = if !watching {
+        let [x, y, w, h] = display;
         command.arg(format!("-R{x},{y},{w},{h}"));
         None
     } else {
-        let active = active(false)?;
+        let active = active(false, cancelled)?;
         command.args(["-l", &active.id.to_string()]);
         let [x, y, w, h] = active.bounds;
+        let center = [(x + w / 2.0) as i32, (y + h / 2.0) as i32];
+        if !super::on_display(center, display) {
+            return None;
+        }
         Some(Window {
             key: format!("{}:{}:{}", active.pid, active.id, active.title),
             right: (x + w) as i32,
-            center: [(x + w / 2.0) as i32, (y + h / 2.0) as i32],
+            center,
             title: active.title,
             text: active.text,
         })
@@ -93,9 +104,18 @@ pub(super) fn capture(display: Option<[i32; 4]>, cancelled: &AtomicBool) -> Opti
     let folder = std::env::temp_dir().join(format!("pet-{}", t3_store::new_id()));
     std::fs::DirBuilder::new().mode(0o700).create(&folder).ok()?;
     let path = folder.join("screen.jpg");
-    let bytes = run(command.arg(&path)).and_then(|_| std::fs::read(&path).ok());
+    let bytes = run(command.arg(&path), cancelled).and_then(|_| std::fs::read(&path).ok());
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_dir(&folder);
+    if cancelled.load(Ordering::Acquire) {
+        return None;
+    }
+    if let Some(window) = &window {
+        let current = active(false, cancelled)?;
+        if window.key != format!("{}:{}:{}", current.pid, current.id, current.title) {
+            return None;
+        }
+    }
     let (width, height, pixels) =
         rune::raster_rgba_contain(&bytes?, 1920, 1200, rune::ImageLimits::new()).ok()?;
     Frame::new(width, height, pixels, window)

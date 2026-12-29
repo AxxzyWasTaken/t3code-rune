@@ -70,7 +70,7 @@ pub fn register(app: &mut App) {
 }
 
 fn follow(app: &mut App, environment: EnvironmentId) {
-    if !bots::enabled(app, &environment) {
+    if !crate::index::has_section(app, "pet") || !bots::enabled(app, &environment) {
         app.get_mut::<Bots>().0.remove(&environment);
         return;
     }
@@ -100,6 +100,9 @@ fn follow(app: &mut App, environment: EnvironmentId) {
 fn follow_microphone(app: &mut App, tick: Option<&mut Tx>, visit: u32) {
     const EVERY: Duration = Duration::from_millis(1500);
     if !app.shows(&PAGE) || app.get::<Microphone>().visit != visit {
+        return;
+    }
+    if app.shows(&PAGE) && !crate::index::has_section(app, "pet") {
         return;
     }
     let status = privacy::status(Permission::Microphone);
@@ -194,6 +197,9 @@ fn permissions(app: &App) -> El {
 }
 
 pub fn view(app: &App, _cx: &mut Cx<App>) -> El {
+    if !crate::index::has_section(app, "pet") {
+        return rune::el();
+    }
     let settings = client::settings(app);
     let mut rows =
         vec![device_toggle(app, "desktop-pet", field!(desktop_pets_enabled), false).build(app)];

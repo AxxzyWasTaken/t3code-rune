@@ -89,8 +89,8 @@ pub fn act(app: &mut App, tx: &mut Tx, action: Action) {
             clear(app);
             answer_card(app, &of, &card, approve);
         }
-        Action::Look(key) => screen::look(app, &key),
-        Action::Watch(key) => screen::start(app, &key),
+        Action::Look(request) => screen::look(app, request),
+        Action::Watch(request) => screen::start(app, request),
         Action::StopWatching => screen::stop(app),
         Action::ScreenSettings => {
             app.emit(tx, intent::Navigate(Route::Settings("pet")));
@@ -183,6 +183,9 @@ fn follow_recording(app: &App, before: Voice) {
         }
         if busy {
             follow_recording(app, now);
+        } else {
+            // A permission refusal or failed transcription has no submit callback.
+            screen::cancel_voice(app);
         }
     });
 }

@@ -7,7 +7,7 @@ use crate::layout::Area;
 use crate::mind::{Menu, Mind, Submenu};
 use crate::overlay::Pet;
 use crate::presence::Care;
-use crate::snapshot::Action;
+use crate::snapshot::{Action, ScreenRequest};
 use crate::view::open_this;
 
 const ROW: f32 = 28.0;
@@ -42,11 +42,17 @@ fn items(pet: &Pet, menu: Menu) -> Vec<Item> {
     }
     let mut rows =
         vec![item("Switch Pet", Does::Opens(Submenu::Switch)), item("Open Chat", Does::OpensChat)];
-    let key = &pet.mind.shown.key;
     if crate::screen::allowed() {
-        rows.push(item("Look at My Screen", Does::Acts(Action::Look(key.clone()))));
-        if !pet.mind.shown.watching {
-            rows.push(item("Watch My Screen", Does::Acts(Action::Watch(key.clone()))));
+        if let Some(display) = pet.display_bounds() {
+            let request = ScreenRequest {
+                key: pet.mind.shown.key.clone(),
+                thread: pet.mind.shown.thread.clone(),
+                display,
+            };
+            rows.push(item("Look at My Screen", Does::Acts(Action::Look(request.clone()))));
+            if !pet.mind.shown.watching {
+                rows.push(item("Watch My Screen", Does::Acts(Action::Watch(request))));
+            }
         }
     } else if crate::screen::SUPPORTED {
         rows.push(item("Let It See My Screen…", Does::Acts(Action::ScreenSettings)));

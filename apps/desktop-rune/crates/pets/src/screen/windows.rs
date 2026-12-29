@@ -10,7 +10,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use super::{AtomicBool, Frame, Ordering, Window};
 
-pub(super) fn capture(display: Option<[i32; 4]>, cancelled: &AtomicBool) -> Option<Frame> {
+pub(super) fn capture(display: [i32; 4], watching: bool, cancelled: &AtomicBool) -> Option<Frame> {
     if cancelled.load(Ordering::Acquire) {
         return None;
     }
@@ -20,12 +20,16 @@ pub(super) fn capture(display: Option<[i32; 4]>, cancelled: &AtomicBool) -> Opti
         let hwnd = GetForegroundWindow();
         let mut pid = 0;
         let mut bounds = RECT::default();
-        let window = if display.is_none() {
+        let window = if watching {
             if hwnd.is_null()
                 || GetWindowThreadProcessId(hwnd, &mut pid) == 0
                 || pid == std::process::id()
                 || GetWindowRect(hwnd, &mut bounds) == 0
             {
+                return None;
+            }
+            let center = [bounds.left.midpoint(bounds.right), bounds.top.midpoint(bounds.bottom)];
+            if !super::on_display(center, display) {
                 return None;
             }
             let mut title = [0u16; 301];
@@ -36,13 +40,16 @@ pub(super) fn capture(display: Option<[i32; 4]>, cancelled: &AtomicBool) -> Opti
                 title,
                 text: None,
                 right: bounds.right,
-                center: [(bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2],
+                center,
             })
         } else {
             None
         };
-        let [left, top, width, height] =
-            display.unwrap_or([0, 0, bounds.right - bounds.left, bounds.bottom - bounds.top]);
+        let [left, top, width, height] = if watching {
+            [0, 0, bounds.right.checked_sub(bounds.left)?, bounds.bottom.checked_sub(bounds.top)?]
+        } else {
+            display
+        };
         if width <= 0 || height <= 0 || width.checked_mul(height)? > 40_000_000 {
             return None;
         }
@@ -60,7 +67,9 @@ pub(super) fn capture(display: Option<[i32; 4]>, cancelled: &AtomicBool) -> Opti
             if old.is_null() {
                 return None;
             }
-            let ok = if window.is_some() {
+            let ok = if cancelled.load(Ordering::Acquire) {
+                false
+            } else if window.is_some() {
                 PrintWindow(hwnd, dc, PW_RENDERFULLCONTENT) != 0 && GetForegroundWindow() == hwnd
             } else {
                 BitBlt(dc, 0, 0, width, height, screen, left, top, SRCCOPY) != 0

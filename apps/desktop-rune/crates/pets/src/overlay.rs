@@ -227,7 +227,16 @@ impl Pet {
         self.mind.place(at.unwrap_or_else(|| self.mind.area.default_anchor(size)));
     }
 
+    pub fn display_bounds(&self) -> Option<[i32; 4]> {
+        self.display.as_ref().map(|display| display.native_bounds().map(|v| v.round() as i32))
+    }
+
     fn move_to(&mut self, display: Display) {
+        if self.display.as_ref().is_some_and(|old| {
+            old.id != display.id || old.native_bounds() != display.native_bounds()
+        }) {
+            self.app.update(crate::screen::display_changed);
+        }
         (self.mind.area, self.mind.screen) = measure(&display);
         if let Some(window) = &self.window {
             window.set_display(target(&display));

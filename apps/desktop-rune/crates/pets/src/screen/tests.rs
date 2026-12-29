@@ -35,7 +35,11 @@ fn a_server_without_bots_cannot_start_or_resume_a_watch() {
     bots::register(&mut app);
     app.insert(publisher::Publisher::default());
     app.insert(Screen::default());
-    start(&mut app, "old:pet");
+    let request =
+        ScreenRequest { key: "old:pet".into(), thread: "chat".into(), display: [0, 0, 100, 100] };
+    start(&mut app, request.clone());
+    look(&mut app, request);
+    assert!(app.get::<Screen>().target.is_none());
     assert!(!watching(&app));
     listen(&mut app, "old:pet");
     assert!(app.get::<Screen>().voice.is_none());
@@ -43,6 +47,7 @@ fn a_server_without_bots_cannot_start_or_resume_a_watch() {
         key: "old:pet".into(),
         bot: "pet".into(),
         thread: ThreadRef { environment: "old".into(), thread: "chat".into() },
+        display: [0, 0, 100, 100],
         connection: 1,
         cancelled: Arc::default(),
     };
@@ -72,4 +77,21 @@ fn a_watch_on_another_desktop_is_not_consent_here() {
     assert!(!watching(&app));
     listen(&mut app, &entry.key());
     assert!(app.get::<Screen>().target.is_none());
+}
+
+#[test]
+fn watch_stays_on_the_pets_display_and_stops_on_a_replacement_session() {
+    let left = [-1920, 0, 1920, 1080];
+    assert!(on_display([-1, 1079], left));
+    assert!(!on_display([0, 500], left));
+    assert!(!on_display([-500, 1080], left));
+    let mut watch = Watch::default();
+    assert!(watch.same_session(None));
+    assert!(watch.same_session(Some("first")));
+    assert!(!watch.confirmed());
+    watch.acknowledged = Some("first".into());
+    assert!(watch.confirmed());
+    assert!(watch.same_session(Some("first")));
+    assert!(!watch.same_session(Some("second")));
+    assert!(!watch.same_session(None));
 }

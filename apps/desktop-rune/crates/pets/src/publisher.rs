@@ -61,15 +61,6 @@ struct Line {
     read: bool,
 }
 
-/// The bot the desktop shows: the chosen one, else the first on this computer's server.
-pub fn master(app: &App, bots: &[Entry]) -> Option<Entry> {
-    let chosen = client::settings(app).desktop_pet_key.as_deref();
-    let home = server::primary_environment(app);
-    let is_home = |entry: &&Entry| Some(&entry.environment) == home.as_ref();
-    let chosen = bots.iter().find(|entry| Some(entry.key().as_str()) == chosen);
-    chosen.or_else(|| bots.iter().find(is_home)).or(bots.first()).cloned()
-}
-
 pub fn can_watch(app: &App) -> bool {
     app.get::<Publisher>().overlay.as_ref().is_some_and(overlay::Handle::can_watch)
 }
@@ -82,6 +73,15 @@ pub fn follow_window(app: &App, center: [i32; 2], right: i32) {
     if let Some(overlay) = &app.get::<Publisher>().overlay {
         overlay.follow_window(center, right);
     }
+}
+
+/// The bot the desktop shows: the chosen one, else the first on this computer's server.
+pub fn master(app: &App, bots: &[Entry]) -> Option<Entry> {
+    let chosen = client::settings(app).desktop_pet_key.as_deref();
+    let home = server::primary_environment(app);
+    let is_home = |entry: &&Entry| Some(&entry.environment) == home.as_ref();
+    let chosen = bots.iter().find(|entry| Some(entry.key().as_str()) == chosen);
+    chosen.or_else(|| bots.iter().find(is_home)).or(bots.first()).cloned()
 }
 
 /// A bot's name, with its machine when there are bots on several.
@@ -432,6 +432,7 @@ fn snapshot(
     let card = cards.into_iter().flatten().find(|card| card.answered_at.is_none());
     let snapshot = Snapshot {
         name: bot.name.clone(),
+        thread: bot.thread_id.clone(),
         art,
         state: over.unwrap_or(&own.presence.state).to_owned(),
         status: over.unwrap_or(own.presence.status).to_owned(),
