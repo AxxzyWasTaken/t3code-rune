@@ -99,9 +99,16 @@ pub fn branch_notice(app: &App, thread: &ThreadRef, has_content: bool) -> Option
         ))
         .child(restore)
         .child(dismiss);
-    Some(line.on_mount(move |app: &mut App, _: &mut Tx| {
-        app.get_mut::<Branches>().notices.revealed.insert(change.clone());
-    }))
+    let shown = change.clone();
+    Some(
+        line.on_mount(move |app: &mut App, _: &mut Tx| {
+            app.get_mut::<Branches>().notices.revealed.insert(shown.clone());
+        })
+        .on_unmount(move |app: &mut App, _: &mut Tx| {
+            // A later change back to the same branch should wait for a draft again.
+            app.get_mut::<Branches>().notices.revealed.remove(&change);
+        }),
+    )
 }
 
 /// Require an explicit clean result from the same checkout, even if the live status was clean.

@@ -413,6 +413,42 @@ mod tests {
     }
 
     #[test]
+    fn only_a_local_checkout_that_differs_from_the_thread_warns_on_input() {
+        use t3_store::fixtures;
+        let mut app = App::default();
+        t3_store::register(&mut app);
+        t3_prefs::register_in(&mut app, &std::env::temp_dir().join(t3_store::new_id().as_ref()));
+        crate::register(&mut app);
+        let thread = fixtures::fill(&mut app).long;
+        connect(&mut app, &thread.environment);
+        let mut tx = Tx::default();
+        let key = (thread.environment.clone(), "/home/dev/atlas".to_owned());
+        let checkout = |app: &mut App, branch: &str| {
+            app.get_mut::<Branches>().checkouts.entry(key.clone()).or_default().status =
+                Some(checkout::Status {
+                    is_repo: true,
+                    branch: Some(branch.to_owned()),
+                    ..Default::default()
+                });
+        };
+        checkout(&mut app, "main");
+        let notice = |app: &App, typed| crate::branch_notice(app, &thread, typed).is_some();
+        assert!(!notice(&app, true)); // Own worktree.
+        fixtures::patch(
+            &mut app,
+            &mut tx,
+            &thread.thread,
+            json!({"worktreePath":null,"branch":"topic"}),
+        );
+        assert!(!notice(&app, false));
+        assert!(notice(&app, true));
+        checkout(&mut app, "topic");
+        assert!(!notice(&app, true));
+        checkout(&mut app, "other");
+        assert!(notice(&app, true));
+    }
+
+    #[test]
     fn a_project_can_be_added_to_the_machines_without_it() {
         let mut app = App::default();
         t3_store::register(&mut app);
