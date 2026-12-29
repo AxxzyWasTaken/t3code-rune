@@ -9,6 +9,7 @@ use t3_core::{App, motion};
 use t3_diff::{InlineDiff, spring_under};
 use t3_markdown::Page;
 use t3_prefs::{now_ms, parse_time, t, t_in, tr};
+use t3_settings_system::voice;
 use t3_ui::{Button, ButtonKind, ButtonSize, Icon, font, icon, text_area};
 
 use crate::act;
@@ -344,6 +345,12 @@ fn editor(app: &App, key: &Key, review: &Review, id: &str, edit: &Editing, bodie
             ready: !empty && review.notes.busy.is_none(),
             key,
             preview: Some((edit.preview, bodies.0.get(id).cloned().unwrap_or_else(el))),
+            read: |review, id| {
+                review.notes.editing.as_ref().filter(|(at, _)| at == id).map(|(_, x
+            },
+            get: |review, id| {
+                review.notes.editing.as_mut().filter(|(at, _)| at == id).map(|(_, x
+            },
             id,
             cancel: |app, key, _| {
                 if let Some(review) = find_mut(app, key) {
@@ -393,6 +400,8 @@ fn reply_writer(app: &App, key: &Key, review: &Review, id: &str, edit: &TextEdit
             ready: !edit.text.trim().is_empty() && review.notes.busy.is_none(),
             key,
             preview: None,
+            read: |review, id| review.notes.replies.get(id),
+            get: |review, id| review.notes.replies.get_mut(id),
             id,
             cancel: |app, key, id| {
                 if let Some(review) = find_mut(app, key) {
@@ -417,14 +426,35 @@ struct Writer<'a> {
     key: &'a Key,
     id: &'a str,
     preview: Option<(bool, El)>,
+    read: for<'r> fn(&'r Review, &str) -> Option<&'r TextEdit>,
+    get: for<'r> fn(&'r mut Review, &str) -> Option<&'r mut TextEdit>,
     cancel: fn(&mut App, &Key, &str),
     submit: fn(&mut App, &Key, &str),
 }
 
 fn writer(app: &App, w: Writer) -> El {
-    let Writer { cancel, submit, ready, .. } = w;
+    let Writer { cancel, submit, ready, get, .. } = w;
     let of = || (w.key.clone(), w.id.to_owned());
     let (edited, pressed, left, sent) = (of(), of(), of(), of());
+    let owner = format!("{}/{}/{}/{}", w.name, w.key.environment, w.key.url, w.id);
+    let (a, b) = (of(), of());
+    let read = w.read;
+    let project =
+        find(app, w.key).and_then(|review| review.reference.as_ref()).map(|r| r.project.as_str());
+    let mic = if w.waiting {
+        None
+    } else {
+        voice::comment::microphone(
+            app,
+            &owner,
+            &w.key.environment,
+            project,
+            move |app| read(find(app, &a.0)?, &a.1),
+            move |app| get(find_mut(app, &b.0)?, &b.1),
+            |_| {},
+        )
+    };
+    let busy = voice::busy(app, &owner);
     let field = Field {
         key: format!("{}-field", w.name),
         edit: w.edit,
@@ -439,7 +469,9 @@ fn writer(app: &App, w: Writer) -> El {
             true
         }
         Press::Enter if event.mods.cmd || event.mods.ctrl => {
-            submit(app, &pressed.0, &pressed.1);
+            if !busy {
+                submit(app, &pressed.0, &pressed.1);
+            }
             true
         }
         _ => false,
@@ -471,6 +503,7 @@ fn writer(app: &App, w: Writer) -> El {
         .w_full()
         .gap(6.0)
         .justify_end()
+        .children(mic)
         .child(
             Button::new(t(app, "Cancel", &[]))
                 .key(format!("{}-cancel", w.name))
@@ -488,7 +521,7 @@ fn writer(app: &App, w: Writer) -> El {
                 .primary()
                 .size(ButtonSize::Xs)
                 .busy(w.waiting)
-                .disabled(!ready)
+                .disabled(!ready || busy)
                 .on_press(move |app, _| submit(app, &sent.0, &sent.1))
                 .build(app),
         );

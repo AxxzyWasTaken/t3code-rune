@@ -10,6 +10,7 @@
 //! ```
 
 mod apple;
+pub mod comment;
 pub mod consent;
 mod insert;
 pub mod languages;
@@ -79,6 +80,7 @@ pub enum Phase {
 
 struct Session {
     id: u64,
+    window: Option<std::sync::Arc<str>>,
     target: Target,
     destination: Option<Destination>,
     phase: Phase,
@@ -154,7 +156,20 @@ pub(crate) fn register(app: &mut App) {
         apple::probe(app);
     }
     app.fill(t3_core::Slot::Overlay("voice-setup"), setup::view);
-    app.on::<intent::Disconnected>(|app, _, gone| {
+    // Closing a pop-out can discard its whole tree without a final button unmount.
+    app.on_per_window::<intent::Navigate>(|app, _, intent::Navigate(route)| {
+        if matches!(route, t3_core::Route::Home)
+            && app.window().is_some()
+            && app
+                .get::<Voice>()
+                .session
+                .as_ref()
+                .is_some_and(|s| s.window.as_ref() == app.window())
+        {
+            end(app);
+        }
+    });
+    app.on::<intent::Disconnected>(|app, tx, gone| {
         app.get_mut::<Voice>().status.remove(&gone.0);
         let lost = app.get::<Voice>().session.as_ref().is_some_and(|session| {
             let to = session.destination.as_ref();
@@ -162,6 +177,8 @@ pub(crate) fn register(app: &mut App) {
         });
         if lost {
             end(app);
+            let title = t(app, "Voice input stopped because the connection was lost.", &[]);
+            t3_ui::toast(app, tx, t3_ui::Toast::error(title));
         }
     });
 }

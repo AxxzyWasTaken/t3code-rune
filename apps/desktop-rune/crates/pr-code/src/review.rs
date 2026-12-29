@@ -3,6 +3,7 @@
 use rune::{Cx, El, Key as Press, KeyEvent, TextEdit, Tx, col, el, row, text};
 use t3_core::{App, motion};
 use t3_prefs::t;
+use t3_settings_system::voice;
 use t3_ui::{
     Button, ButtonKind, ButtonSize, FieldSize, Icon, Placement, Popover, Segmented, Select, font,
     text_area,
@@ -144,11 +145,32 @@ struct Field<'a> {
     label: String,
     placeholder: String,
     edit: &'a TextEdit,
+    read: fn(&Review) -> &TextEdit,
     get: fn(&mut Review) -> &mut TextEdit,
     send: fn(&mut App, &Key, String),
 }
 
-fn field(app: &App, key: &Key, field: Field, disabled: bool) -> El {
+fn microphone(app: &App, key: &Key, review: &Review, field: &Field) -> (Option<El>, bool) {
+    if review.sending {
+        return (None, false);
+    }
+    let owner = format!("{}/{}/{}", field.name, key.environment, key.url);
+    let (a, b, c) = (key.clone(), key.clone(), key.clone());
+    let (read, write) = (field.read, field.get);
+    let project = review.reference.as_ref().map(|r| r.project.as_str());
+    let mic = voice::comment::microphone(
+        app,
+        &owner,
+        &key.environment,
+        project,
+        move |app| find(app, &a).map(read),
+        move |app| find_mut(app, &b).map(write),
+        move |app| drafts::save(app, &c),
+    );
+    (mic, voice::busy(app, &owner))
+}
+
+fn field(app: &App, key: &Key, field: Field, disabled: bool, busy: bool) -> El {
     let Field { get, send, .. } = field;
     let (edited, changed, pressed) = (key.clone(), key.clone(), key.clone());
     let picked = key.clone();
@@ -170,7 +192,7 @@ fn field(app: &App, key: &Key, field: Field, disabled: bool) -> El {
         move |app| drafts::save(app, &picked),
         move |app, event: &KeyEvent, _| {
             let sends = event.key == Press::Enter && (event.mods.cmd || event.mods.ctrl);
-            if sends {
+            if sends && !busy && !disabled {
                 send(app, &pressed, POPUP.to_owned());
             }
             sends
@@ -185,11 +207,13 @@ fn comment(app: &App, key: &Key, review: &Review, follow_up: Option<Button>) -> 
         label: label.clone(),
         placeholder: label,
         edit: &review.drafts.comment,
+        read: |review| &review.drafts.comment,
         get: |review| &mut review.drafts.comment,
         send: |app, key, _| {
             act::post_comment(app, key, |_, _, _| {});
         },
     };
+    let (mic, busy) = microphone(app, key, review, &area);
     let owner = key.clone();
     let empty = review.drafts.comment.text.trim().is_empty();
     let follow_up = follow_up.map(|button| button.disabled(empty || review.sending).build(app));
@@ -198,7 +222,7 @@ fn comment(app: &App, key: &Key, review: &Review, follow_up: Option<Button>) -> 
         .primary()
         .size(ButtonSize::Xs)
         .busy(review.sending)
-        .disabled(empty)
+        .disabled(busy || empty)
         .on_press(move |app, _| {
             act::post_comment(app, &owner, |_, _, _| {});
         });
@@ -206,13 +230,15 @@ fn comment(app: &App, key: &Key, review: &Review, follow_up: Option<Button>) -> 
         .key("pr-review-comment-form")
         .w_full()
         .gap(8.0)
-        .child(field(app, key, area, review.sending))
+        .child(field(app, key, area, review.sending, busy))
         .child(
             row()
                 .w_full()
                 .flex_wrap()
+                .items_center()
                 .gap(8.0)
                 .justify_end()
+                .children(mic)
                 .children(follow_up)
                 .child(send.build(app)),
         )
@@ -241,6 +267,7 @@ fn review_form(app: &App, key: &Key, review: &Review) -> El {
         label: t(app, "Review summary", &[]),
         placeholder: t(app, placeholder, &[]),
         edit: &review.drafts.summary,
+        read: |review| &review.drafts.summary,
         get: |review| &mut review.drafts.summary,
         send: act::submit,
     };
@@ -274,19 +301,20 @@ fn review_form(app: &App, key: &Key, review: &Review) -> El {
         select.build(app)
     });
     let owner = key.clone();
+    let (mic, busy) = microphone(app, key, review, &area);
     let label = if review.sending { "Submitting..." } else { "Submit review" };
     let send = Button::new(t(app, label, &[]))
         .key("pr-review-submit")
         .kind(ButtonKind::Primary)
         .size(ButtonSize::Compact)
         .busy(review.sending)
-        .disabled(!act::can_submit(review))
+        .disabled(busy || !act::can_submit(review))
         .on_press(move |app, _| act::submit(app, &owner, POPUP.to_owned()));
     col()
         .key("pr-review-form")
         .w_full()
         .gap(8.0)
-        .child(field(app, key, area, review.sending))
+        .child(field(app, key, area, review.sending, busy))
         .children(advice)
         .child(
             row()
@@ -294,6 +322,7 @@ fn review_form(app: &App, key: &Key, review: &Review) -> El {
                 .gap(8.0)
                 .justify_end()
                 .items_center()
+                .children(mic)
                 .children(choose)
                 .child(send.build(app)),
         )

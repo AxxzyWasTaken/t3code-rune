@@ -5,6 +5,7 @@ use rune_kit::Placement;
 use t3_core::citation::{Citation, Cite, Reveal};
 use t3_core::{App, ThreadRef};
 use t3_prefs::t;
+use t3_settings_system::voice;
 use t3_ui::{Button, ButtonSize, Popover, font, text_area};
 
 use crate::{Composer, focus, input, send, view};
@@ -14,6 +15,7 @@ const FIELD: &str = "citation-field";
 
 #[derive(Default)]
 struct Editor {
+    recording: t3_store::Id,
     owner: Option<ThreadRef>,
     source: String,
     at: usize,
@@ -66,14 +68,24 @@ pub fn press(app: &mut App, tx: &mut Tx, thread: &ThreadRef, source: &str) -> bo
 fn edit(app: &mut App, tx: &mut Tx, thread: &ThreadRef, source: &str, quote: &Citation, at: usize) {
     let mut edit = TextEdit::new(quote.comment.clone()).with_return_inserts_newline(true);
     edit.set_caret(edit.text.len());
-    *app.get_mut::<Editor>() =
-        Editor { owner: Some(thread.clone()), source: source.into(), at, edit };
+    *app.get_mut::<Editor>() = Editor {
+        recording: t3_store::new_id(),
+        owner: Some(thread.clone()),
+        source: source.into(),
+        at,
+        edit,
+    };
     t3_ui::open(app, tx, COMMENT);
     tx.focus_when_shown(FIELD, false);
 }
 
 fn save(app: &mut App, tx: &mut Tx, send_now: bool) {
     let editor = app.get::<Editor>();
+    if voice::busy(app, &editor.recording) {
+        let owner = editor.recording.clone();
+        voice::submit_after(app, tx, &owner, move |app, tx| save(app, tx, send_now));
+        return;
+    }
     let Some(thread) = editor.owner.clone() else { return };
     let Some(mut quote) = Citation::parse(&editor.source) else { return };
     let comment = editor.edit.text.trim();
@@ -127,7 +139,11 @@ pub fn draw(app: &App, thread: &ThreadRef) {
             let cancel = Button::new(t(app, "Cancel", &[]))
                 .ghost()
                 .size(ButtonSize::Sm)
-                .on_press(|app, tx| t3_ui::close(app, tx, COMMENT))
+                .on_press(|app, tx| {
+                    let owner = app.get::<Editor>().recording.clone();
+                    voice::comment::cancel(app, &owner);
+                    t3_ui::close(app, tx, COMMENT);
+                })
                 .build(app);
             let save = Button::new(t(app, "Save", &[]))
                 .primary()
@@ -136,8 +152,35 @@ pub fn draw(app: &App, thread: &ThreadRef) {
                 .disabled(too_long)
                 .on_press(|app, tx| save(app, tx, false))
                 .build(app);
-            let buttons =
-                row().w_full().gap(6.0).items_center().justify_end().child(cancel).child(save);
+            let (read, write) = (editor.recording.clone(), editor.recording.clone());
+            let project = app
+                .get::<t3_store::Store>()
+                .thread(thread)
+                .map(|thread| thread.project_id.as_ref());
+            let microphone = voice::comment::microphone(
+                app,
+                &editor.recording,
+                &thread.environment,
+                project,
+                move |app| {
+                    let editor = app.get::<Editor>();
+                    (editor.recording == read && t3_ui::is_open(app, COMMENT))
+                        .then_some(&editor.edit)
+                },
+                move |app| {
+                    let editor = app.get_mut::<Editor>();
+                    (editor.recording == write).then_some(&mut editor.edit)
+                },
+                |_| {},
+            );
+            let buttons = row()
+                .w_full()
+                .gap(6.0)
+                .items_center()
+                .justify_end()
+                .children(microphone)
+                .child(cancel)
+                .child(save);
             col()
                 .w_full()
                 .gap(8.0)

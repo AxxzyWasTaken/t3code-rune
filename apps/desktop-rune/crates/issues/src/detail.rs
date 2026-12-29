@@ -369,7 +369,7 @@ fn description(
         let [at, save, cancel] = [(); 3].map(|()| key.clone());
         editor(
             app,
-            ("issue-body", &title, people(key, held)),
+            ("issue-body", &title, people(key, held), None),
             |body| {
                 t3_markdown::preview(
                     app,
@@ -408,7 +408,7 @@ pub fn people(key: &DetailKey, issue: &Issue) -> Option<Scope> {
 /// A many-line editor with Save and Cancel. Ctrl+Enter saves and Escape gives up.
 pub fn editor(
     app: &App,
-    (key, label, scope): (&str, &str, Option<Scope>),
+    (key, label, scope, microphone): (&str, &str, Option<Scope>, Option<El>),
     render: impl FnOnce(&str) -> El,
     editing: &Editing,
     edit: impl Fn(&mut App) -> Option<&mut Editing> + Clone + 'static,
@@ -438,6 +438,7 @@ pub fn editor(
         .w_full()
         .gap(8.0)
         .justify_end()
+        .children(microphone)
         .child(
             Button::new(t(app, "Cancel", &[]))
                 .key(format!("{key}-cancel"))

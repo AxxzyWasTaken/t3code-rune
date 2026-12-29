@@ -178,6 +178,7 @@ struct FoldSets {
 
 /// A line comment being written.
 pub struct LineDraft {
+    pub recording: t3_store::Id,
     pub place: Place,
     pub path: String,
     pub old_path: Option<String>,
