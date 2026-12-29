@@ -897,7 +897,7 @@ pub fn set_cookies(profile: &Profile, cookies: Vec<Cookie>, done: impl Fn(usize)
     }
     start_com();
     let (name, private) = profile_name(profile);
-    make(false, Home { window: HWND_MESSAGE, profile: name, private }, move |view| {
+    make(false, Home { window: HWND_MESSAGE, profile: name, private, proxy: None }, move |view| {
         let Ok(view) = view else { return done(0) };
         let written = write_cookies(&view, &cookies);
         let _ = unsafe { view.controller.Close() };
