@@ -39,7 +39,7 @@ pub enum Recording {
 
 pub struct Live {
     pub device: Device,
-    floating: bool,
+    views: usize,
     pub kind: HostKind,
     hub: Hub,
     /// Keeps the last frame while the stream reconnects.
@@ -127,10 +127,10 @@ pub fn live_mut<'a>(app: &'a mut App, thread: &ThreadRef) -> Option<&'a mut Live
 }
 
 /// Runs when a thread's active device appears on screen.
-pub fn start(app: &mut App, thread: &ThreadRef, floating: bool) {
+pub fn start(app: &mut App, thread: &ThreadRef) {
     let Some(device) = state::active(app, thread).cloned() else { return };
     if let Some(live) = live_mut(app, thread).filter(|live| live.device.is(&device.key())) {
-        live.floating = floating;
+        live.views += 1;
         return;
     }
     let Some(server) = app.environments.get(&thread.environment) else { return };
@@ -150,7 +150,7 @@ pub fn start(app: &mut App, thread: &ThreadRef, floating: bool) {
         wire: if leased || device.platform == Platform::Ios { Wire::Sim } else { Wire::Emu },
     };
     let live = Live {
-        floating,
+        views: 1,
         kind,
         hub,
         pixels: Pixels::new(),
@@ -192,11 +192,24 @@ pub fn start(app: &mut App, thread: &ThreadRef, floating: bool) {
     }
 }
 
-/// Runs when the device leaves the screen, which can be after the next one has started.
-pub fn end(app: &mut App, thread: &ThreadRef, device: &DeviceKey, floating: bool) {
-    if live(app, thread).is_some_and(|live| live.device.is(device) && live.floating == floating) {
-        app.get_mut::<Devices>().live.remove(thread);
+/// Rune unmounts the old view before mounting the new one. Give a panel or
+/// floating player taking over this device the rest of the frame to claim it.
+pub fn end(app: &mut App, thread: &ThreadRef, device: &DeviceKey) {
+    let Some(view) = live_mut(app, thread).filter(|live| live.device.is(device)) else { return };
+    view.views -= 1;
+    if view.views != 0 {
+        return;
     }
+    let Some(handle) = app.handle.clone() else {
+        app.get_mut::<Devices>().live.remove(thread);
+        return;
+    };
+    let thread = thread.clone();
+    handle.update(move |app: &mut App, _: &mut Tx| {
+        if live(app, &thread).is_some_and(|live| live.views == 0) {
+            app.get_mut::<Devices>().live.remove(&thread);
+        }
+    });
 }
 
 /// Opens the stream, or opens it again after it failed.

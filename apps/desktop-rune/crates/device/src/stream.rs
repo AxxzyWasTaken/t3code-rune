@@ -690,6 +690,49 @@ mod tests {
     }
 
     #[test]
+    fn moving_a_view_keeps_its_stream_until_the_last_view_closes() {
+        use crate::{live, model::ServiceState, state};
+        use rune::{AppSpec, Env, el};
+        use t3_core::{App, Environment, ThreadRef};
+
+        let size = (400.0, 600.0);
+        let scene = rune::App::new(AppSpec::new("Device", size, App::default, |_, _| el()));
+        let handle = scene.handle();
+        let mut rt = scene.headless_runtime(size, Env::default());
+        let app = &mut rt.state;
+        app.handle = Some(handle);
+        state::register(app);
+        let thread = ThreadRef { environment: "studio".into(), thread: "one".into() };
+        let key = ("local".into(), "phone".into());
+        let fake = server::start(Value::Null, 1);
+        let client = t3_rpc::Client::connect(&format!("ws://{}/ws", fake.address), |_| {}).unwrap();
+        app.environments.insert(
+            thread.environment.clone(),
+            Environment {
+                label: "Studio".into(),
+                http_base: format!("http://{}", fake.address),
+                access_token: "token".into(),
+                client,
+            },
+        );
+        state::environment_mut(app, &thread.environment).state = ServiceState::read(json!({
+            "sessions":[{"threadId":"one","hostId":"local","deviceId":"phone","openedAt":"1"}],
+            "devices":[{"hostId":"local","id":"phone","name":"Phone","platform":"ios"}]
+        }))
+        .unwrap();
+        state::select(app, &thread, key.clone());
+        live::start(app, &thread);
+        live::end(app, &thread, &key);
+        live::start(app, &thread);
+        rt.frame(0.016);
+        assert_eq!(rt.state.get::<state::Devices>().next_stream, 1);
+        assert!(live::live(&rt.state, &thread).is_some());
+        live::end(&mut rt.state, &thread, &key);
+        rt.frame(0.016);
+        assert!(live::live(&rt.state, &thread).is_none());
+    }
+
+    #[test]
     fn dropping_a_quiet_stream_ends_its_threads() {
         let fake = server::start(Value::Null, 1);
         let (stream, events, _) = open(&fake, Wire::Sim, "token");
