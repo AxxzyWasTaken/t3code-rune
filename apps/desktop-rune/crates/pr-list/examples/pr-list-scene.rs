@@ -1,6 +1,6 @@
 //! The pull requests page against a stand-in server on this machine. `SCENE` picks what it answers:
 //! `empty`, `signed-out`, `limited` (rate limited), `slow` (never), `merge` or `checkout` (both work),
-//! `stack` (two layers).
+//! `stack` (two layers) or `links` (a description linking to another pull request).
 //! `OPEN=1` opens the first one. Under `scripts/test-server.sh` it asks that server instead, after
 //! adding the folder `REPO` as a project there.
 
@@ -34,6 +34,7 @@ fn setup(app: &mut App) {
     if t3_sidebar_chrome::is_open(app) {
         t3_sidebar_chrome::toggle(app, &mut Tx::default());
     }
+    t3_markdown::register(app);
     t3_pr_list::register(app);
     t3_pr_code::register(app);
     t3_pr_detail::register(app);
@@ -146,6 +147,20 @@ fn answer(socket: &mut WebSocket<TcpStream>, request: &Value) {
             "viewerPermissions": { "actions": ["merge"] },
             "mergeCapabilities": { "merge": false, "squash": true } })),
         ("pullRequests.stack", "merge") => Ok(Value::Null),
+        ("pullRequests.detail", "links") => {
+            let number = input["number"].as_i64().unwrap_or_default();
+            let mut entry =
+                entries().into_iter().find(|e| e["number"] == number).unwrap_or_default();
+            entry["body"] = if number == 412 {
+                json!(
+                    "See [the avatar cache change](https://github.com/acme/atlas/pull/409) for the earlier fix."
+                )
+            } else {
+                json!("Use cached avatars while the network is offline.")
+            };
+            Ok(entry)
+        }
+        ("pullRequests.activity", "links") => Ok(json!({})),
         ("pullRequests.detail", "stack") => {
             let number = input["number"].as_i64().unwrap_or_default();
             Ok(json!({ "state": "open", "isDraft": false, "mergeability": "mergeable",

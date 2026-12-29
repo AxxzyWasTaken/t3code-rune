@@ -342,6 +342,42 @@ fn open_thread(app: &mut App, tx: &mut Tx, thread: ThreadRef) {
     app.emit(tx, Navigate(Route::Thread(thread)));
 }
 
+pub fn follow(app: &mut App, tx: &mut Tx, url: &str) -> bool {
+    if app.route != Route::Page(crate::PAGE) {
+        return false;
+    }
+    let Some(source) = state(app).selected.clone() else { return false };
+    let environment = &source.environment;
+    if t3_pr_detail::project_for_url(app, environment, url).is_some() {
+        select(app, tx, environment, url);
+        return true;
+    }
+    // GitHub writes #12 as an issue link even when it names a pull request.
+    let Some((host, repository, number)) = t3_markdown::bare_issue(url) else { return false };
+    if !source.url.split_once("://").is_some_and(|(_, rest)| rest.split('/').next() == Some(host)) {
+        return false;
+    }
+    let Some(project) = t3_pr_detail::project_for_url(app, environment, &source.url) else {
+        return false;
+    };
+    let which =
+        json!({"projectId": project, "host": host, "repository": repository, "number": number});
+    let original = url.to_owned();
+    app.call(&environment.clone(), "pullRequests.preview", which, move |app, tx, reply| {
+        if app.route != Route::Page(crate::PAGE) || state(app).selected.as_ref() != Some(&source) {
+            return;
+        }
+        let found = reply.ok();
+        let url = found.as_ref().and_then(|it| it["url"].as_str()).unwrap_or(&original);
+        if t3_pr_detail::project_for_url(app, &source.environment, url).is_some() {
+            select(app, tx, &source.environment, url);
+        } else {
+            t3_ui::open_link(app, tx, url);
+        }
+    });
+    true
+}
+
 /// Shows the pull request beside the list.
 pub fn select(app: &mut App, tx: &mut Tx, environment: &EnvironmentId, url: &str) {
     let selection =
@@ -366,6 +402,46 @@ pub fn close_detail(app: &mut App, tx: &mut Tx) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_description_link_uses_the_selected_server_and_preserves_the_list() {
+        let mut app = App::default();
+        t3_store::register(&mut app);
+        let server = t3_store::fixtures::fill(&mut app).long.environment;
+        t3_ui::register(&mut app);
+        t3_markdown::register(&mut app);
+        crate::register(&mut app);
+        app.route = Route::Page(crate::PAGE);
+        const SOURCE: &str = "https://github.com/acme/atlas/pull/412";
+        const TARGET: &str = "https://github.com/acme/atlas/pull/409/files";
+        select(&mut app, &mut Tx::default(), &server, SOURCE);
+        state_mut(&mut app).sent = "avatars".into();
+        let mut rt = rune::Runtime::new(
+            app,
+            |app, cx| {
+                let page = t3_markdown::Page::new("github", SOURCE, "local");
+                t3_markdown::preview(
+                    app,
+                    cx,
+                    "description",
+                    &format!("[Earlier fix]({TARGET})"),
+                    None,
+                    &page,
+                )
+            },
+            (500.0, 200.0),
+            rune::Env::default(),
+        );
+        rt.frame(0.0);
+        rt.click(TARGET);
+        rt.frame(1.0);
+        assert!(rt.take_url_requests().is_empty());
+        let list = state(&rt.state);
+        let selected = list.selected.as_ref().unwrap();
+        assert_eq!(selected.environment, server);
+        assert_eq!(selected.url, TARGET);
+        assert_eq!(list.sent, "avatars");
+    }
 
     #[test]
     fn a_merge_uses_the_preferred_method_only_where_it_is_allowed() {

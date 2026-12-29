@@ -50,6 +50,12 @@ pub fn register(app: &mut App) {
     });
 }
 
+/// The project on this server that can read a pull request link.
+pub fn project_for_url(app: &App, environment: &EnvironmentId, url: &str) -> Option<String> {
+    let link = forge::parse(url)?;
+    forge::project_for(app, environment, &link)
+}
+
 /// One pull request, filling its parent.
 pub fn panel(app: &App, cx: &mut Cx<App>, environment: &EnvironmentId, url: &str) -> El {
     view::panel(app, cx, environment, url)
