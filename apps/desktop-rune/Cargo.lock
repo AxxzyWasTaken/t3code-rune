@@ -5156,11 +5156,15 @@ dependencies = [
 name = "t3-pr-code"
 version = "0.1.0"
 dependencies = [
+ "md-5",
+ "percent-encoding",
  "regex",
  "rune",
  "rune-kit",
  "serde",
  "serde_json",
+ "sha1",
+ "sha2 0.11.3",
  "t3-cloud",
  "t3-composer-menus",
  "t3-core",
@@ -5172,6 +5176,7 @@ dependencies = [
  "t3-store",
  "t3-ui",
  "ureq",
+ "url",
 ]
 
 [[package]]

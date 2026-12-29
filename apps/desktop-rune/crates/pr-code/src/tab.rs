@@ -404,6 +404,14 @@ fn diff(app: &App, cx: &mut Cx<App>, key: &Key, review: &Review) -> El {
             load::load_visible(app, &rows) || moved
         })
         .text_highlights(move |app, file, at| t3_diff::find::marks(app, &found, file, at));
+    if let Some(crate::state::Wanted::Link { scrolled, .. }) = &review.code.wanted {
+        let scrolled = Rc::clone(scrolled);
+        view = view.on_scroll_offset(move |at| {
+            if at.source == rune::ScrollSource::Direct {
+                scrolled.set(true);
+            }
+        });
+    }
     if can_select {
         view = view
             .on_select(move |app, range, tx| {

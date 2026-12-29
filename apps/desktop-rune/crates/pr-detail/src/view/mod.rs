@@ -286,6 +286,9 @@ fn scroller(scene: &Scene, name: &str, content: El) -> El {
     let key = scene.key.clone();
     let watch = move |app: &mut App, at: ScrollPos, tx: &mut Tx| {
         let Some(pr) = state::pr_mut(app, &key) else { return };
+        if at.source == rune::ScrollSource::Direct {
+            pr.pending = None;
+        }
         let (offset, room) = (at.offset[1], at.max[1]);
         let next = if pr.condensed { offset > 4.0 } else { offset > 48.0 && room > FOLD };
         if next != pr.condensed {
