@@ -169,10 +169,13 @@ fn is_lifted(drag: &drag::Dragging, row: &Row) -> bool {
 }
 
 fn thread_row(app: &App, thread: &ThreadRef, place: Place) -> El {
-    let selection = &app.get::<Sidebar>().selection;
+    let sidebar = app.get::<Sidebar>();
     let look = RowLook {
         selected: open_thread_of(app) == Some(thread),
-        marked: selection.contains(thread),
+        marked: sidebar.sweep.as_ref().filter(|sweep| !sweep.threads.is_empty()).map_or_else(
+            || sidebar.selection.contains(thread),
+            |sweep| sweep.threads.contains(thread),
+        ),
         place,
     };
     lazy_row(app, thread, look)
