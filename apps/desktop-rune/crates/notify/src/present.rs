@@ -15,7 +15,7 @@ use super::answer::{self, Answer, Ask, Banner, Waiting};
 use super::gate::Kind;
 use super::{From, Notice, Notices, Pending};
 
-const TOAST: &str = "thread-notice";
+pub(super) const TOAST: &str = "thread-notice";
 
 pub fn configure(app: rune::App<App>) -> rune::App<App> {
     if rune::is_headless() {
@@ -87,6 +87,10 @@ fn title(kind: Kind, status: ThreadStatus) -> &'static str {
 
 pub(super) fn present(app: &mut App, tx: &mut Tx, notice: Notice) {
     let Notice { thread, kind, visited, request, from } = notice;
+    // Requests can cut through quiet mode and a delayed completion may outlive the filter.
+    if !t3_sidebar_chrome::scope(app).contains_thread(app, &thread) {
+        return;
+    }
     let settings = client::settings(app);
     // Only toasts have their own setting. This one quiets finished turns everywhere else.
     let quiet = kind == Kind::Completion && settings.notifications_only_when_needed;

@@ -534,6 +534,20 @@ pub fn opened(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     close(app, tx, |shown| shown.news.is_about(thread));
 }
 
+/// A request from a watched session follows the project of the thread it opens.
+pub fn close_hidden(app: &mut App, tx: &mut Tx, scope: &t3_sidebar_chrome::Scope) {
+    let Some(bots) = app.try_get::<data::Bots>() else { return };
+    let hidden: Vec<_> = bots
+        .shown
+        .iter()
+        .filter(|shown| !scope.contains_thread(app, &shown.news.opens(app)))
+        .map(|shown| shown.toast.clone())
+        .collect();
+    if !hidden.is_empty() {
+        close(app, tx, |shown| hidden.contains(&shown.toast));
+    }
+}
+
 /// Closes every notice, for when they are turned off.
 pub fn close_all(app: &mut App, tx: &mut Tx) {
     close(app, tx, |_| true);

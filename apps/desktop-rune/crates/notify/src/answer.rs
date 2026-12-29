@@ -168,7 +168,10 @@ fn finish(app: &mut App, mut ask: impl FnMut(&Waiting) -> Option<Ask>) {
     let Waiting { mut banner, request, detail, .. } = all.remove(at);
     close_thread(app, &banner.thread);
     let open = is_open(app, &banner.thread, &request);
-    if open && !is_focused(app) {
+    if open
+        && !is_focused(app)
+        && t3_sidebar_chrome::scope(app).contains_thread(app, &banner.thread)
+    {
         if let (Ask::Nothing, Some(detail)) = (&ask, detail) {
             banner.body = format!("{}\n{detail}", banner.body);
         }
