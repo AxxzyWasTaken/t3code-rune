@@ -77,6 +77,23 @@ pub fn attach_files(app: &mut App, tx: &mut Tx, thread: &ThreadRef, paths: Vec<P
     folder::sort(app, tx, thread, paths);
 }
 
+/// A snapshot of a thread from another machine follows the usual file checks and upload.
+pub fn attach_transcript(
+    app: &mut App,
+    tx: &mut Tx,
+    thread: &ThreadRef,
+    name: String,
+    bytes: Vec<u8>,
+) {
+    let file = intake::Incoming {
+        name,
+        source: model::Source::Memory(bytes.into()),
+        mime: Some("application/x-ndjson".into()),
+        origin: None,
+    };
+    intake::add(app, tx, thread, vec![file]);
+}
+
 /// Attaches a voice recording, a WAV file.
 pub fn attach_recording(app: &mut App, tx: &mut Tx, thread: &ThreadRef, wav: Vec<u8>) {
     let file = intake::Incoming {

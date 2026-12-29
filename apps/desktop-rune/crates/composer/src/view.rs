@@ -162,6 +162,7 @@ fn answer_or_editor(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> [El; 2] 
     let editor = (!t3_requests::waiting(app, thread)).then(|| editor_box(app, cx, thread));
     let mut places = app.get::<EditorMotion>().places.borrow_mut();
     let place = places.entry(thread.clone()).or_insert_with(|| EditorPlace {
+        bounds: Live::new([0.0; 4]),
         height: Live::new(0.0),
         left: 0.0,
         away: false,
@@ -187,7 +188,7 @@ fn answer_or_editor(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> [El; 2] 
         }
     }
     let content = col().key(content).w_full().shrink_by(0.0).children(editor);
-    let room = col().key(key).w_full().child(content);
+    let room = col().key(key).w_full().child(content).drawn_rect_into(&place.bounds);
     let room = if place.away || place.back.is_some() {
         room.justify_end().live_height(place.height.smooth(motion::LAYOUT)).clip_y()
     } else {
@@ -222,7 +223,7 @@ fn editor_box(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> El {
     let has_files = t3_attachments::count(app, thread) > 0;
     let field = editor(app, thread, draft.map_or(&composer.blank, |draft| &draft.edit));
     let pressed = thread.clone();
-    col()
+    let content = col()
         .key(BOX)
         .on_background_press(move |app: &mut App, tx: &mut Tx| crate::focus(app, tx, &pressed))
         .on_key_up(|app: &mut App, _: &KeyEvent, _: &mut Tx| {
@@ -249,7 +250,8 @@ fn editor_box(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> El {
                 .child(text(error).font(font::SMALL).color(c.error).wrap().selectable(true))
         }))
         .child(t3_requests::pasted::row_of_keys(app, &secrets::Message(thread.clone())))
-        .child(footer(app, cx, thread))
+        .child(footer(app, cx, thread));
+    crate::drops::editor(app, thread, content)
 }
 
 /// Lets the box follow the text to its next height instead of jumping a line. The text stands on
@@ -665,7 +667,13 @@ mod tests {
             motion.rooms.get_mut().insert(thread.clone(), Live::new(50.0));
             motion.places.get_mut().insert(
                 thread.clone(),
-                EditorPlace { height: Live::new(50.0), left: 0.0, away: false, back: None },
+                EditorPlace {
+                    bounds: Live::new([0.0; 4]),
+                    height: Live::new(50.0),
+                    left: 0.0,
+                    away: false,
+                    back: None,
+                },
             );
         }
         rt.state.insert(motion);

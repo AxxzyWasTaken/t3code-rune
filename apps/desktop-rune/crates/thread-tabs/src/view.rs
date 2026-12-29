@@ -58,7 +58,7 @@ pub struct Strip {
     held: Option<f32>,
     dragging: Option<Dragging>,
     /// The half of the page a thread from the sidebar is held over, true for the right one.
-    beside: Option<bool>,
+    pub(super) beside: Option<bool>,
     /// Where the halves are, or would be. None while the page has no room for two.
     halves: Cell<Option<split::Halves>>,
     scrolled: f32,
@@ -492,12 +492,19 @@ fn tab(
 
 /// Marks the half of the page a thread dragged from the sidebar is over. False where it is over none.
 pub fn hold_thread(app: &mut App, at: Option<[f32; 2]>) -> bool {
+    if t3_composer::hold_thread(app, at) {
+        app.get_mut::<ThreadTabs>().strip.beside = None;
+        return true;
+    }
     let strip = &mut app.get_mut::<ThreadTabs>().strip;
     strip.beside = at.and_then(|at| strip.half_from_list(at));
     strip.beside.is_some()
 }
 
 pub fn drop_thread(app: &mut App, tx: &mut Tx, thread: &ThreadRef, at: [f32; 2]) {
+    if t3_composer::drop_thread(app, tx, thread, at) {
+        return;
+    }
     if let Some(right) = app.get::<ThreadTabs>().strip.half_from_list(at) {
         drop_on(app, tx, thread, right);
     }
