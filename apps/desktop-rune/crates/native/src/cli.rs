@@ -81,6 +81,7 @@ pub fn open(app: &mut App, args: &[OsString], cwd: Option<PathBuf>, tx: &mut Tx)
     }
 }
 
+#[derive(PartialEq)]
 pub struct Launcher {
     pub name: &'static str,
     pub path: PathBuf,
@@ -109,6 +110,12 @@ pub fn launcher() -> io::Result<Launcher> {
 }
 
 fn choose(home: &Path, paths: &[PathBuf], script: String) -> io::Result<Launcher> {
+    if !home.is_absolute() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "The home directory must be an absolute path.",
+        ));
+    }
     let local = home.join(".local/bin");
     let bin = home.join("bin");
     let mut available = None;
@@ -153,6 +160,17 @@ fn owns(path: &Path, script: &str) -> bool {
 
 impl Launcher {
     pub fn change(&self) -> io::Result<()> {
+        self.apply_if_current(&launcher()?)
+    }
+
+    fn apply_if_current(&self, current: &Self) -> io::Result<()> {
+        // Settings may have stayed open while another command was installed elsewhere on PATH.
+        if self != current {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "The command changed. Check the updated installation details and try again.",
+            ));
+        }
         if self.installed {
             if !owns(&self.path, &self.script) {
                 return Err(io::ErrorKind::AlreadyExists.into());
@@ -198,16 +216,39 @@ mod tests {
         let inspect = || choose(&home, &paths, "our launcher".into()).unwrap();
         let install = inspect();
         assert_eq!(install.name, "t3-rune");
-        install.change().unwrap();
-        assert!(install.change().is_err());
+        install.apply_if_current(&inspect()).unwrap();
+        assert!(install.apply_if_current(&inspect()).is_err());
         let remove = inspect();
         assert!(remove.installed);
-        remove.change().unwrap();
+        remove.apply_if_current(&inspect()).unwrap();
         assert!(!remove.path.exists());
         fs::write(&remove.path, "replacement").unwrap();
-        assert!(remove.change().is_err());
+        assert!(remove.apply_if_current(&remove).is_err());
         assert_eq!(fs::read_to_string(&command).unwrap(), "other app");
         assert_eq!(fs::read_to_string(&remove.path).unwrap(), "replacement");
         fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn install_rechecks_the_command_seen_in_settings() {
+        let home = env::temp_dir().join(format!("rune-command-{}", t3_store::new_id()));
+        let other = home.join("other-bin");
+        fs::create_dir_all(&other).unwrap();
+        let paths = [home.join(".local/bin"), other.clone()];
+        let inspect = || choose(&home, &paths, "launcher".into()).unwrap();
+        let offered = inspect();
+        assert_eq!(offered.name, "t3");
+        let existing = other.join(if cfg!(windows) { "t3.exe" } else { "t3" });
+        fs::write(&existing, "other app").unwrap();
+        assert!(offered.apply_if_current(&inspect()).is_err());
+        assert!(!offered.path.exists());
+        assert_eq!(inspect().name, "t3-rune");
+        assert_eq!(fs::read_to_string(&existing).unwrap(), "other app");
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_relative_home_cannot_install_into_the_working_directory() {
+        assert!(choose(Path::new("relative"), &[], "launcher".into()).is_err());
     }
 }
