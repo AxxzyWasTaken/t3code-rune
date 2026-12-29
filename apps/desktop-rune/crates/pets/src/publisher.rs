@@ -580,7 +580,7 @@ fn speak(app: &mut App, tx: &mut Tx, key: &str, line: &Bubble) {
     let provider = client::settings(app).read_aloud.provider;
     if read_aloud::enabled(app) {
         stop_speaking(app);
-        read_aloud::read_from(app, tx, PET_READING, &text, 0);
+        read_aloud::say(app, tx, PET_READING, &text);
     } else if provider == ReadAloudProvider::System
         || (provider == ReadAloudProvider::Off && line.kind == Kind::Brief)
     {
@@ -611,7 +611,7 @@ fn release_finished_voice(app: &mut App) {
 
 /// The first click silences the pet. A reading started in a chat belongs to that chat.
 pub fn stop_speaking(app: &mut App) -> bool {
-    if read_aloud::status(app, PET_READING).is_some() {
+    if read_aloud::is_saying(app, PET_READING) {
         read_aloud::stop(app);
         return true;
     }

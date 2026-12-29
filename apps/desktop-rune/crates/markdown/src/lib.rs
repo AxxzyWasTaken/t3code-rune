@@ -37,7 +37,7 @@ use rune::{Cx, El, Tx};
 use state::State;
 pub use style::code_fill;
 use t3_core::intent::{Connected, Navigate, OpenPanel, PanelRevision};
-use t3_core::{App, Route, Slot, ThreadRef};
+use t3_core::{App, Slot, ThreadRef};
 use t3_thread_find::Marks;
 use view::Source;
 
@@ -126,6 +126,7 @@ pub fn preview(
 }
 
 /// A Markdown file in full. Its links and images start at `folder`, where the file is.
+#[allow(clippy::too_many_arguments)]
 pub fn document(
     app: &App,
     cx: &mut Cx<App>,

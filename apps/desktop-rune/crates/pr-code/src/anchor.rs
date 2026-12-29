@@ -313,6 +313,7 @@ mod tests {
         let mut text = rune::TextEdit::default();
         text.insert("Keep this");
         state::find_mut(&mut app, &key).unwrap().notes.draft = Some(state::LineDraft {
+            recording: t3_store::new_id(),
             place: crate::act::Place::Code,
             path: "app".into(),
             old_path: None,

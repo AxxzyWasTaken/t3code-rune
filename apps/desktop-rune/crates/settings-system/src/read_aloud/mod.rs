@@ -178,6 +178,20 @@ pub fn read_from_here(
     );
 }
 
+/// Speech that belongs to no thread, such as a pet's. `owner` names it.
+fn loose(owner: &str) -> Follow {
+    let thread = ThreadRef { environment: owner.into(), thread: owner.into() };
+    Follow { thread, item: owner.into() }
+}
+
+pub fn say(app: &mut App, tx: &mut Tx, owner: &str, text: &str) {
+    read_from(app, tx, Some(loose(owner)), text, Start::Byte(0));
+}
+
+pub fn is_saying(app: &App, owner: &str) -> bool {
+    for_item(app, &loose(owner).thread, owner).is_some()
+}
+
 pub(crate) fn read_from(
     app: &mut App,
     tx: &mut Tx,

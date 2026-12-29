@@ -378,6 +378,7 @@ fn description(
                     body,
                     thread,
                     &page(app, key, detail),
+                    None,
                 )
             },
             editing,

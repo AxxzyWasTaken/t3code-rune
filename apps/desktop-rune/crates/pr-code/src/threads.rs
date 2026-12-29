@@ -346,10 +346,15 @@ fn editor(app: &App, key: &Key, review: &Review, id: &str, edit: &Editing, bodie
             key,
             preview: Some((edit.preview, bodies.0.get(id).cloned().unwrap_or_else(el))),
             read: |review, id| {
-                review.notes.editing.as_ref().filter(|(at, _)| at == id).map(|(_, x
+                review.notes.editing.as_ref().filter(|(at, _)| at == id).map(|(_, edit)| &edit.text)
             },
             get: |review, id| {
-                review.notes.editing.as_mut().filter(|(at, _)| at == id).map(|(_, x
+                review
+                    .notes
+                    .editing
+                    .as_mut()
+                    .filter(|(at, _)| at == id)
+                    .map(|(_, edit)| &mut edit.text)
             },
             id,
             cancel: |app, key, _| {

@@ -208,6 +208,7 @@ fn content(app: &App, cx: &mut Cx<App>, place: &Place, comment: &Comment) -> El 
                         body,
                         place.thread,
                         &page(app, key, place.detail),
+                        None,
                     )
                 },
                 editing,

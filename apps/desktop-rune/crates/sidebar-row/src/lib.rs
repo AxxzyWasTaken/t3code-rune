@@ -33,8 +33,8 @@ pub use actions::{
 pub use group::{GroupHeading, NewThread, Section, group_row};
 pub use group_dialog::{add as add_to_group, set as set_group};
 pub use menu::can_mark_unread;
-pub use snooze::dismiss_woke;
 pub use pull_requests::current_pull_request;
+pub use snooze::dismiss_woke;
 pub use snooze::{ask as custom_snooze, choices as snooze_choices};
 pub use snooze_times::{INDEFINITE, wake_label};
 pub use status::{facts, working_icon};

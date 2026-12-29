@@ -22,7 +22,6 @@ use t3_core::{App, EnvironmentId};
 use t3_pr_code::{ShowCode, ShowGuide};
 
 use crate::state::{Key, Tab};
-pub use link::open as open_link_dialog;
 pub use view::{check_rows, layer_mark};
 pub use wire::{Check, Layer, Stack};
 

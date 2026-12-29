@@ -427,17 +427,12 @@ fn transcribe(app: &mut App, id: u64) {
             let samples = session.samples.clone();
             // A retry can follow a change to the language in Voice settings.
             let language = &client::settings(app).speech_language;
-            return transcribe_device(
-                app,
-                samples,
-                language,
-                move |app, tx, result| {
-                    in_window(app, id, |app| match result {
-                        Ok(text) => finish(app, tx, id, text),
-                        Err(why) => transcription_failed(app, tx, id, why),
-                    })
-                },
-            );
+            return transcribe_device(app, samples, language, move |app, tx, result| {
+                in_window(app, id, |app| match result {
+                    Ok(text) => finish(app, tx, id, text),
+                    Err(why) => transcription_failed(app, tx, id, why),
+                })
+            });
         }
         Destination::Environment { environment_id } => {
             (environment_id, "/api/voice/transcribe".to_owned(), LONG)

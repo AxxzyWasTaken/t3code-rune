@@ -74,6 +74,8 @@ impl Tabs {
 }
 
 pub fn reveal(app: &mut App, tx: &mut Tx) {
+    // A tab picked by hand must not be replaced by an earlier link's late answer.
+    state_mut(app).link_turn += 1;
     let list = state(app);
     if let Some(active) = list.tabs.active() {
         tx.scroll_into_view_in(STRIP, active.key());

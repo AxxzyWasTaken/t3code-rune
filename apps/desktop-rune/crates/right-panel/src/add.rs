@@ -36,11 +36,11 @@ pub fn has_subagents(app: &App, thread: &ThreadRef) -> bool {
 }
 
 pub fn show_linked_items(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
-    choose(app, tx, thread, Surface::LinkedItems);
+    choose(app, tx, thread, Target::Tab(Surface::LinkedItems));
 }
 
 pub fn show_subagents(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
-    choose(app, tx, thread, Surface::Subagents);
+    choose(app, tx, thread, Target::Tab(Surface::Subagents));
 }
 
 /// What there is to open for this thread right now.

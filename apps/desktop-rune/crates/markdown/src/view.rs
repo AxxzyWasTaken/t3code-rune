@@ -258,7 +258,7 @@ pub fn draw(
         streaming,
         preview: matches!(origin, Source::Preview(..)),
         tasks: match origin {
-            Source::Preview(_, tasks) | Source::File(_, tasks) => tasks,
+            Source::Preview(_, tasks) | Source::File { tasks, .. } => tasks,
             _ => None,
         },
         dialect: Dialect::new().hard_breaks(page.is_some_and(|page| page.breaks)),

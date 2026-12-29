@@ -32,7 +32,6 @@ t3-settings-general = { path = "../settings-general" }
 t3-settings-connections = { path = "../settings-connections" }
 t3-settings-appearance = { path = "../settings-appearance" }
 
-t3-machines = { path = "../machines" }
 t3-popout = { path = "../popout" }
 t3-preview = { path = "../preview" }
 t3-right-panel = { path = "../right-panel" }

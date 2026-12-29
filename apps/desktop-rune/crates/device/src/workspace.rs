@@ -22,7 +22,6 @@ pub fn view(
     device: &Device,
     panel_width: Option<f32>,
 ) -> El {
-    let floating = panel_width.is_none();
     let key =
         format!("device-{:?}", (&thread.environment, &thread.thread, &device.host_id, &device.id));
     let (started, ended, gone) = (thread.clone(), thread.clone(), device.key());

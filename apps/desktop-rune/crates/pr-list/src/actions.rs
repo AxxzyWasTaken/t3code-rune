@@ -358,7 +358,7 @@ pub fn follow(app: &mut App, tx: &mut Tx, url: &str) -> bool {
     if app.route != Route::Page(crate::PAGE) {
         return false;
     }
-    let Some(source) = state(app).selected.clone() else { return false };
+    let Some(source) = state(app).tabs.active().cloned() else { return false };
     let environment = &source.environment;
     if !app.environments.contains_key(environment) {
         return false;
@@ -464,6 +464,7 @@ mod tests {
                     &format!("[Earlier fix]({TARGET})"),
                     None,
                     &page,
+                    None,
                 )
             },
             (500.0, 200.0),
@@ -474,7 +475,7 @@ mod tests {
         rt.frame(1.0);
         assert!(rt.take_url_requests().is_empty());
         let list = state(&rt.state);
-        let selected = list.selected.as_ref().unwrap();
+        let selected = list.tabs.active().unwrap();
         assert_eq!(selected.environment, server);
         assert_eq!(selected.url, TARGET);
         assert_eq!(list.sent, "avatars");
@@ -492,7 +493,7 @@ mod tests {
         rt.click(TARGET);
         rt.frame(1.0);
         assert_eq!(rt.take_url_requests(), [TARGET]);
-        assert_eq!(state(&rt.state).selected.as_ref().unwrap().url, SOURCE);
+        assert_eq!(state(&rt.state).tabs.active().unwrap().url, SOURCE);
     }
 
     #[test]

@@ -11,8 +11,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use t3_core::intent::Connected;
 use t3_core::{App, EnvironmentId, RpcError, StreamEvent, Subscription};
-use t3_pr_code::suggest::Editing;
 use t3_pr_code::anchor::{self, Anchor};
+use t3_pr_code::suggest::Editing;
 use t3_prefs::{server, ui_state};
 
 use crate::forge::{self, Forge, Link};

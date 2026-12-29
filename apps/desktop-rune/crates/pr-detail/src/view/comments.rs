@@ -478,14 +478,14 @@ impl<Save: Fn(&mut App, &mut Tx, &state::Key) + Clone + 'static> Editor<Save> {
                         .comment
                         .as_ref()
                         .filter(|(id, _)| id == &a)
-                        .map(|(_, edit)| edit)
+                        .map(|(_, edit)| &edit.text)
                 },
                 move |app| {
                     state::pr_mut(app, &write)?
                         .comment
                         .as_mut()
                         .filter(|(id, _)| id == &b)
-                        .map(|(_, edit)| edit)
+                        .map(|(_, edit)| &mut edit.text)
                 },
                 |_| {},
             )

@@ -5498,6 +5498,7 @@ dependencies = [
  "t3-store",
  "t3-ui",
  "tungstenite",
+ "unicode-segmentation",
  "ureq",
 ]
 

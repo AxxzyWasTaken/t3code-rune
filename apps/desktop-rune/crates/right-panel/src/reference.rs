@@ -105,8 +105,7 @@ mod tests {
         let key = storage_key(&owner);
         app.insert(RightPanel {
             threads: [(key.clone(), tabs)].into(),
-            width: 0.,
-            split_width: 0.,
+            picking: Default::default(),
         });
         assert_eq!(active_reference(&app), Some(Reference::File("src/main.rs".into())));
         let tabs = app.get_mut::<RightPanel>().threads.get_mut(&key).unwrap();

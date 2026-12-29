@@ -218,7 +218,7 @@ fn connect(app: &mut App, tx: &mut Tx) {
                 return;
             }
             let Ok(reply) = result else { return unavailable(app, tx) };
-            if reply["type"] != "credential" || reply["environmentId"] != &*target.environment {
+            if reply["type"] != "credential" || reply["environmentId"] != *target.environment {
                 return unavailable(app, tx);
             }
             let Some(code) = reply["credential"].as_str() else { return unavailable(app, tx) };

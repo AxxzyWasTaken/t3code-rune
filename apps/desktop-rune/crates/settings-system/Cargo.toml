@@ -29,6 +29,7 @@ pulldown-cmark = { version = "0.13", default-features = false }
 rodio = { version = "0.23", default-features = false, features = ["playback", "mp3"] }
 tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 ureq = { version = "3", features = ["json"] }
+unicode-segmentation = "1"
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
 t3-preview = { path = "../preview" }
