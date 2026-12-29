@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 use t3_core::{App, ThreadRef};
 use t3_prefs::t;
 use t3_ui::Toast;
-use uuid::Uuid;
 
 use crate::codec;
 use crate::model::{
@@ -47,7 +46,7 @@ pub struct Live {
     pub pixels: Pixels,
     stream: Option<Stream>,
     /// Unique across panel remounts, so a late event cannot change the next device.
-    generation: Uuid,
+    generation: u64,
     pub status: Status,
     pub framed: bool,
     /// The stream has been silent long enough to say so.
@@ -156,7 +155,7 @@ pub fn start(app: &mut App, thread: &ThreadRef) {
         hub,
         pixels: Pixels::new(),
         stream: None,
-        generation: Uuid::nil(),
+        generation: 0,
         status: Status::Connecting,
         framed: false,
         waiting: false,
@@ -245,7 +244,7 @@ pub fn connect(app: &mut App, thread: &ThreadRef) {
     });
 }
 
-fn current<'a>(app: &'a mut App, thread: &ThreadRef, generation: Uuid) -> Option<&'a mut Live> {
+fn current<'a>(app: &'a mut App, thread: &ThreadRef, generation: u64) -> Option<&'a mut Live> {
     live_mut(app, thread).filter(|live| live.generation == generation)
 }
 
@@ -260,7 +259,7 @@ pub fn codec_off(app: &mut App) {
     }
 }
 
-fn open(app: &mut App, thread: &ThreadRef, generation: Uuid) {
+fn open(app: &mut App, thread: &ThreadRef, generation: u64) {
     let Some(handle) = app.handle.clone() else { return };
     let Some(live) = current(app, thread, generation) else { return };
     let of = thread.clone();
@@ -279,7 +278,7 @@ fn open(app: &mut App, thread: &ThreadRef, generation: Uuid) {
     }
 }
 
-fn hear(app: &mut App, tx: &mut Tx, thread: &ThreadRef, generation: Uuid, event: Event) {
+fn hear(app: &mut App, tx: &mut Tx, thread: &ThreadRef, generation: u64, event: Event) {
     // The recording is the person's even if they have left the device since.
     if let Event::Recorded(result) = event {
         if let Some(live) = current(app, thread, generation) {
