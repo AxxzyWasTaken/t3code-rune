@@ -205,10 +205,26 @@ fn project_name(app: &App, key: &FileKey, file: Option<&OpenFile>) -> String {
 fn crumbs(path: &str, project: Option<&str>) -> Vec<(String, String)> {
     let mut crumbs: Vec<_> =
         project.map(|name| (name.to_owned(), String::new())).into_iter().collect();
+    // A network share is one root. Its server alone is not a folder.
     let mut start = 0;
-    for part in path.split_inclusive(['/', '\\']) {
+    if let Some(unc) = path.strip_prefix(r"\\") {
+        let mut parts = unc.split(['/', '\\']);
+        if let (Some(server), Some(share)) = (parts.next(), parts.next())
+            && !server.is_empty()
+            && !share.is_empty()
+        {
+            start = 2 + server.len() + 1 + share.len();
+            let root = path[..start].to_owned();
+            crumbs.push((root.clone(), root));
+        }
+    }
+    for part in path[start..].split_inclusive(['/', '\\']) {
         let end = start + part.len();
         let label = part.trim_end_matches(['/', '\\']);
+        if label.is_empty() && start > 0 {
+            start = end;
+            continue;
+        }
         let label = if label.is_empty() { part } else { label };
         let whole = if end == 3 && path.as_bytes().get(1) == Some(&b':') {
             &path[..end]
@@ -509,6 +525,13 @@ mod tests {
             ]
         );
         assert_eq!(crumbs("/é/漢", None).last().unwrap().1, "/é/漢");
+        assert_eq!(
+            crumbs(r"\\server\資料\\β", None),
+            vec![
+                (r"\\server\資料".into(), r"\\server\資料".into()),
+                ("β".into(), r"\\server\資料\\β".into()),
+            ]
+        );
     }
 
     #[test]
