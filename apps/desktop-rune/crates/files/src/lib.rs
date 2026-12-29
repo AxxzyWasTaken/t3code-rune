@@ -17,9 +17,10 @@ mod state;
 mod tree;
 mod view;
 
-pub use actions::{copy_file, drag_file};
+pub use actions::{copy_file, download, drag_file, reveal_in_file_manager};
 pub use breadcrumbs::breadcrumbs;
 use rune::{Cx, El, Tx};
+pub use state::Root;
 use t3_core::intent::{Connected, OpenPanel, Panel};
 use t3_core::{App, ThreadRef};
 use t3_store::DetailChanged;

@@ -34,9 +34,22 @@ pub fn root(app: &App, thread: Option<&ThreadRef>) -> Option<String> {
     })
 }
 
-pub fn follow(app: &mut App, tx: &mut Tx, look: &Look, href: &str) {
+pub fn follow(app: &mut App, tx: &mut Tx, look: &std::rc::Rc<Look>, href: &str) {
+    let target = links::target(href);
+    if let Target::File(file) | Target::NamedFile(file) = &target {
+        let Some(thread) = look.thread.as_ref() else { return };
+        let look = look.clone();
+        let path = file.path.clone();
+        return crate::with_workspace_file(app, tx, thread, &path, move |app, tx| {
+            dispatch(app, tx, &look, target);
+        });
+    }
+    dispatch(app, tx, look, target);
+}
+
+fn dispatch(app: &mut App, tx: &mut Tx, look: &Look, target: Target) {
     let thread = look.thread.as_ref();
-    match links::target(href) {
+    match target {
         Target::File(file) | Target::NamedFile(file) => {
             let Some(thread) = thread else { return };
             let root = root(app, Some(thread));
@@ -220,6 +233,9 @@ fn fill(app: &App, open: &LinkMenu, menu: Menu) -> Menu {
     }
 }
 
+/// Adds file actions supplied by the file preview, which itself renders Markdown.
+pub struct FileMenu(pub fn(&App, &ThreadRef, &str, Option<u32>, t3_ui::Menu) -> t3_ui::Menu);
+
 fn file_items(app: &App, thread: Option<ThreadRef>, file: FileLink, menu: Menu) -> Menu {
     let root = root(app, thread.as_ref());
     let relative = paths::relative_to(&file.path, root.as_deref()).to_owned();
@@ -227,15 +243,13 @@ fn file_items(app: &App, thread: Option<ThreadRef>, file: FileLink, menu: Menu) 
         Some(root) if !paths::is_absolute(&file.path) => paths::join(root, &file.path),
         _ => file.path,
     };
-    let copy_file = thread.clone().filter(|_| root.is_some()).map(|thread| {
-        let path = full.clone();
-        MenuItem::new(t!(app, "Copy file"))
-            .icon(Icon::Files)
-            .on_select(move |app, tx| t3_files::copy_file(app, tx, &thread, &path))
-    });
     let reveal = full.clone();
-    let menu = match thread {
-        Some(thread) if paths::is_absolute(&full) => menu
+    let menu = match (thread, app.try_get::<FileMenu>()) {
+        (Some(_), _) if !paths::in_workspace(&relative) => {
+            menu.label(t(app, "The requested path is outside the workspace.", &[])).separator()
+        }
+        (Some(thread), Some(actions)) => (actions.0)(app, &thread, &relative, file.line, menu),
+        (Some(thread), None) if paths::is_absolute(&full) => menu
             .item(
                 MenuItem::new(t!(app, "Reveal in file manager"))
                     .icon(Icon::FolderOpen)
@@ -247,8 +261,7 @@ fn file_items(app: &App, thread: Option<ThreadRef>, file: FileLink, menu: Menu) 
     let copy = |label: String, path: String| {
         MenuItem::new(label).icon(Icon::Copy).on_select(move |_, tx| t3_ui::copy(tx, path.clone()))
     };
-    menu.maybe(copy_file)
-        .item(copy(t!(app, "Copy relative path"), relative))
+    menu.item(copy(t!(app, "Copy relative path"), relative))
         .item(copy(t!(app, "Copy full path"), full))
 }
 

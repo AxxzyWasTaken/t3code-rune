@@ -21,6 +21,10 @@ mod state;
 mod style;
 mod table;
 mod view;
+mod workspace;
+
+pub use open::FileMenu;
+pub use workspace::with_workspace_file;
 
 pub use attached::{Video, VideoPlayer};
 pub use links::{bare_issue, push_address};
@@ -51,10 +55,13 @@ pub fn register(app: &mut App) {
         app.get_mut::<preview::Cache>().forget(environment);
         media::reconnected(app);
     });
+    app.insert_per_window::<workspace::Pending>();
+    app.on::<Connected>(|app, _, _| media::reconnected(app));
     app.on::<Navigate>(|app, _, Navigate(route)| {
         preview::clear(app);
         if !route.is_modal() {
             PanelRevision::advance(app);
+            app.get_mut::<workspace::Pending>().0.clear();
             app.get::<State>().media.trim();
         }
     });

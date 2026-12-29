@@ -26,6 +26,7 @@ mod kind;
 mod large;
 mod load;
 mod media;
+mod menu;
 mod packed;
 mod picture;
 mod save;
@@ -48,6 +49,7 @@ pub fn register(app: &mut App) {
     app.insert(Files::default());
     app.insert(html::Pages::default());
     app.on::<t3_composer::notes::Restored>(|app, _, restored| comments::restored(app, &restored.0));
+    app.insert(t3_markdown::FileMenu(menu::items));
     app.get_mut::<Files>().explorer = explorer::Explorer::saved(app);
     app.on::<Connected>(|app, tx, Connected(environment)| {
         let files = app.get_mut::<Files>();

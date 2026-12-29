@@ -139,7 +139,8 @@ pub fn buttons(app: &App, thread: &ThreadRef, key: &FileKey, file: Option<&OpenF
         let of = key.clone();
         let label = t(app, "Open file in preview browser", &[]);
         let open = tool("browser", Icon::Globe, label);
-        buttons.push(open.on_press(move |app, tx| open_in_browser(app, tx, &of)).build(app));
+        let owner = thread.clone();
+        buttons.push(open.on_press(move |app, _| open_in_browser(app, &owner, &of)).build(app));
     }
     let label = if file.saving_copy { "Preparing file…" } else { "Save file" };
     let of = key.clone();
@@ -159,9 +160,8 @@ pub fn reason(app: &App, error: &RpcError) -> String {
     said.map_or_else(|| t(app, "Please try again.", &[]), str::to_owned)
 }
 
-fn open_in_browser(app: &mut App, _tx: &mut Tx, key: &FileKey) {
-    let Some(file) = app.get::<Files>().file(key) else { return };
-    let thread = file.thread.clone();
+pub fn open_in_browser(app: &mut App, thread: &ThreadRef, key: &FileKey) {
+    let thread = thread.clone();
     // Pages in the project may load what sits beside them; other files stand alone.
     let purpose = if key.is_host() { Purpose::Page } else { Purpose::ProjectPage };
     asset::create(app, &thread.clone(), key, purpose, move |app, tx, asset| match asset {
