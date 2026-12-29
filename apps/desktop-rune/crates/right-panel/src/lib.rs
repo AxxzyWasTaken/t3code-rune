@@ -55,6 +55,7 @@ struct Shown {
 }
 
 pub fn register(app: &mut App) {
+    app.insert(t3_workflows::ChatView(thread_pane::workflow));
     let saved: Vec<String> = ui_state::keys(app, THREADS).map(str::to_owned).collect();
     let threads = saved.into_iter().filter_map(|key| {
         let tabs = ui_state::get(app, &key)?;

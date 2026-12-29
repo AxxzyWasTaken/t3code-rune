@@ -45,7 +45,7 @@ pub use detail::{
 };
 pub use live::{
     LinkedThread, close_linked, close_thread, forget_environment, linked_thread, load_archived,
-    load_item, load_older, older_linked, open_linked, open_thread, transcript,
+    load_item, load_older, older_linked, open_linked, open_thread, read_via, transcript,
 };
 pub use model::*;
 pub use saved::{flush, keep_on_disk};
@@ -182,6 +182,11 @@ impl Store {
         Some(open.preview.as_deref().unwrap_or(&open.detail))
     }
 
+    /// The peer protocol only permits reading a transcript, even in a focused chat pane.
+    pub fn is_peer_thread(&self, thread: &ThreadRef) -> bool {
+        self.details.get(thread).is_some_and(|open| open.via.is_some())
+    }
+
     pub fn has_preview(&self, thread: &ThreadRef) -> bool {
         self.details.get(thread).is_some_and(|open| open.preview.is_some())
     }
@@ -191,6 +196,7 @@ impl Store {
         let Some(last) = detail.items().next_back() else { return false };
         if let Some(open) = self.details.get_mut(thread)
             && open.is_viewed()
+            && open.via.is_none()
             && matches!(open.detail.state, DetailState::Loading | DetailState::Stale)
             && open.detail.items().next_back().is_none_or(|held| {
                 last.ordinal > held.ordinal

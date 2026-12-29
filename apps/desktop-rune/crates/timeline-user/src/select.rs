@@ -64,7 +64,8 @@ fn actions(app: &App, thread: &ThreadRef, text: &str) -> Vec<(&'static str, Stri
     if pane.thread(app) != Some(thread)
         || text.trim().is_empty()
         || text.encode_utf16().nth(8000).is_some()
-        || app.get::<t3_store::Store>().thread(thread).is_some_and(|it| it.is_provider_subagent())
+        || app.get::<Store>().is_peer_thread(thread)
+        || app.get::<Store>().thread(thread).is_some_and(|it| it.is_provider_subagent())
     {
         return Vec::new();
     }
@@ -323,6 +324,17 @@ fn ask_in_side_chat(
         }
     });
     _ = target.set(chat);
+}
+
+#[test]
+fn a_peer_selection_cannot_write_to_a_hidden_draft() {
+    let mut app = App::default();
+    t3_store::register(&mut app);
+    let thread = ThreadRef { environment: "rack".into(), thread: "agent".into() };
+    app.insert(t3_core::SideThread(Some(thread.clone())));
+    t3_store::open_thread(&mut app, &thread);
+    t3_store::read_via(&mut app, &thread, &"studio".into());
+    assert!(actions(&app, &thread, "selected text").is_empty());
 }
 
 #[cfg(test)]

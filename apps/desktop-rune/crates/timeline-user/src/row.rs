@@ -414,7 +414,9 @@ impl Body<'_> {
                 .size(ButtonSize::Xs)
         };
         let shown = presentation(self.message).sender;
-        if let Some((detail, item)) = place.detail {
+        if let Some((detail, item)) = place.detail
+            && !app.get::<Store>().is_peer_thread(self.thread)
+        {
             if shown == Sender::Person && can_edit(app, self.thread, item) {
                 let (thread, id) = (self.thread.clone(), item.id.clone());
                 let words = raw.clone();

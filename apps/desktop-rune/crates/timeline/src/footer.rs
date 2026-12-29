@@ -54,7 +54,8 @@ pub fn footer(app: &App, thread: &ThreadRef, of: &Row, item: &Item, shown: Shown
     });
     let run = item.run_id.as_ref().and_then(|run| detail?.run(run));
     let agent = app.get::<Store>().thread(thread);
-    let read_only = agent.is_some_and(|it| it.is_provider_subagent());
+    let read_only = app.get::<Store>().is_peer_thread(thread)
+        || agent.is_some_and(|it| it.is_provider_subagent());
     let embedded_agent = t3_core::ChatPane::of(app, thread) == t3_core::ChatPane::Side
         && agent.is_some_and(|it| it.is_subagent());
     let fork = run
