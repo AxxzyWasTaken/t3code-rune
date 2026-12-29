@@ -3,6 +3,7 @@
 
 use rune::{Color, Cursor, El, InlineAlign, InlineBox, ScrollSpec, TextStyle, Tx, col, row, text};
 use serde_json::Value;
+use t3_core::citation::{Citation, Reveal, START};
 use t3_core::intent::{Navigate, OpenPanel, Panel};
 use t3_core::{App, Route, ThreadRef};
 use t3_prefs::{Arg, t};
@@ -41,6 +42,7 @@ enum Press {
     File(String, Option<u32>),
     Attachment(t3_store::Attachment),
     Thread(ThreadRef),
+    Source(Box<Citation>),
     View(Vec<Media>, usize),
     PullRequest(String),
 }
@@ -83,6 +85,7 @@ fn run(app: &mut App, tx: &mut Tx, key: &str, thread: &ThreadRef, press: &Press)
     let mut panel = |panel| app.emit(tx, OpenPanel { thread: thread.clone(), panel });
     match press.clone() {
         Press::Nothing => {}
+        Press::Source(quote) => app.emit(tx, Reveal(*quote)),
         Press::Details => toggle(app, tx, key),
         Press::File(path, line) => panel(Panel::File { path, line }),
         Press::PullRequest(url) => {
@@ -135,6 +138,7 @@ pub(crate) fn prepare(note: &Note, gallery: &[Media]) -> (String, Vec<Chip>, Vec
         records.push(None);
         add(found)
     };
+    let markdown = with_citations(markdown, &mut other);
     let markdown = with_secrets(note.app, markdown, &mut other);
     let markdown = close_addresses(with_skills(note, markdown, other));
     for (chip, record) in chips.iter().zip(records) {
@@ -147,6 +151,36 @@ pub(crate) fn prepare(note: &Note, gallery: &[Media]) -> (String, Vec<Chip>, Vec
         }
     }
     (markdown, chips, quotes)
+}
+
+fn with_citations(markdown: String, add: &mut impl FnMut(Chip) -> String) -> String {
+    if !markdown.contains(START) {
+        return markdown;
+    }
+    let fences = fenced(&markdown);
+    let mut out = String::new();
+    let mut from = 0;
+    for (at, _) in markdown.match_indices(START) {
+        if at < from || fences.iter().any(|fence| fence.contains(&at)) {
+            continue;
+        }
+        let Some(end) = markdown[at..].find(')').map(|i| at + i + 1) else { break };
+        let Some(quote) = Citation::parse(&markdown[at..end]) else { continue };
+        out.push_str(&markdown[from..at]);
+        let label = crate::select::excerpt(&quote.text);
+        let comment = escaped(&quote.comment);
+        let help = Some(quote.text.clone());
+        let chip = plain(Glyph::Icon(Icon::Quote, None), &label, Press::Source(Box::new(quote)));
+        out.push_str(&add(Chip { help, ..chip }));
+        if !comment.is_empty() {
+            out.push_str("\n\n");
+            out.push_str(&comment);
+            out.push_str("\n\n");
+        }
+        from = end;
+    }
+    out.push_str(&markdown[from..]);
+    out
 }
 
 fn escaped(label: &str) -> String {
@@ -263,7 +297,12 @@ fn chip(note: &Note, reference: &Reference, record: Option<&Value>, gallery: &[M
         }
         "environment" => with(Icon::Monitor, Press::Nothing),
         "bot" => with(Icon::Bot, Press::Nothing),
-        "response" => with(Icon::Quote, Press::Details),
+        "response" => {
+            let press = Citation::response(record)
+                .map(|quote| Press::Source(Box::new(quote)))
+                .unwrap_or(Press::Details);
+            with(Icon::Quote, press)
+        }
         "terminal" => with(Icon::Terminal, Press::Details),
         "element" => with(Icon::MousePointer2, Press::Details),
         "preview-annotation" => with(Icon::MousePointerClick, Press::Details),

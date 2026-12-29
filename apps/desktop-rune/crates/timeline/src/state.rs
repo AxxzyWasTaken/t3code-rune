@@ -76,6 +76,8 @@ pub struct Timeline {
     pub whole: Range<usize>,
     /// The row a jump landed on, while it is marked.
     pub marked: Option<Key>,
+    pub citation: Option<t3_core::citation::Citation>,
+    pub passage: Option<(Id, t3_thread_find::Marks)>,
     /// Rows that came in while the person watched, until they have risen into place.
     pub arrived: HashSet<Key>,
     /// Counts marks and arrivals, so only the last timer of each clears them.
@@ -113,6 +115,8 @@ impl Timeline {
         self.catching_up = false;
         self.snap_revision = None;
         self.marked = None;
+        self.citation = None;
+        self.passage = None;
         self.pointed = None;
         self.far = false;
         self.near_top = false;

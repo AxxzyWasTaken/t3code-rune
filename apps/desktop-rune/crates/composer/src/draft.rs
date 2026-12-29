@@ -192,6 +192,18 @@ mod tests {
     }
 
     #[test]
+    fn editing_a_citation_keeps_its_source_and_the_surrounding_draft() {
+        let link = "[Assistant quote](t3-citation://v1/e/t/m?text=two+words&start=0&end=9&prefix=&suffix=)";
+        let original = format!("Why {link} here?");
+        let updated = link.replace("suffix=", "suffix=&comment=check+this");
+        let mut draft = spliced(&original, 4..13, &updated);
+        assert_eq!(draft.edit.text.as_str(), "Why check this here?");
+        assert_eq!(draft.prompt(), format!("Why {updated} here?"));
+        draft.edit.undo();
+        assert_eq!(draft.prompt(), original);
+    }
+
+    #[test]
     fn an_insert_is_one_step_to_undo() {
         let before = "# Title\nsee @a/b.rs **now**";
         let mut draft = spliced(before, 6..14, "- $review it\n- x");

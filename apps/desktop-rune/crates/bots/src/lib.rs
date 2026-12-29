@@ -21,6 +21,7 @@ mod pet_jobs;
 mod pets;
 mod reactions;
 mod reply;
+pub use reply::response_record;
 mod rows;
 mod rules;
 mod started_by;
