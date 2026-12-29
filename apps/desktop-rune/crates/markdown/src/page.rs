@@ -38,11 +38,16 @@ impl<'a> Page<'a> {
     }
 
     /// Fetch the version in the review, through the same signed URLs as private uploads.
-    pub fn image_at(&self, app: &t3_core::App, path: &str, sha: &str) -> Option<rune::Image> {
+    pub fn image_at(
+        &self,
+        app: &t3_core::App,
+        path: &str,
+        sha: &str,
+    ) -> Option<crate::ImagePreview> {
         let url = self.raw_image_url(path, sha)?;
         let key = format!("{}{url}", self.picture_prefix());
         crate::media::want(app, key.clone(), &url, None, None, Some(self));
-        app.get::<crate::State>().media.get(&key)
+        Some(app.get::<crate::State>().media.preview(&key))
     }
 
     fn raw_image_url(&self, path: &str, sha: &str) -> Option<String> {
@@ -72,6 +77,15 @@ mod tests {
             page.raw_image_url("new/#1 %.png", &sha),
             Some(format!("https://github.com/acme/shop/raw/{sha}/new/%231%20%25.png"))
         );
+        let private = Page { folder: Some("/work"), repository: Some("acme/shop"), ..page };
+        let url = private.raw_image_url("a.png", &sha).unwrap();
+        let (resource, _) = crate::attached::asked(&private, &url).unwrap();
+        assert_eq!(
+            resource["url"],
+            format!("https://raw.githubusercontent.com/acme/shop/{sha}/a.png")
+        );
+        assert_eq!(resource["repository"], "acme/shop");
+        assert_eq!(resource["cwd"], "/work");
         assert_eq!(page.raw_image_url("a.png", "main"), None);
         assert_eq!(page.raw_image_url("../a.png", &sha), None);
         let other = Page::new("github", "https://github.com.example/acme/shop/pull/1", "local");

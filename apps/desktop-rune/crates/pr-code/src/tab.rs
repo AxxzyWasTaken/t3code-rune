@@ -5,6 +5,7 @@ use std::rc::Rc;
 use rune::{Cx, El, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::diff::{Annotation, DiffRowKind, FileStatus};
 use t3_core::{App, motion};
+use t3_markdown::ImagePreview;
 use t3_prefs::{t, ui_state};
 use t3_ui::{Button, ButtonSize, Icon, SplitAxis, SplitHandle, font, icon, open_link, text_button};
 
@@ -537,16 +538,23 @@ fn file_note(app: &App, key: &Key, index: usize, width: f32) -> El {
             repository: review.reference.as_ref().map(|it| it.repository.as_str()),
             ..t3_markdown::Page::new(&detail.provider, &detail.url, &key.environment)
         };
-        if let Some(image) = page.image_at(app, file.path(), sha)
-            && let Some([w, h]) = image.size()
-        {
-            return t3_diff::picture_view(
-                app,
-                file.path(),
-                image.pixels(),
-                (w as f32, h as f32),
-                (width - 36.0).max(1.0),
-            );
+        match page.image_at(app, file.path(), sha) {
+            Some(ImagePreview::Ready(image)) => {
+                if let Some([w, h]) = image.size() {
+                    return t3_diff::picture_view(
+                        app,
+                        file.path(),
+                        image.pixels(),
+                        (w as f32, h as f32),
+                        (width - 36.0).max(1.0),
+                    );
+                }
+            }
+            Some(ImagePreview::Loading) => return say("Loading image…"),
+            Some(ImagePreview::Unavailable) if !file.is_withheld() => {
+                return say("Image unavailable. Check the file or your access.");
+            }
+            _ => {}
         }
     }
     if file.diff.binary {
