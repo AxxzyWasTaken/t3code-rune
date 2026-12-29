@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use t3_core::App;
 use t3_core::intent::{OpenPanel, Panel};
 use t3_port_forward::open_link;
+use t3_prefs::client::{BrowserLinkTarget, settings};
 
 use crate::emulator::Outbox;
 use crate::links;
@@ -167,7 +168,16 @@ fn check(app: &mut App, key: &Key, paths: Vec<String>) {
 
 pub fn open(app: &mut App, tx: &mut Tx, key: &Key, target: Target) {
     let panel = match target {
-        Target::Url(url) => return open_link(app, tx, &key.thread.environment, &url),
+        Target::Url(url) => {
+            // Marked links can use other schemes, even though plain text links are always web URLs.
+            let web = url.split_once("://").is_some_and(|(scheme, _)| {
+                scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+            });
+            if !web || settings(app).browser_link_target != BrowserLinkTarget::App {
+                return open_link(app, tx, &key.thread.environment, &url);
+            }
+            Panel::Browser { url: Some(url) }
+        }
         Target::Folder => Panel::Files,
         Target::File { path, line } => {
             // The file panel names files from the thread's folder.
