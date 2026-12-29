@@ -45,6 +45,8 @@ pub struct Editing(pub ThreadRef);
 pub fn register(app: &mut App) {
     app.insert(Files::default());
     app.get_mut::<Files>().explorer = explorer::Explorer::saved(app);
+    // Shortcuts run before the focused view sees the key, so leave find to the file.
+    t3_prefs::keys::only_when(app, "chat.find", |app, tx| !is_text_focused(app, tx));
     app.on::<Connected>(|app, tx, Connected(environment)| {
         let files = app.get_mut::<Files>();
         files.grants.remove(environment);
@@ -189,14 +191,23 @@ fn page(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: FileKey) -> El {
     let keys = key.clone();
     page.child(header).children(strips).child(main).on_key(
         move |app: &mut App, event, tx: &mut Tx| {
-            let has_text = app.get::<Files>().file(&keys).is_some_and(|file| {
-                matches!(file.content, Content::Large(_))
-                    || matches!(file.content, Content::Text(_))
-                        && (file.kind == Kind::Markdown || !actions::is_rendered(app, &keys, file))
-            });
-            has_text && editor::on_key(app, tx, &keys, event)
+            has_text(app, &keys) && editor::on_key(app, tx, &keys, event)
         },
     )
+}
+
+/// Whether the file shows text that the editor's keys, such as find, work on.
+fn has_text(app: &App, key: &FileKey) -> bool {
+    app.get::<Files>().file(key).is_some_and(|file| {
+        matches!(file.content, Content::Large(_))
+            || matches!(file.content, Content::Text(_))
+                && (file.kind == Kind::Markdown || !actions::is_rendered(app, key, file))
+    })
+}
+
+fn is_text_focused(app: &App, tx: &Tx) -> bool {
+    let mut shown = app.get::<Files>().mounted.keys();
+    shown.any(|key| tx.focus_within(&key.id()) && has_text(app, key))
 }
 
 fn body(app: &App, cx: &mut Cx<App>, key: &FileKey, file: &OpenFile) -> El {
