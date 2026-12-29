@@ -17,6 +17,10 @@ use crate::state::Failure;
 
 const SLIDES: usize = 500;
 const SHAPES: usize = 100_000;
+// Notes are laid out as a single selectable paragraph per slide. Bound both the
+// temporary XML tree and the text passed to layout (at most 4 MiB over 500 slides).
+const NOTES_XML: usize = 512 * 1024;
+const NOTES_TEXT: usize = 8 * 1024;
 /// The table style PowerPoint gives new tables, which files name but do not spell out.
 const PLAIN_TABLE: &str = "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}";
 
@@ -47,9 +51,9 @@ pub fn open(bytes: &Arc<[u8]>) -> Result<Deck, Failure> {
     let ids = deck.root.child("sldIdLst").into_iter().flat_map(|list| list.all("sldId"));
     let paths = ids.filter_map(|id| {
         // `id` alone is the slide's own number.
-        Some(deck.relations.get(id.exact("r:id")?)?.target.clone())
+        Some(deck.relations.get(id.exact("r:id")?)?.target.as_str())
     });
-    let paths: Vec<_> = paths.collect();
+    let paths: Vec<_> = paths.take(SLIDES + 1).collect();
     if paths.is_empty() {
         return Err(BROKEN.into());
     }
@@ -221,12 +225,25 @@ impl Reader {
             }
         }
         let hidden = matches!(part.root.get("show"), Some("0" | "false" | "off"));
-        let notes = self
-            .parts
-            .beside(&part, "notesSlide")
-            .map(|notes| speaker_notes(&notes.root))
-            .unwrap_or_default();
+        let notes = self.notes(&part);
         Slide { ground, shapes, hidden, notes }
+    }
+
+    fn notes(&mut self, part: &Part) -> String {
+        let Some(link) = part.relations.values().find(|link| link.kind == "notesSlide") else {
+            return String::new();
+        };
+        // Unlike masters and layouts, notes do not need a cached tree or relationships.
+        let bytes = self.parts.package.read_part(&link.target, NOTES_XML as u64 + 1);
+        let notes = bytes
+            .as_deref()
+            .filter(|bytes| bytes.len() <= NOTES_XML)
+            .and_then(|bytes| crate::text::decode(bytes).ok())
+            .and_then(|source| xml::parse(&source).map(|root| speaker_notes(&root, &mut self.cut)));
+        notes.unwrap_or_else(|| {
+            self.cut = true;
+            String::new()
+        })
     }
 
     fn ground(&mut self, it: &Element<'_>, scene: &Scene<'_>) -> Option<Fill> {
@@ -524,7 +541,7 @@ fn read_table(it: &Element<'_>, scene: &Scene<'_>) -> Table {
 }
 
 /// A notes page also has placeholders for the date, footer and slide number.
-fn speaker_notes(root: &Element<'_>) -> String {
+fn speaker_notes(root: &Element<'_>, cut: &mut bool) -> String {
     let Some(tree) = root.at(&["cSld", "spTree"]) else { return String::new() };
     let mut notes = String::new();
     for shape in tree.all("sp") {
@@ -544,6 +561,11 @@ fn speaker_notes(root: &Element<'_>) -> String {
         }
     }
     notes.truncate(notes.trim_end().len());
+    if notes.len() > NOTES_TEXT {
+        *cut = true;
+        notes.truncate(notes.floor_char_boundary(NOTES_TEXT));
+    }
+    notes.shrink_to_fit();
     notes
 }
 
@@ -565,6 +587,23 @@ mod tests {
         </p:spTree></p:cSld></p:notes>"#,
         )
         .unwrap();
-        assert_eq!(speaker_notes(&root), "One & two\nThree\nFour");
+        let mut cut = false;
+        assert_eq!(speaker_notes(&root, &mut cut), "One & two\nThree\nFour");
+        assert!(!cut);
+    }
+
+    #[test]
+    fn long_notes_stop_at_a_character_boundary() {
+        let words = "中".repeat(NOTES_TEXT);
+        let source = format!(
+            r#"<notes><cSld><spTree>
+            <sp><nvSpPr><nvPr><ph type="body"/></nvPr></nvSpPr>
+            <txBody><p><r><t>{words}</t></r></p></txBody></sp>
+        </spTree></cSld></notes>"#
+        );
+        let mut cut = false;
+        let text = speaker_notes(&xml::parse(&source).unwrap(), &mut cut);
+        assert!(cut);
+        assert_eq!(text, "中".repeat(NOTES_TEXT / 3));
     }
 }
