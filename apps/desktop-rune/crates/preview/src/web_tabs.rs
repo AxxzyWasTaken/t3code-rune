@@ -205,14 +205,28 @@ pub fn clear_profile(
     tx: &mut Tx,
     id: &str,
     remove: bool,
-    done: impl Fn(bool) + 'static,
+    done: impl Fn(bool) + Send + 'static,
 ) {
     let profile = profile(app, Some(id));
     if remove && app.try_get::<state::Browser>().is_some() {
         close_profile(browser_mut(app), id);
         state::sync(app, tx);
     }
+    #[cfg(windows)]
     t3_web_view::clear_profile(&profile, remove, done);
+    #[cfg(target_os = "macos")]
+    {
+        let Some(handle) = app.handle.clone() else { return done(false) };
+        t3_web_view::forget_certificates(profile.clone(), move |ok| {
+            handle.update(move |_: &mut App, _: &mut Tx| {
+                if ok {
+                    t3_web_view::clear_profile(&profile, remove, done);
+                } else {
+                    done(false);
+                }
+            });
+        });
+    }
 }
 
 #[cfg(any(target_os = "macos", windows, test))]
@@ -254,8 +268,9 @@ fn hear(app: &mut App, tx: &mut Tx, thread: &ThreadRef, tab: &TabId, event: Even
             }
             state::sync(app, tx);
         }
+        #[cfg(target_os = "macos")]
         Event::Untrusted { url, certificate } => {
-            offer_certificate(app, tx, thread, tab, url, certificate);
+            check_certificate(app, thread.clone(), tab.clone(), url, certificate, false);
         }
         Event::Failed { url, message } => {
             session.nav_status = failure(url, message);
@@ -430,30 +445,71 @@ pub fn go_through_history(app: &mut App, tx: &mut Tx, delta: i32) {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn current_certificate_tab(
+    app: &App,
+    thread: &ThreadRef,
+    tab: &TabId,
+    url: &str,
+    certificate: &t3_web_view::Certificate,
+) -> bool {
+    browser(app).shown.as_ref() == Some(thread)
+        && browser(app).tab().is_some_and(|session| {
+            session.tab_id == *tab
+                && session.url() == Some(url)
+                && certificate.matches(&profile(app, session.profile_id.as_deref()), url)
+        })
+        && is_shown_in_this_window(app)
+        && shown(app).is_some()
+}
+
+#[cfg(target_os = "macos")]
+fn check_certificate(
+    app: &App,
+    thread: ThreadRef,
+    tab: TabId,
+    url: String,
+    certificate: t3_web_view::Certificate,
+    remember: bool,
+) {
+    let Some(handle) = app.handle.clone() else { return };
+    let window = app.window().cloned();
+    // The Keychain can ask for a password. WebKit already cancelled the original load.
+    std::thread::spawn(move || {
+        let result =
+            if remember { certificate.remember().map(|()| true) } else { certificate.approved() };
+        handle.update(move |app: &mut App, tx: &mut Tx| {
+            app.within(window.as_ref(), |app| {
+                if !current_certificate_tab(app, &thread, &tab, &url, &certificate) {
+                    return;
+                }
+                let Some(page) = shown(app) else { return };
+                match result {
+                    Ok(true) => page.retry(&url, certificate),
+                    Ok(false) => offer_certificate(app, tx, thread, tab, url, certificate),
+                    Err(_) => {
+                        let error =
+                            t(app, "Could not access certificate approvals in Keychain.", &[]);
+                        if let Some(session) = tab_mut(app) {
+                            session.nav_status = failure(url, error);
+                            state::sync(app, tx);
+                        }
+                    }
+                }
+            });
+        });
+    });
+}
+
+#[cfg(target_os = "macos")]
 fn offer_certificate(
     app: &mut App,
     tx: &mut Tx,
-    thread: &ThreadRef,
-    tab: &TabId,
+    thread: ThreadRef,
+    tab: TabId,
     url: String,
     certificate: t3_web_view::Certificate,
 ) {
-    let thread = thread.clone();
-    let tab = tab.clone();
-    let current = move |app: &App, cert: &t3_web_view::Certificate, url: &str| {
-        let browser = browser(app);
-        browser.shown.as_ref() == Some(&thread)
-            && browser.tab().is_some_and(|session| {
-                session.tab_id == tab
-                    && session.url() == Some(url)
-                    && cert.matches(&profile(app, session.profile_id.as_deref()), url)
-            })
-            && is_shown_in_this_window(app)
-            && shown(app).is_some()
-    };
-    if !current(app, &certificate, &url) {
-        return;
-    }
     let reason = t(app, "No trusted authority issued this certificate.", &[]);
     if let Some(session) = tab_mut(app) {
         session.nav_status = failure(url.clone(), reason.clone());
@@ -482,16 +538,17 @@ fn offer_certificate(
         .body(body)
         .action(t(app, "Trust and Remember", &[]))
         .cancel_label(t(app, "Cancel", &[]))
-        .on_confirm(move |app, tx| {
-            if !current(app, &certificate, &url) {
-                return;
+        .on_confirm(move |app, _| {
+            if current_certificate_tab(app, &thread, &tab, &url, &certificate) {
+                check_certificate(
+                    app,
+                    thread.clone(),
+                    tab.clone(),
+                    url.clone(),
+                    certificate.clone(),
+                    true,
+                );
             }
-            if certificate.remember().is_err() {
-                let error = t(app, "Could not remember this certificate.", &[]);
-                return t3_ui::toast(app, tx, t3_ui::Toast::error(error));
-            }
-            go(app, &url);
-            state::sync(app, tx);
         });
     t3_ui::confirm(app, tx, question);
 }
@@ -521,11 +578,23 @@ pub fn reload(app: &mut App, fresh: bool) {
 pub fn adjust(app: &mut App, change: &Value) -> bool {
     match change["clear"].as_str().zip(shown(app)) {
         Some(("cookies", page)) => {
-            if let Some(tab) = browser(app).tab()
-                && t3_web_view::forget_certificates(&profile(app, tab.profile_id.as_deref()))
-                    .is_err()
-            {
-                return false;
+            #[cfg(target_os = "macos")]
+            if let (Some(tab), Some(handle)) = (browser(app).tab(), app.handle.clone()) {
+                t3_web_view::forget_certificates(
+                    profile(app, tab.profile_id.as_deref()),
+                    move |ok| {
+                        if !ok {
+                            handle.update(|app: &mut App, tx: &mut Tx| {
+                                let error = t(
+                                    app,
+                                    "Could not clear certificate approvals in Keychain.",
+                                    &[],
+                                );
+                                t3_ui::toast(app, tx, t3_ui::Toast::error(error));
+                            });
+                        }
+                    },
+                );
             }
             page.clear(Stored::Cookies);
         }

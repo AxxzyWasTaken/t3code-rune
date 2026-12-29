@@ -47,7 +47,9 @@ pub fn answer(
     url: &str,
     challenge: &NSURLAuthenticationChallenge,
     done: &DynBlock<dyn Fn(Disposition, *mut NSURLCredential)>,
+    retry: Option<Certificate>,
     offer: impl FnOnce(Certificate),
+    rejected: impl FnOnce(),
 ) {
     let fallback = || done.call((Disposition::PerformDefaultHandling, ptr::null_mut()));
     let Some(profile) = profile else { return fallback() };
@@ -101,7 +103,7 @@ pub fn answer(
         ) else {
             return fallback();
         };
-        if !cert.trusted() {
+        if retry.as_ref() != Some(&cert) {
             done.call((Disposition::CancelAuthenticationChallenge, ptr::null_mut()));
             return offer(cert);
         }
@@ -112,7 +114,8 @@ pub fn answer(
             || SecTrustSetAnchorCertificatesOnly(trust, 1) != 0
             || !SecTrustEvaluateWithError(trust, ptr::null_mut())
         {
-            return done.call((Disposition::CancelAuthenticationChallenge, ptr::null_mut()));
+            done.call((Disposition::CancelAuthenticationChallenge, ptr::null_mut()));
+            return rejected();
         }
         trust
     };

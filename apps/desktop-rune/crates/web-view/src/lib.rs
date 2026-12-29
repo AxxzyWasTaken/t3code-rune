@@ -13,7 +13,9 @@
 // Each system uses a part of it, and the stand-in the least.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
+#[cfg(any(target_os = "macos", test))]
 mod certificate;
+#[cfg(target_os = "macos")]
 pub use certificate::{Certificate, clear as forget_certificates};
 
 #[cfg(any(windows, test))]
@@ -152,6 +154,7 @@ pub enum Event {
     Hovered(bool),
     State(State),
     /// A rejected self-signed certificate for a browser navigation.
+    #[cfg(target_os = "macos")]
     Untrusted {
         url: String,
         certificate: Certificate,
@@ -282,6 +285,11 @@ impl WebView {
     /// Sends a message to a framed page.
     pub fn send(&self, message: &Value) {
         self.page.run(&format!("t3Send({message})"));
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn retry(&self, url: &str, certificate: Certificate) {
+        self.page.retry(url, certificate);
     }
 
     pub fn open(&self, url: &str) {

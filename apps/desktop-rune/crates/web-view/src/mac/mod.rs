@@ -246,6 +246,11 @@ impl Page {
         }
     }
 
+    pub fn retry(&self, url: &str, certificate: crate::Certificate) {
+        self.delegate.retry(certificate);
+        self.open(url);
+    }
+
     pub fn open(&self, url: &str) {
         let Some(address) = NSURL::URLWithString(&NSString::from_str(url)) else {
             let message = "The address is not valid".to_owned();
@@ -515,9 +520,6 @@ fn clear(store: &WKWebsiteDataStore, what: Option<Stored>, done: impl Fn() + 'st
 }
 
 pub fn clear_profile(profile: &Profile, remove: bool, done: impl Fn(bool) + 'static) {
-    if crate::certificate::clear(profile).is_err() {
-        return done(false);
-    }
     let Some(mtm) = MainThreadMarker::new() else { return done(false) };
     if remove && let Some(id) = identifier(profile) {
         let removed = RcBlock::new(move |error: *mut NSError| done(error.is_null()));

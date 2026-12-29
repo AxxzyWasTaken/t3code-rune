@@ -34,6 +34,7 @@ pub struct Ivars {
     shell_loaded: Cell<bool>,
     last_opened: RefCell<String>,
     profile: Option<crate::Profile>,
+    retry: RefCell<Option<crate::Certificate>>,
     downloads: RefCell<Vec<(Retained<WKDownload>, PathBuf)>>,
 }
 
@@ -82,9 +83,12 @@ define_class!(
         ) {
             let url = self.last_opened();
             let profile = self.ivars().profile.as_ref();
-            super::certificate::answer(profile, &url, challenge, done, |certificate| {
+            let retry = self.ivars().retry.take();
+            super::certificate::answer(profile, &url, challenge, done, retry, |certificate| {
                 self.ivars().shared.tell(Event::Untrusted { url: url.clone(), certificate });
-            });
+            }, || self.ivars().shared.tell(Event::Failed {
+                url: url.clone(), message: "The certificate failed the browser’s trust checks.".into(),
+            }));
         }
 
         #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
@@ -295,12 +299,17 @@ impl Delegate {
             shared,
             page,
             profile,
+            retry: RefCell::default(),
             shell_loaded: Cell::new(false),
             last_opened: RefCell::default(),
             downloads: RefCell::default(),
         };
         let this = Self::alloc(mtm).set_ivars(ivars);
         unsafe { msg_send![super(this), init] }
+    }
+
+    pub fn retry(&self, certificate: crate::Certificate) {
+        self.ivars().retry.replace(Some(certificate));
     }
 
     pub fn opening(&self, url: &str) {

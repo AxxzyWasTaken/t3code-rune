@@ -1,7 +1,8 @@
 //! Saved exceptions name a browser profile, an HTTPS origin (including its port) and the exact
 //! self-signed leaf. Check the name, lifetime and usage again on every challenge.
 
-use std::path::PathBuf;
+use rune::credentials::Credentials;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::Profile;
@@ -13,7 +14,10 @@ use url::{Host, Url};
 // A prompt open during a profile clear must not write back an old exception.
 static REVISION: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Clone, Debug)]
+// Serialize Keychain writes and profile deletion on worker threads.
+static WRITES: Mutex<()> = Mutex::new(());
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Certificate {
     origin: String,
     fingerprint: String,
@@ -46,25 +50,26 @@ pub(crate) fn local(url: &str) -> bool {
     }
 }
 
-fn folder(profile: &Profile) -> Option<PathBuf> {
+// One Keychain service per profile, with one account for each origin.
+fn service(profile: &Profile) -> Option<String> {
     let id = match profile {
         Profile::Main => "main".into(),
         Profile::Named(id) => digest(id.as_bytes()),
         Profile::Private(_) => return None,
     };
-    Some(t3_prefs::state_dir().join("browser-certificates").join(id))
+    Some(format!("com.t3code.rune.preview-certificates.{id}"))
 }
 
-/// Forget any certificate approvals with this profile's cookies.
-pub fn clear(profile: &Profile) -> std::io::Result<()> {
-    REVISION.fetch_add(1, Ordering::Relaxed);
-    if let Some(path) = folder(profile)
-        && let Err(error) = std::fs::remove_dir_all(path)
-        && error.kind() != std::io::ErrorKind::NotFound
-    {
-        return Err(error);
-    }
-    Ok(())
+pub fn clear(profile: Profile, done: impl FnOnce(bool) + Send + 'static) {
+    REVISION.fetch_add(1, Ordering::SeqCst);
+    std::thread::spawn(move || {
+        let ok = service(&profile).is_none_or(|name| {
+            let _guard = WRITES.lock().unwrap_or_else(|e| e.into_inner());
+            Credentials::system().delete(&name).is_ok()
+        });
+        REVISION.fetch_add(1, Ordering::SeqCst);
+        done(ok);
+    });
 }
 
 impl Certificate {
@@ -111,33 +116,39 @@ impl Certificate {
             .ok()?;
         Some(Self {
             profile: profile.clone(),
-            revision: REVISION.load(Ordering::Relaxed),
+            revision: REVISION.load(Ordering::SeqCst),
             origin: url.origin().ascii_serialization(),
             fingerprint: digest(der),
         })
     }
 
-    fn path(&self) -> Option<PathBuf> {
-        Some(folder(&self.profile)?.join(digest(self.origin.as_bytes())))
+    pub fn approved(&self) -> std::io::Result<bool> {
+        self.approved_in(&Credentials::system())
     }
 
-    pub(crate) fn trusted(&self) -> bool {
-        self.path().is_some_and(|path| self.approved_at(&path))
-    }
-
-    fn approved_at(&self, path: &std::path::Path) -> bool {
-        std::fs::read_to_string(path).is_ok_and(|saved| saved == self.fingerprint)
+    fn approved_in(&self, store: &Credentials) -> std::io::Result<bool> {
+        let Some(name) = service(&self.profile) else { return Ok(false) };
+        let saved = store
+            .read_account(&name, &digest(self.origin.as_bytes()))
+            .map_err(|_| std::io::ErrorKind::PermissionDenied)?;
+        Ok(saved.is_some_and(|item| item.secret() == self.fingerprint.as_bytes()))
     }
 
     pub fn remember(&self) -> std::io::Result<()> {
-        if self.revision != REVISION.load(Ordering::Relaxed) {
+        self.save_in(&Credentials::system())
+    }
+
+    fn save_in(&self, store: &Credentials) -> std::io::Result<()> {
+        let _guard = WRITES.lock().unwrap_or_else(|e| e.into_inner());
+        if self.revision != REVISION.load(Ordering::SeqCst) {
             return Err(std::io::ErrorKind::Interrupted.into());
         }
-        let Some(path) = self.path() else {
+        let Some(name) = service(&self.profile) else {
             return Err(std::io::ErrorKind::PermissionDenied.into());
         };
-        std::fs::create_dir_all(path.parent().unwrap())?;
-        std::fs::write(path, &self.fingerprint)
+        store
+            .write_account(&name, &digest(self.origin.as_bytes()), self.fingerprint.as_bytes())
+            .map_err(|_| std::io::ErrorKind::PermissionDenied.into())
     }
 }
 
@@ -155,12 +166,20 @@ mod tests {
         let leaf =
             Certificate::checked(&Profile::Main, "https://localhost", "localhost", 443, &der)
                 .unwrap();
-        let path = std::env::temp_dir().join(format!("certificate-test-{}", std::process::id()));
-        std::fs::write(&path, leaf.fingerprint()).unwrap();
-        assert!(leaf.approved_at(&path));
-        std::fs::write(&path, "different").unwrap();
-        assert!(!leaf.approved_at(&path));
-        std::fs::remove_file(path).unwrap();
+        let store = Credentials::memory();
+        assert!(!leaf.approved_in(&store).unwrap());
+        leaf.save_in(&store).unwrap();
+        assert!(leaf.approved_in(&store).unwrap());
+        let mut other = leaf.clone();
+        other.fingerprint = "different".into();
+        assert!(!other.approved_in(&store).unwrap());
+        other = leaf.clone();
+        other.profile = Profile::Named("work".into());
+        assert!(!other.approved_in(&store).unwrap());
+        other.save_in(&store).unwrap();
+        store.delete(&service(&Profile::Main).unwrap()).unwrap();
+        assert!(!leaf.approved_in(&store).unwrap());
+        assert!(other.approved_in(&store).unwrap());
     }
 
     #[test]
