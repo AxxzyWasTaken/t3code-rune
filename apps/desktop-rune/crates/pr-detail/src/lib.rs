@@ -21,6 +21,8 @@ use t3_pr_code::{ShowCode, ShowGuide};
 
 use crate::state::{Key, Tab};
 pub use link::{dialog as link_dialog, open as open_link_dialog};
+pub use state::reveal;
+pub use t3_pr_code::anchor::base as base_url;
 
 /// Emitted on the pull requests page when another part of a stack is chosen there. Beside a
 /// thread the right panel opens it instead.
@@ -32,6 +34,11 @@ pub struct ShowPullRequest {
 /// Call it after `t3_pr_code::register`, which learns here how to start a thread.
 pub fn register(app: &mut App) {
     state::register(app);
+    app.on::<t3_core::intent::OpenPanel>(|app, tx, open| {
+        if let t3_core::intent::Panel::PullRequest { environment, url } = &open.panel {
+            reveal(app, tx, environment, url);
+        }
+    });
     app.insert_per_window::<link::Linking>();
     app.on::<ShowCode>(|app, tx, ShowCode { environment, url }| {
         state::show_tab(app, tx, &Key::new(environment, url), Tab::Code);

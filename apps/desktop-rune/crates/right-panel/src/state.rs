@@ -158,9 +158,10 @@ impl From<&Panel> for Surface {
                 Surface::WorkflowRun { environment: environment.to_string(), run: run.to_string() }
             }
             Panel::Subagent(thread) => Surface::thread(thread),
-            Panel::PullRequest { environment, url } => {
-                Surface::PullRequest { environment: environment.to_string(), url: url.clone() }
-            }
+            Panel::PullRequest { environment, url } => Surface::PullRequest {
+                environment: environment.to_string(),
+                url: t3_pr_detail::base_url(url).to_owned(),
+            },
             Panel::Issue { environment, url } => {
                 Surface::Issue { environment: environment.to_string(), url: url.clone() }
             }

@@ -344,6 +344,7 @@ fn open_thread(app: &mut App, tx: &mut Tx, thread: ThreadRef) {
 
 /// Shows the pull request beside the list.
 pub fn select(app: &mut App, tx: &mut Tx, environment: &EnvironmentId, url: &str) {
+    let url = t3_pr_detail::reveal(app, tx, environment, url);
     let selection =
         crate::state::Selection { environment: environment.clone(), url: url.to_owned() };
     let list = state_mut(app);
