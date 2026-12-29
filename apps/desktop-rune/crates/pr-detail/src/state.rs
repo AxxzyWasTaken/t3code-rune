@@ -110,7 +110,7 @@ pub struct Pr {
     /// The commit shown when the panel opened. Merges and reviews hold to it.
     pub head: Option<String>,
     pub tab: Tab,
-    pending: Option<Anchor>,
+    pub(super) pending: Option<Anchor>,
     pub condensed: bool,
     pub title: Option<TextEdit>,
     pub body: Option<TextEdit>,
@@ -323,9 +323,17 @@ fn reveal_loaded(app: &mut App, tx: &mut Tx, key: &Key) {
             tx.scroll_center_in("pr-scroll-summary", "pr-checks");
         }
         Anchor::Comment(id) => {
-            let Some(activity) = pr.activity.get() else { return };
-            let Some((row, child, starts_open)) = crate::talk::linked_comment(detail, activity, id)
-            else {
+            let target = pr
+                .activity
+                .get()
+                .and_then(|activity| crate::talk::linked_comment(detail, activity, id));
+            let Some((row, child, starts_open)) = target else {
+                // A later background refresh must not move someone who has started reading.
+                if !pr.activity.loading
+                    && (pr.activity.value.is_some() || pr.activity.error.is_some())
+                {
+                    pr.pending = None;
+                }
                 return;
             };
             if starts_open {
@@ -779,6 +787,23 @@ pub fn seed_artifacts(app: &mut App, key: &Key, list: Value, open: Option<u64>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refresh_cannot_replay_a_missing_comment_link() {
+        let mut app = App::default();
+        let mut tx = Tx::default();
+        register(&mut app);
+        let url = "https://github.com/owner/repo/pull/1";
+        let env = "local".into();
+        let key = Key::new(&env, url);
+        reveal(&mut app, &mut tx, &env, &format!("{url}#r42"));
+        let panel = pr_mut(&mut app, &key).unwrap();
+        panel.viewers = 1;
+        panel.detail.set(Detail::default());
+        panel.activity.set(Activity::default());
+        reveal_loaded(&mut app, &mut tx, &key);
+        assert!(pr(&app, &key).unwrap().pending.is_none());
+    }
 
     #[test]
     fn a_link_waits_for_activity_and_opens_the_resolved_thread_once() {

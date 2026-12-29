@@ -87,7 +87,8 @@ pub fn follow(
     let key = Key::new(environment, url);
     load::select_commit(app, tx, &key, commit);
     if let Some(review) = state::find_mut(app, &key) {
-        review.code.wanted = file.map(state::Wanted::Link);
+        review.code.wanted =
+            file.map(|file| state::Wanted::Link { file, scrolled: Default::default() });
     }
     load::reveal_wanted(app, tx, &key);
 }

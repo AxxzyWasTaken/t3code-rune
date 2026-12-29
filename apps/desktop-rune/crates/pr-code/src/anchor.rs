@@ -203,6 +203,9 @@ mod tests {
             Some(Anchor::Code { commit: None, file: None })
         );
         assert_eq!(parse(&format!("{PR}#other")), None);
+        assert_eq!(parse(&format!("{PR}#%ff%é")), None);
+        assert_eq!(parse(&format!("{PR}#diff-{SHA}R4294967296")), None);
+        assert_eq!(parse(&format!("{PR}/commits/{}", "é".repeat(20))), None);
     }
 
     #[test]
@@ -261,6 +264,33 @@ mod tests {
         };
         let old = LineRef::new(Side::Old, 1);
         assert_eq!(file.lines(&code.state.files()[0], true), Some((old, old)));
+    }
+
+    #[test]
+    fn scrolling_while_waiting_for_a_file_cancels_the_reveal() {
+        let mut app = App::default();
+        let mut tx = Tx::default();
+        crate::register(&mut app);
+        let env = "local".into();
+        let key = Key::new(&env, PR);
+        let url = format!("{PR}/files#diff-{SHA}R1");
+        let Some(Anchor::Code { commit, file }) = parse(&url) else { panic!() };
+        crate::follow(&mut app, &mut tx, &env, PR, commit, file);
+        let code = &state::find(&app, &key).unwrap().code;
+        let Some(state::Wanted::Link { scrolled, .. }) = &code.wanted else { panic!() };
+        scrolled.set(true);
+        let patch = "diff --git a/src/app.ts b/src/app.ts\n--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1 +1 @@\n-a\n+b\n";
+        crate::feed(
+            &mut app,
+            &mut tx,
+            &env,
+            PR,
+            "diff",
+            serde_json::json!({"patch": patch, "truncated": false}),
+        );
+        let code = &state::find(&app, &key).unwrap().code;
+        assert!(code.state.selection().is_none());
+        assert!(code.wanted.is_none());
     }
 
     #[test]

@@ -116,7 +116,7 @@ pub enum Extra {
 #[derive(Clone)]
 pub enum Wanted {
     Path(String),
-    Link(crate::anchor::FileAnchor),
+    Link { file: crate::anchor::FileAnchor, scrolled: std::rc::Rc<std::cell::Cell<bool>> },
 }
 
 /// What the code tab draws.
