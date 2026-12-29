@@ -167,6 +167,37 @@ fn badge(app: &App, place: &Place, item: &Ref) -> Option<String> {
     Some(t_in(app, context, word, &[]))
 }
 
+pub(crate) fn cycle_host(app: &mut App, tx: &mut Tx) {
+    if tx.key_repeat() {
+        return;
+    }
+    let Some(thread) =
+        t3_core::ChatPane::focused(tx).thread(app).cloned().or_else(|| actions::on_screen(app))
+    else {
+        return;
+    };
+    let Some(place) = Place::of(app, &thread) else { return };
+    // Skip the picker's automatic balancing and clone actions.
+    let hosts: Vec<_> = machines(app, &place)
+        .into_iter()
+        .filter_map(|row| match row.act {
+            Act::Machine(id, project)
+                if !row.disabled
+                    && (&id == place.environment() || app.environments.contains_key(&id)) =>
+            {
+                Some((id, project))
+            }
+            _ => None,
+        })
+        .collect();
+    if hosts.len() < 2 {
+        return;
+    }
+    let Some(at) = hosts.iter().position(|(id, _)| id == place.environment()) else { return };
+    let (id, project) = hosts[(at + 1) % hosts.len()].clone();
+    run(app, tx, &thread, Act::Machine(id, project));
+}
+
 fn machines(app: &App, place: &Place) -> Vec<Row> {
     let all = place::machines(app, place);
     let kept = place::keeps_machine(app, place.thread);
@@ -413,9 +444,10 @@ mod tests {
     }
 
     #[test]
-    fn a_project_can_be_added_to_the_machines_without_it() {
+    fn a_project_can_be_added_to_another_machine_then_cycled_between_them() {
         let mut app = App::default();
         t3_store::register(&mut app);
+        t3_ui::register(&mut app);
         crate::register(&mut app);
         let project = |id: &str, identity: Value| {
             json!({ "id": id, "title": id, "workspaceRoot": format!("/code/{id}"),
@@ -448,5 +480,20 @@ mod tests {
 
         fill_machine(&mut app, "new", json!([project("atlas-2", atlas)]));
         assert_eq!(labels(&app, &on_atlas), ["home", "new"]);
+
+        app.route = t3_core::Route::Thread(on_atlas.clone());
+        let mut tx = Tx::default();
+        assert!(app.run_command("composer.cycleHost", &mut tx));
+        let moved = ThreadRef { environment: "new".into(), ..on_atlas.clone() };
+        assert_eq!(draft::draft(&app, &moved).unwrap().project, Id::from("atlas-2"));
+        app.route = t3_core::Route::Thread(moved);
+        app.run_command("composer.cycleHost", &mut tx);
+        assert_eq!(draft::draft(&app, &on_atlas).unwrap().project, Id::from("atlas"));
+
+        // The project is still cached after the other machine disconnects.
+        app.route = t3_core::Route::Thread(on_atlas.clone());
+        app.environments.remove("new");
+        app.run_command("composer.cycleHost", &mut tx);
+        assert!(draft::draft(&app, &on_atlas).is_some());
     }
 }

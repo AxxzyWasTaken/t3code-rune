@@ -91,6 +91,7 @@ pub fn register(app: &mut App) {
     app.command("composer.workspace", |app, tx| picker::open(app, tx, picker::Column::Project));
     app.command("composer.branch", |app, tx| picker::open(app, tx, picker::Column::Branch));
     app.command("composer.host", |app, tx| picker::open(app, tx, picker::Column::Machine));
+    app.command("composer.cycleHost", rows::cycle_host);
     app.command("composer.toggleWorktree", actions::toggle_worktree);
     app.command("composer.previousWorktree", actions::use_previous_worktree);
 }

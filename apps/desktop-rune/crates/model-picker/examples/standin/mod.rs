@@ -106,6 +106,8 @@ fn config() -> Value {
         "keybindings": [
             key("modelPicker.toggle", "m", true),
             key("composer.effort", "e", true),
+            key("composer.increaseEffort", ".", true),
+            key("composer.decreaseEffort", ",", true),
             key("composer.mode", "a", true),
             key("modelPicker.jump.1", "1", false),
             key("modelPicker.jump.2", "2", false),

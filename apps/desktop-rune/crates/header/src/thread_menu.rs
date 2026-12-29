@@ -2,7 +2,7 @@
 
 use rune::{TextEdit, Tx};
 use t3_core::intent::Navigate;
-use t3_core::{App, Route, RpcError, ThreadRef};
+use t3_core::{App, ChatPane, Route, RpcError, ThreadRef};
 use t3_prefs::{client, server, t, t_in};
 use t3_sidebar_row::{toggle_pinned, toggle_settled};
 use t3_store::{Project, Store, Thread, ThreadGroup, Timestamp, new_id};
@@ -22,6 +22,26 @@ pub fn register(app: &mut App) {
             run(app, tx, &thread);
         }
     }
+    app.command("thread.toggleRead", |app, tx| {
+        if tx.key_repeat() || t3_ui::any_open(app) {
+            return;
+        }
+        // A page can embed a bot chat that reads incoming updates automatically.
+        let open = match ChatPane::focused(tx) {
+            ChatPane::Main => current(app),
+            ChatPane::Side => ChatPane::Side.thread(app),
+        };
+        let Some(reference) = open.cloned() else { return };
+        let Some(thread) = app.get::<Store>().thread(&reference) else { return };
+        if !t3_sidebar_row::can_mark_unread(thread) {
+            return;
+        }
+        if thread.is_unread() {
+            t3_store::visit(app, tx, &reference, false, None, report("Failed to mark thread read"));
+        } else {
+            t3_store::mark_unread(app, tx, &reference, report("Failed to mark thread unread"));
+        }
+    });
     app.command("thread.settle", |app, tx| on_current(app, tx, toggle_settled));
     app.command("thread.pin", |app, tx| on_current(app, tx, toggle_pinned));
     app.command("thread.regenerateTitle", |app, tx| on_current(app, tx, regenerate_title));
