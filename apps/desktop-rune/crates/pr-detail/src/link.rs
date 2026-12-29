@@ -58,14 +58,7 @@ fn resolve(
     } else {
         value.to_owned()
     };
-    let link = forge::parse(&url)
-        .filter(|link| {
-            !url.contains(char::is_whitespace)
-                && !link.host.is_empty()
-                && !link.host.contains('@')
-                && link.number <= 9_007_199_254_740_991
-        })
-        .ok_or_else(invalid)?;
+    let link = parse(&url).ok_or_else(invalid)?;
     let Some(project) = forge::project_for(app, &thread.environment, &link) else {
         return Err(t3_prefs::t!(
             app,
@@ -74,18 +67,28 @@ fn resolve(
             repository = link.repository
         ));
     };
-    Ok((
-        PullRequestLink {
-            host: link.host,
-            repository: link.repository,
-            number: link.number,
-            url,
-            repository_web_url: Some(link.repository_url),
-            source: "manual".into(),
-            ..Default::default()
-        },
-        project,
-    ))
+    Ok((manual(link, url), project))
+}
+
+fn parse(url: &str) -> Option<forge::Link> {
+    forge::parse(url).filter(|link| {
+        !url.contains(char::is_whitespace)
+            && !link.host.is_empty()
+            && !link.host.contains('@')
+            && link.number <= 9_007_199_254_740_991
+    })
+}
+
+fn manual(link: forge::Link, url: String) -> PullRequestLink {
+    PullRequestLink {
+        host: link.host,
+        repository: link.repository,
+        number: link.number,
+        url,
+        repository_web_url: Some(link.repository_url),
+        source: "manual".into(),
+        ..Default::default()
+    }
 }
 
 fn changed(app: &mut App, _: &mut Tx) {
@@ -210,4 +213,69 @@ pub fn dialog(app: &App, thread: &ThreadRef) {
                     .on_press(submit),
             )
         });
+}
+
+pub(crate) fn message_item(app: &App, thread: &ThreadRef, url: &str) -> Option<t3_ui::MenuItem> {
+    let row = app.try_get::<Store>()?.thread(thread)?;
+    let link = parse(url)?;
+    let existing = linked(row, &link);
+    let (label, icon) = if existing {
+        (t(app, "Unlink from thread", &[]), Icon::Link2Off)
+    } else {
+        (t(app, "Link to thread", &[]), Icon::Link2)
+    };
+    let thread = thread.clone();
+    let request = manual(link, url.to_owned());
+    Some(t3_ui::MenuItem::new(label).icon(icon).on_select(move |app, tx| {
+        let done = move |app: &mut App, tx: &mut Tx, result: Result<(), t3_core::RpcError>| {
+            if let Err(error) = result {
+                let title = if existing {
+                    "Unable to unlink pull request"
+                } else {
+                    "Unable to link pull request"
+                };
+                t3_ui::toast(
+                    app,
+                    tx,
+                    t3_ui::Toast::error(t(app, title, &[])).description(error.to_string()),
+                );
+            }
+        };
+        if existing {
+            t3_store::unlink_pull_request(app, tx, &thread, &request, done);
+        } else {
+            t3_store::link_pull_request(app, tx, &thread, &request, done);
+        }
+    }))
+}
+
+fn linked(row: &t3_store::Thread, link: &forge::Link) -> bool {
+    row.shown_pull_requests().any(|it| {
+        it.number == link.number
+            && it.host.eq_ignore_ascii_case(&link.host)
+            && it.repository.eq_ignore_ascii_case(&link.repository)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn message_links_match_the_request_even_on_a_subpage_but_ignore_dismissals() {
+        let url = "https://github.com/acme/app/pull/12/files#diff";
+        let link = forge::parse(url).unwrap();
+        let mut request = PullRequestLink {
+            host: "github.com".into(),
+            repository: "Acme/App".into(),
+            number: 12,
+            source: "manual".into(),
+            ..Default::default()
+        };
+        let row =
+            |request| t3_store::Thread { pull_requests: Some(vec![request]), ..Default::default() };
+        assert!(linked(&row(request.clone()), &link));
+        request.source = "stack-dismissed".into();
+        assert!(!linked(&row(request), &link));
+    }
 }

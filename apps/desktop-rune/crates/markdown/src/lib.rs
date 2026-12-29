@@ -34,6 +34,9 @@ use t3_core::{App, Route, Slot, ThreadRef};
 use t3_thread_find::Marks;
 use view::Source;
 
+/// Supplied by the pull request panel, which knows how to read each forge's URLs.
+pub struct PullRequestMenuItem(pub fn(&App, &ThreadRef, &str) -> Option<t3_ui::MenuItem>);
+
 pub fn register(app: &mut App) {
     let state = State::new(app);
     app.insert(state);

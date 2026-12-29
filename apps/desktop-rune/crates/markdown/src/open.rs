@@ -190,6 +190,10 @@ fn reveal_file(app: &App, thread: &ThreadRef, path: &str) {
 }
 
 fn web_items(app: &App, thread: Option<ThreadRef>, url: String, menu: Menu) -> Menu {
+    let menu = menu.maybe(thread.as_ref().and_then(|thread| {
+        let item = app.try_get::<crate::PullRequestMenuItem>()?;
+        (item.0)(app, thread, &url)
+    }));
     let environment = thread.as_ref().map(|thread| thread.environment.clone());
     let menu = match thread.filter(|_| in_app(&url)) {
         Some(thread) => {
