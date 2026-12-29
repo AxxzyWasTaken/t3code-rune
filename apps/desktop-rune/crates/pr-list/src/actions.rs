@@ -346,20 +346,15 @@ fn open_thread(app: &mut App, tx: &mut Tx, thread: ThreadRef) {
 pub fn select(app: &mut App, tx: &mut Tx, environment: &EnvironmentId, url: &str) {
     let selection =
         crate::state::Selection { environment: environment.clone(), url: url.to_owned() };
-    let list = state_mut(app);
-    if list.selected.as_ref() != Some(&selection) {
-        list.selected = Some(selection);
-    }
-    tx.animated();
+    state_mut(app).tabs.show(selection);
+    crate::tabs::reveal(app, tx);
 }
 
 pub fn close_detail(app: &mut App, tx: &mut Tx) {
     let list = state_mut(app);
-    list.selected = None;
+    list.tabs.open = false;
     list.maximized = false;
-    if let Some(key) = &list.at {
-        tx.focus(key.clone(), false);
-    }
+    tx.focus_when_shown(crate::page::LIST, false);
     tx.animated();
 }
 

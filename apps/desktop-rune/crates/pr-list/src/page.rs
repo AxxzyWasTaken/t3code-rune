@@ -31,13 +31,13 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     let width = width.unwrap_or_else(|| cx.window_width());
     let beside = width >= BESIDE && !list.maximized;
     let detail = list.detail_width.clamp(LEAST_DETAIL, (width - LEAST_LIST).max(LEAST_DETAIL));
-    let list_width = if list.selected.is_some() { width - detail } else { width };
+    let shown = list.tabs.active();
+    let list_width = if shown.is_some() { width - detail } else { width };
 
     views::dialog(app);
-    let shown = list.selected.clone();
     let pane = (shown.is_none() || beside).then(|| list_pane(app, cx, list_width));
     let body = row().w_full().h_full().min_h(0.0).children(pane);
-    let body = match &shown {
+    let body = match shown {
         None => body,
         Some(selection) => {
             let handle = beside.then(|| {
@@ -97,6 +97,7 @@ fn detail_pane(
         .h(52.0)
         .gap(4.0)
         .items_center()
+        .child(crate::tabs::strip(app, cx))
         .child(el().grow(1.0))
         .children(wide.then(|| {
             tool(mark, words, "rightPanel.toggleMaximized")
@@ -108,19 +109,15 @@ fn detail_pane(
                 .build(app)
         }))
         .child(
-            tool(Icon::X, "Close panel", "rightPanel.close")
+            tool(Icon::X, "Close panel", "rightPanel.toggle")
                 .on_press(actions::close_detail)
                 .build(app),
         );
     let bar = t3_sidebar_chrome::fit_bar(app, cx, "pull-request-bar", [12.0; 2], bar);
     let content = t3_pr_detail::panel(app, cx, environment, url);
-    col()
-        .key("pull-request-detail")
-        .h_full()
-        .min_h(0.0)
-        .fill(c.canvas)
-        .child(bar)
-        .child(col().key(url.to_owned()).w_full().grow(1.0).min_h(0.0).child(content))
+    col().key(keys::RIGHT_PANEL).h_full().min_h(0.0).fill(c.canvas).child(bar).child(
+        col().key(format!("{environment}:{url}")).w_full().grow(1.0).min_h(0.0).child(content),
+    )
 }
 
 fn list_pane(app: &App, cx: &mut Cx<App>, expected: f32) -> El {
@@ -327,14 +324,14 @@ fn list_key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
 
 fn key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
     if event.is_command('f') {
-        if state(app).selected.is_some() && state(app).maximized {
+        if state(app).tabs.active().is_some() && state(app).maximized {
             return false;
         }
         tx.focus(header::SEARCH, true);
         return true;
     }
     if event.key == Key::Escape {
-        if state(app).selected.is_some() {
+        if state(app).tabs.active().is_some() {
             actions::close_detail(app, tx);
         } else if !state(app).search.text.is_empty() {
             header::clear(app, tx);
@@ -346,14 +343,21 @@ fn key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
     // The right panel's shortcuts belong to threads; on this page they move its own panel.
     let pressed = keys::recorded(event, tx);
     let is = |app: &App, command| pressed.is_some() && keys::chord(app, command) == pressed;
-    let open = state(app).selected.is_some();
+    let open = state(app).tabs.active().is_some();
     if is(app, "rightPanel.toggleMaximized") && open {
         let list = state_mut(app);
         list.maximized = !list.maximized;
         tx.animated();
-    } else if (is(app, "rightPanel.close") || is(app, "rightPanel.toggle")) && open {
+    } else if is(app, "rightPanel.close") && open {
+        if !tx.key_repeat() {
+            crate::tabs::close_active(app, tx);
+        }
+    } else if is(app, "rightPanel.toggle") && open {
         actions::close_detail(app, tx);
     } else if is(app, "rightPanel.toggle") {
+        if crate::tabs::reopen(app, tx) {
+            return true;
+        }
         let list = state(app);
         match list.at.as_ref().and_then(|at| list.row(at)).cloned() {
             Some(row) => actions::select(app, tx, &row.environment, &row.url),
