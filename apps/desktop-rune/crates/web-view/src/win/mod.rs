@@ -892,7 +892,7 @@ pub fn clear_profile(profile: &Profile, remove: bool, done: impl Fn(bool) + 'sta
 /// never shows, because only a web view leads to a profile's cookie manager. `done` is told how many
 /// cookies were written.
 pub fn set_cookies(profile: &Profile, cookies: Vec<Cookie>, done: impl Fn(usize) + 'static) {
-    if !supported() {
+    if !supported() || !matches!(profile, Profile::Named(_)) {
         return done(0);
     }
     start_com();

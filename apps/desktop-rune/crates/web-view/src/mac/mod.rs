@@ -589,7 +589,9 @@ pub fn clear_profile(profile: &Profile, remove: bool, done: impl Fn(bool) + 'sta
 /// in that profile then shares.
 pub fn set_cookies(profile: &Profile, cookies: Vec<Cookie>, done: impl Fn(usize) + 'static) {
     let Some(mtm) = MainThreadMarker::new() else { return done(0) };
-    let store = data_store(mtm, profile);
+    // Never fall back to the default store or a temporary store on older macOS.
+    let Some(id) = identifier(profile) else { return done(0) };
+    let store = unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&id, mtm) };
     // SAFETY: plain call on a live data store, on the main thread.
     let jar = unsafe { store.httpCookieStore() };
 

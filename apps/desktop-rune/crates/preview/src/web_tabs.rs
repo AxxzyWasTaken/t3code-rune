@@ -388,6 +388,45 @@ pub fn clear_profile(
     }
 }
 
+#[cfg(any(target_os = "macos", windows, test))]
+fn named_destination(profiles: &[client::BrowserProfile], id: &str) -> bool {
+    if matches!(id, "" | "default" | "incognito") {
+        return false;
+    }
+    let mut matches = profiles.iter().filter(|profile| profile.id == id);
+    matches.next().is_some_and(|profile| profile.kind == client::BrowserProfileKind::Persistent)
+        && matches.next().is_none()
+}
+
+/// An unknown local policy or a missing profile must never fall back to the default store.
+#[cfg(any(target_os = "macos", windows))]
+pub fn can_import(app: &App, id: &str) -> bool {
+    if !named_destination(&client::settings(app).browser_profiles, id) || !t3_web_view::supported()
+    {
+        return false;
+    }
+    let Some(local) =
+        t3_backend::connections(app).find(|c| c.kind == t3_backend::ConnectionKind::Local)
+    else {
+        return false;
+    };
+    let Some(env) = local.environment.as_deref() else { return false };
+    if !app.environments.contains_key(env) {
+        return false;
+    }
+    let Some(config) = t3_prefs::server::config(app, env) else { return false };
+    import_allowed(config.get("managedPolicy"))
+}
+
+#[cfg(any(target_os = "macos", windows, test))]
+fn import_allowed(policy: Option<&Value>) -> bool {
+    let Some(policy) = policy else { return true };
+    let Some(policy) = policy.as_object() else { return false };
+    let Some(limits) = policy.get("limits") else { return true };
+    let Some(limits) = limits.as_object() else { return false };
+    limits.get("browserCookieImport").is_none_or(|allowed| allowed == true)
+}
+
 /// The browsers installed on this computer that can be imported from, with their profiles.
 pub fn import_sources() -> Vec<t3_browser_import::Source> {
     t3_browser_import::installed_sources()
@@ -405,6 +444,7 @@ pub struct ImportSummary {
 #[cfg(any(target_os = "macos", windows))]
 pub fn import_cookies(
     app: &mut App,
+    tx: &mut Tx,
     profile_id: &str,
     source_id: &str,
     source_profile_dir: &str,
@@ -413,8 +453,12 @@ pub fn import_cookies(
     + Sync
     + 'static,
 ) {
-    let Some(handle) = app.handle.clone() else { return };
-    let profile = profile(app, Some(profile_id));
+    use t3_browser_import::ImportError::DestinationUnavailable;
+    let Some(handle) = app.handle.clone().filter(|_| can_import(app, profile_id)) else {
+        return done(app, tx, Err(DestinationUnavailable));
+    };
+    let window = app.window().cloned();
+    let profile_id = profile_id.to_owned();
     let source_id = source_id.to_owned();
     let source_dir = source_profile_dir.to_owned();
     let done = std::sync::Arc::new(done);
@@ -422,17 +466,24 @@ pub fn import_cookies(
         let outcome = t3_browser_import::import(&source_id, &source_dir);
         let inject_handle = handle.clone();
         handle.update(move |app: &mut App, tx: &mut Tx| {
+            // A system prompt can outlive the initiating window or a change in policy.
+            let open = app.within(window.as_ref(), |app| app.window() == window.as_ref());
+            if !open || !can_import(app, &profile_id) {
+                return (*done)(app, tx, Err(DestinationUnavailable));
+            }
+            let profile = Profile::Named(profile_id);
             let read = match outcome {
                 Ok(read) => read,
                 Err(error) => return (*done)(app, tx, Err(error)),
             };
-            let skipped = read.undecryptable;
+            let total = read.undecryptable + read.cookies.len();
             let cookies: Vec<t3_web_view::Cookie> =
                 read.cookies.into_iter().map(to_web_cookie).collect();
             let done = std::sync::Arc::clone(&done);
             t3_web_view::set_cookies(&profile, cookies, move |imported| {
                 let done = std::sync::Arc::clone(&done);
                 inject_handle.update(move |app: &mut App, tx: &mut Tx| {
+                    let skipped = total.saturating_sub(imported);
                     (*done)(app, tx, Ok(ImportSummary { imported, skipped }));
                 });
             });
@@ -1073,6 +1124,34 @@ mod tests {
         hear(&mut app, &mut tx, &thread, &popup.tab_id, Event::Closed);
         assert_eq!(browser(&app).tab().map(|tab| &tab.tab_id), Some(&page));
         assert!(!browser(&app).web.views.contains_key(&popup.tab_id));
+    }
+
+    #[test]
+    fn policy_blocks_disabled_or_malformed_import_permissions() {
+        use serde_json::json;
+        assert!(import_allowed(None));
+        assert!(import_allowed(Some(&json!({"limits": {}}))));
+        assert!(import_allowed(Some(&json!({"limits": {"browserCookieImport": true}}))));
+        for denied in [json!(false), json!("true"), Value::Null] {
+            assert!(!import_allowed(Some(&json!({"limits": {"browserCookieImport": denied}}))));
+        }
+        assert!(!import_allowed(Some(&json!({"limits": []}))));
+        assert!(!import_allowed(Some(&Value::Null)));
+    }
+
+    #[test]
+    fn import_requires_one_existing_named_persistent_profile() {
+        use client::{BrowserProfile, BrowserProfileKind};
+        let mut work = BrowserProfile { id: "work".into(), ..Default::default() };
+        assert!(named_destination(std::slice::from_ref(&work), "work"));
+        assert!(!named_destination(&[], "work"));
+        assert!(!named_destination(&[work.clone(), work.clone()], "work"));
+        work.kind = BrowserProfileKind::Incognito;
+        assert!(!named_destination(&[work], "work"));
+        for id in ["", "default", "incognito"] {
+            let reserved = BrowserProfile { id: id.into(), ..Default::default() };
+            assert!(!named_destination(&[reserved], id));
+        }
     }
 
     #[test]

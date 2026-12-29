@@ -148,7 +148,7 @@ pub enum CookieSameSite {
 }
 
 /// One cookie to write into a profile's jar, as [`set_cookies`] takes it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Cookie {
     pub url: String,
     pub name: String,

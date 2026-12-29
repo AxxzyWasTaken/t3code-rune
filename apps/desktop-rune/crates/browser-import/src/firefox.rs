@@ -33,8 +33,7 @@ fn expiry_to_seconds(expiry: i64, schema_version: i64) -> Option<i64> {
 pub(crate) fn read_firefox_cookies(
     database: &std::path::Path,
 ) -> Result<CookieReadResult, ImportError> {
-    let snapshot = snapshot(database)?;
-    let conn = snapshot.open()?;
+    let conn = snapshot(database)?;
 
     let schema_version: i64 =
         conn.query_row("pragma user_version", [], |row| row.get(0)).unwrap_or(0);

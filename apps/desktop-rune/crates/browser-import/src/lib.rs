@@ -27,7 +27,7 @@ pub enum SameSite {
 }
 
 /// One cookie read from a source browser, ready to write into a profile jar.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ImportedCookie {
     pub url: String,
     pub name: String,
@@ -44,7 +44,7 @@ pub struct ImportedCookie {
 }
 
 /// What a read gave back, with a tally of the cookies that could not be decrypted.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct CookieReadResult {
     pub cookies: Vec<ImportedCookie>,
     pub undecryptable: usize,
@@ -53,6 +53,8 @@ pub struct CookieReadResult {
 /// Why a source could not be imported from. The caller turns these into the person's own wording.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImportError {
+    /// The chosen profile or permission to import is no longer available.
+    DestinationUnavailable,
     /// This system does not keep that browser's cookies.
     UnsupportedPlatform,
     /// The browser is installed but its cookie store is not where it is expected.

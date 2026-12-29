@@ -258,13 +258,13 @@ mod tests {
 
     #[test]
     fn rejects_a_bad_magic() {
-        assert_eq!(parse_binary_cookies(b"nope____"), Err(ImportError::ReadFailed));
+        assert!(matches!(parse_binary_cookies(b"nope____"), Err(ImportError::ReadFailed)));
     }
 
     #[test]
     fn rejects_a_truncated_page_table() {
         let mut bytes = b"cook".to_vec();
         bytes.extend_from_slice(&9u32.to_be_bytes()); // claims nine pages
-        assert_eq!(parse_binary_cookies(&bytes), Err(ImportError::ReadFailed));
+        assert!(matches!(parse_binary_cookies(&bytes), Err(ImportError::ReadFailed)));
     }
 }
