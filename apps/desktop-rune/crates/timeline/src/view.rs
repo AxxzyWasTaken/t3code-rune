@@ -208,7 +208,7 @@ fn list(
         .pt(16.0)
         .pb(28.0)
         .child(lane.child(rows).children(now).children(t3_guest_share::waiting(app, thread)));
-    col()
+    let viewport = col()
         .key(viewport_key(thread))
         .w_full()
         .grow(1.0)
@@ -228,7 +228,8 @@ fn list(
             let thread = thread.clone();
             move |app: &mut App, _: &mut Tx| read_aloud::leave_thread(app, &thread)
         })
-        .scroll_bar(&app.kit)
+        .scroll_bar(&app.kit);
+    read_aloud::watch_scroll(app, thread, viewport)
 }
 
 /// Draws again when the running time reads differently, while it is on screen.

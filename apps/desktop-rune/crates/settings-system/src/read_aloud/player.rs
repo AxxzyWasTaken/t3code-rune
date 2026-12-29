@@ -8,6 +8,7 @@ use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 use serde_json::{Value, json};
 use t3_prefs::client::ReadAloud;
 
+use super::position::{Piece, Position};
 use crate::http::{Body, Endpoint, LONG, SHORT, encode};
 
 pub enum Control {
@@ -25,6 +26,7 @@ pub enum Status {
 
 pub enum Event {
     Status(Status),
+    Position(Position),
     Done,
     Failed(String),
 }
@@ -32,14 +34,14 @@ pub enum Event {
 /// Reads `pieces` in order until they end or the returned handle is dropped. `show` gets how loud it
 /// is, twenty times a second.
 pub fn read(
-    endpoint: Endpoint,
+    endpoint: Option<Endpoint>,
     settings: ReadAloud,
-    pieces: Vec<String>,
+    pieces: Vec<Piece>,
     show: impl Fn(f32) + Send + 'static,
     on: impl Fn(Event) + Send + 'static,
 ) -> Sender<Control> {
     let (controls, heard) = channel();
-    std::thread::spawn(move || match run(&endpoint, &settings, pieces, &heard, &show, &on) {
+    std::thread::spawn(move || match run(endpoint, &settings, pieces, &heard, &show, &on) {
         Ok(true) => on(Event::Done),
         Ok(false) => {}
         Err(why) => on(Event::Failed(why)),
@@ -57,35 +59,45 @@ const TICK: Duration = Duration::from_millis(50);
 
 /// `false` when the listener went away first.
 fn run(
-    endpoint: &Endpoint,
+    endpoint: Option<Endpoint>,
     settings: &ReadAloud,
-    pieces: Vec<String>,
+    pieces: Vec<Piece>,
     controls: &Receiver<Control>,
     show: &dyn Fn(f32),
     on: &dyn Fn(Event),
 ) -> Result<bool, String> {
     on(Event::Status(Status::Loading));
     let provider = settings.provider.as_str();
-    let catalog = endpoint
-        .json("GET", &format!("/api/voice/synthesis/{provider}/models"), Body::Empty, SHORT)
-        .map_err(|why| why.message)?;
-    if let Some(why) = catalog["error"].as_str() {
-        return Err(why.to_owned());
-    }
+    let catalog = if let Some(endpoint) = &endpoint {
+        let catalog = endpoint
+            .json("GET", &format!("/api/voice/synthesis/{provider}/models"), Body::Empty, SHORT)
+            .map_err(|why| why.message)?;
+        if let Some(why) = catalog["error"].as_str() {
+            return Err(why.to_owned());
+        }
+        catalog
+    } else {
+        Value::Null
+    };
     let model = Some(settings.model.as_str()).filter(|model| !model.is_empty());
     let model = model.or(catalog["defaultModel"].as_str()).unwrap_or_default().to_owned();
     // Sound a provider already sped up plays as it is.
     let made_at = if applies_speed(&catalog, &model) { settings.speed as f32 } else { 1.0 };
 
     // One piece is made ahead while the one before it plays.
-    let (made, sounds) = std::sync::mpsc::sync_channel::<Result<Sound, String>>(1);
-    let maker = (endpoint.clone(), settings.clone());
+    let (made, sounds) = std::sync::mpsc::sync_channel(1);
+    let maker = (endpoint, settings.clone());
     std::thread::spawn(move || {
         let (endpoint, settings) = maker;
         for piece in pieces {
-            let sound = make(&endpoint, &settings, &model, &piece);
+            let sound = match &endpoint {
+                Some(endpoint) => make(endpoint, &settings, &model, &piece.text),
+                None => super::system::synthesize(&settings.voice, &piece.text).and_then(|wav| {
+                    decode_wav(&wav).ok_or_else(|| "Could not play the system voice.".to_owned())
+                }),
+            };
             let failed = sound.is_err();
-            if made.send(sound).is_err() || failed {
+            if made.send((sound, piece)).is_err() || failed {
                 return;
             }
         }
@@ -122,9 +134,9 @@ fn run(
         Err(RecvTimeoutError::Disconnected) => false,
     };
     loop {
-        let sound = loop {
+        let (sound, piece) = loop {
             match sounds.try_recv() {
-                Ok(sound) => break sound?,
+                Ok((sound, piece)) => break (sound?, piece),
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => return Ok(true),
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
                     if !obey(&mut paused, TICK) {
@@ -138,14 +150,32 @@ fn run(
             on(Event::Status(Status::Playing));
         }
         let mut level = 0.0;
+        let mut previous = Duration::ZERO;
+        let mut elapsed = 0.0;
+        let mut last = None;
         while !player.empty() {
             // Paused, nothing changes until a control arrives, so nothing needs to wake.
             let wait = if paused { Duration::from_secs(3_600) } else { TICK };
+            let speed = player.speed();
             if !obey(&mut paused, wait) {
                 return Ok(false);
             }
             if !paused {
-                let at = player.get_pos().as_millis() / TICK.as_millis();
+                let position = player.get_pos();
+                elapsed += position.saturating_sub(previous).as_secs_f32() * speed;
+                previous = position;
+                let at = elapsed / TICK.as_secs_f32();
+                let byte = (at / sound.levels.len() as f32 * piece.text.len() as f32) as usize;
+                let index = piece
+                    .words
+                    .partition_point(|(end, _)| *end <= byte)
+                    .min(piece.words.len().saturating_sub(1));
+                if last != Some(index)
+                    && let Some((_, word)) = piece.words.get(index)
+                {
+                    last = Some(index);
+                    on(Event::Position(word.clone()));
+                }
                 let target = sound.levels.get(at as usize).copied().unwrap_or(0.0);
                 level += (target - level) * if target > level { 0.5 } else { 0.25 };
                 show(level);
@@ -193,7 +223,23 @@ fn make(
 fn decode(file: Vec<u8>) -> Option<Sound> {
     let decoder = Decoder::new(Cursor::new(file)).ok()?;
     let (channels, rate) = (decoder.channels(), decoder.sample_rate());
-    let samples: Vec<f32> = decoder.collect();
+    from_samples(channels, rate, decoder.collect())
+}
+
+fn decode_wav(file: &[u8]) -> Option<Sound> {
+    let clip = rune_media_av::AudioClip::from_wav_bytes(file).ok()?;
+    from_samples(
+        clip.channels().try_into().ok()?,
+        clip.sample_rate().try_into().ok()?,
+        clip.samples().to_vec(),
+    )
+}
+
+fn from_samples(
+    channels: std::num::NonZeroU16,
+    rate: std::num::NonZeroU32,
+    samples: Vec<f32>,
+) -> Option<Sound> {
     if samples.is_empty() {
         return None;
     }

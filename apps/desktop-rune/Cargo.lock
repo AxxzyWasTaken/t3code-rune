@@ -4615,6 +4615,7 @@ dependencies = [
  "rodio",
  "rune",
  "rune-kit",
+ "rune-media-av",
  "serde",
  "serde_json",
  "t3-backend",

@@ -129,6 +129,52 @@ pub fn searched(
     view::draw(app, cx, key, text, streaming, (thread, Source::Message), marks)
 }
 
+/// Highlight source ranges without altering the reply or its selection.
+pub fn reading(
+    app: &App,
+    cx: &mut Cx<App>,
+    key: &str,
+    text: &str,
+    thread: &ThreadRef,
+    paragraph: &std::ops::Range<usize>,
+    word: &std::ops::Range<usize>,
+) -> El {
+    view::draw(app, cx, key, text, false, (Some(thread), Source::Reading { paragraph, word }), None)
+}
+
+pub const CURRENT_WORD: &str = "read-aloud-word";
+
+/// Only ask Rune for the words' bounds on a click. Read the resulting marks
+/// after layout so wrapping, scrolling and inline styles are accounted for.
+pub fn clicked_word(
+    app: &App,
+    tx: &mut Tx,
+    key: &str,
+    viewport: String,
+    words: Vec<std::ops::Range<usize>>,
+    clicked: impl FnOnce(&mut App, &mut Tx, usize) + 'static,
+) {
+    let Some(point) = tx.press_point() else { return };
+    if tx.text_selection().is_some_and(|selection| !selection.text().is_empty()) {
+        return;
+    }
+    let message = app.get::<State>().message(key);
+    let keys = (0..words.len()).map(|i| format!("read-at-{i}"));
+    message.hit_test.replace(words);
+    tx.read_highlights_after_layout(viewport, keys, move |app: &mut App, batch, tx| {
+        let words = message.hit_test.take();
+        for (word, hit) in words.iter().zip(&batch.highlights) {
+            let Some(hit) = hit else { continue };
+            if batch.window_lines(hit).iter().any(|&[x, y, w, h]| {
+                (x..x + w).contains(&point.window_x) && (y..y + h).contains(&point.window_y)
+            }) {
+                clicked(app, tx, word.start);
+                break;
+            }
+        }
+    });
+}
+
 /// Changes when message `key` must be drawn again although its text is the same.
 pub fn revision(app: &App, key: &str) -> u64 {
     let state = app.get::<State>();
