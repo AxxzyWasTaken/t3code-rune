@@ -32,6 +32,8 @@ pub use inline::{InlineDiff, inline};
 pub use look::{ChangeColors, DiffId, change_colors, look, path_label, stat, status_mark, view};
 pub use outline::{Node, Outline, folders, line_key, outline, tree as outline_tree};
 pub use panel::panel;
+pub use paths::is_image;
+pub use picture::view as picture_view;
 
 use t3_core::intent::{Connected, OpenPanel, Panel};
 use t3_core::{App, ThreadRef};

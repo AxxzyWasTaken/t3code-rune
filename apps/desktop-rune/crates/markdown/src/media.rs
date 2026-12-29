@@ -41,6 +41,13 @@ pub struct OpenUpload {
 
 type Upload = (EnvironmentId, Value);
 
+/// An image in a review can fail either during the download or while decoding the bytes.
+pub enum ImagePreview {
+    Loading,
+    Ready(Image),
+    Unavailable,
+}
+
 enum Picture {
     Loading,
     Ready(Image, Option<Upload>, Instant),
@@ -73,11 +80,23 @@ impl Media {
     }
 
     pub fn get(&self, key: &str) -> Option<Image> {
-        match self.pictures.borrow().get(key) {
-            Some(Picture::Ready(image, ..)) => {
-                (image.is_ready() && image.error().is_none()).then(|| image.clone())
-            }
+        match self.preview(key) {
+            ImagePreview::Ready(image) => Some(image),
             _ => None,
+        }
+    }
+
+    pub fn preview(&self, key: &str) -> ImagePreview {
+        match self.pictures.borrow().get(key) {
+            Some(Picture::Loading) => ImagePreview::Loading,
+            Some(Picture::Ready(image, ..)) if image.error().is_none() => {
+                if image.is_ready() {
+                    ImagePreview::Ready(image.clone())
+                } else {
+                    ImagePreview::Loading
+                }
+            }
+            _ => ImagePreview::Unavailable,
         }
     }
 
@@ -313,6 +332,26 @@ mod tests {
             rt.frame(1.0);
             assert_eq!(rt.take_url_requests(), ["https://example.org/docs"], "{button:?}");
         }
+    }
+
+    #[test]
+    fn a_failed_review_image_stays_failed_across_redraws() {
+        let media = Media::new(&App::default());
+        assert!(media.begin("missing"));
+        assert!(matches!(media.preview("missing"), ImagePreview::Loading));
+        assert!(!media.begin("missing"));
+        media.finish("missing".into(), None, None);
+        assert!(!media.begin("missing"));
+        assert!(matches!(media.preview("missing"), ImagePreview::Unavailable));
+
+        let image = media.cache.load(b"not a picture".as_slice());
+        assert!(image.wait().is_err());
+        media
+            .pictures
+            .borrow_mut()
+            .insert("invalid".into(), Picture::Ready(image, None, Instant::now()));
+        assert!(matches!(media.preview("invalid"), ImagePreview::Unavailable));
+        assert!(!media.begin("invalid"));
     }
 
     #[test]
