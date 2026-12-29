@@ -4236,6 +4236,7 @@ dependencies = [
  "t3-core",
  "t3-desktop",
  "t3-prefs",
+ "t3-sidebar-chrome",
  "t3-store",
  "t3-ui",
 ]
