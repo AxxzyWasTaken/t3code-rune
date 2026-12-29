@@ -15,6 +15,7 @@ use crate::state::Timeline;
 #[derive(Default)]
 pub(crate) struct Reader {
     previous: Option<Turn>,
+    settled: Option<Id>,
     quiet_until: Option<Instant>,
     waiting: bool,
 }
@@ -51,11 +52,29 @@ impl Turn {
     }
 }
 
+impl Reader {
+    fn observe(&mut self, turn: Turn) -> Option<&'static str> {
+        let mut change = self.previous.as_ref().and_then(|old| turn.change(old));
+        // A child can ask for approval after this run finished. Answering it must
+        // not announce the parent's ending again, even if we opened on that request.
+        if turn.status.is_terminal() && (turn.label.is_none() || self.previous.is_none()) {
+            if turn.run.is_some() && turn.run == self.settled {
+                change = None;
+            }
+            self.settled = turn.run.clone();
+        }
+        self.previous = Some(turn);
+        change
+    }
+}
+
 pub(crate) fn refresh(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     let pane = ChatPane::Main;
     let store = app.get::<Store>();
-    let Some(shell) = store.thread(thread) else { return };
-    let Some(detail) = store.detail(thread) else { return };
+    let Some((shell, detail)) = store.thread(thread).zip(store.detail(thread)) else {
+        pane.get_mut::<Timeline>(app).reader = Reader::default();
+        return;
+    };
     if !app.is_front()
         || app.is_elsewhere()
         || detail.state != DetailState::Live
@@ -105,16 +124,16 @@ pub(crate) fn refresh(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
         let old = previous.filter(|old| old.level == level);
         words = messages(app, thread, detail, &mut turn, old);
     }
-    if let Some(label) = previous.and_then(|old| turn.change(old)) {
-        words.push(t(app, label, &[]));
-    }
     let new_step = turn.step.is_some()
         && previous.is_some_and(|old| old.level == level && old.step != turn.step);
     let reader = &mut pane.get_mut::<Timeline>(app).reader;
     if turn.step.is_none() || reader.previous.as_ref().is_none_or(|old| old.level != level) {
         reader.waiting = false;
     }
-    reader.previous = Some(turn);
+    if let Some(label) = reader.observe(turn) {
+        words.push(t(app, label, &[]));
+    }
+    let reader = &mut pane.get_mut::<Timeline>(app).reader;
     let now = Instant::now();
     if !words.is_empty() {
         let text = words.join(" ");
@@ -261,6 +280,50 @@ mod tests {
         assert!(heard[0].starts_with("T3 Code: The cookie code"));
         let mut again = Turn { run: turn.run.clone(), ..Turn::default() };
         assert!(messages(&app, &key, detail, &mut again, Some(&turn)).is_empty());
+    }
+
+    #[test]
+    fn a_late_request_does_not_repeat_a_finished_turn() {
+        let frame =
+            |status, label| Turn { run: Some("parent".into()), status, label, ..Turn::default() };
+        let mut reader = Reader::default();
+        let working = || frame(Status::Running, Some("Working"));
+        let done = || frame(Status::Completed, None);
+        let request = || frame(Status::Completed, Some("Needs approval"));
+        assert_eq!(reader.observe(working()), None);
+        assert_eq!(reader.observe(working()), None);
+        assert_eq!(reader.observe(done()), Some("Done"));
+        assert_eq!(reader.observe(request()), Some("Needs approval"));
+        assert_eq!(reader.observe(done()), None);
+
+        let mut reopened = Reader::default();
+        assert_eq!(reopened.observe(request()), None);
+        assert_eq!(reopened.observe(done()), None);
+    }
+
+    #[test]
+    fn the_title_loses_the_active_label_even_with_a_guest_message_waiting() {
+        let mut app = App::default();
+        let mut tx = Tx::default();
+        t3_store::register(&mut app);
+        let key = t3_store::fixtures::fill(&mut app).long;
+        let label = |app: &App| {
+            let store = app.get::<Store>();
+            store.status(&key).turn_label(store.thread(&key).unwrap())
+        };
+        let patch = |app: &mut App, tx: &mut Tx, fields| {
+            t3_store::fixtures::patch(app, tx, &key.thread, fields);
+        };
+        patch(&mut app, &mut tx, serde_json::json!({"pendingGuestMessageCount": 1}));
+        assert_eq!(label(&app), Some("Working"));
+        patch(
+            &mut app,
+            &mut tx,
+            serde_json::json!({
+                "activeRunId": null, "activityRunStatus": null, "status": "completed"
+            }),
+        );
+        assert_eq!(label(&app), None);
     }
 
     #[test]
