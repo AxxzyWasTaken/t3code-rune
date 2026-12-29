@@ -424,12 +424,10 @@ mod tests {
         let mut tx = Tx::default();
         let key = (thread.environment.clone(), "/home/dev/atlas".to_owned());
         let checkout = |app: &mut App, branch: &str| {
-            app.get_mut::<Branches>().checkouts.entry(key.clone()).or_default().status =
-                Some(checkout::Status {
-                    is_repo: true,
-                    branch: Some(branch.to_owned()),
-                    ..Default::default()
-                });
+            let checkout = app.get_mut::<Branches>().checkouts.entry(key.clone()).or_default();
+            let status = checkout.status.get_or_insert_default();
+            status.is_repo = true;
+            status.branch = Some(branch.to_owned());
         };
         checkout(&mut app, "main");
         let notice = |app: &App, typed| crate::branch_notice(app, &thread, typed).is_some();
