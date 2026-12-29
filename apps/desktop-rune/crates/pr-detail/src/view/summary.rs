@@ -142,7 +142,7 @@ fn description(scene: &Scene, cx: &mut Cx<App>) -> El {
                 }
             },
         }
-        .build(scene, edit);
+        .build(scene, cx, edit);
     }
     let editable = logic::can_edit(detail) && !scene.pr.is_busy(BODY);
     let body = scene.pr.task_draft.as_deref().unwrap_or(&detail.body);

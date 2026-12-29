@@ -171,8 +171,17 @@ fn content(app: &App, cx: &mut Cx<App>, place: &Place, comment: &Comment) -> El 
             let [at, save, cancel] = [(); 3].map(|()| key.clone());
             editor(
                 app,
-                ("issue-comment", &t(app, "Edit comment", &[])),
-                people(key, place.issue),
+                ("issue-comment", &t(app, "Edit comment", &[]), people(key, place.issue)),
+                |body| {
+                    t3_markdown::preview(
+                        app,
+                        cx,
+                        &format!("issue-comment-preview-{}", comment.id),
+                        body,
+                        place.thread,
+                        &page(app, key, place.detail),
+                    )
+                },
                 editing,
                 move |app| held_mut(app, &at).comment.as_mut().map(|(_, editing)| editing),
                 move |app, tx| save_comment(app, tx, &save),

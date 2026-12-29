@@ -195,7 +195,7 @@ pub struct Notes {
     pub turned: HashSet<String>,
     pub replies: HashMap<String, TextEdit>,
     pub replying: HashSet<String>,
-    pub editing: Option<(String, TextEdit)>,
+    pub editing: Option<(String, crate::suggest::Editing)>,
     /// Comments past the first page, by conversation.
     pub more: HashMap<String, MoreComments>,
     /// The conversation or comment with a command under way.

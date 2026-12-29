@@ -334,13 +334,13 @@ pub fn save_title(app: &mut App, tx: &mut Tx, key: &Key) {
 
 pub fn edit_body(app: &mut App, tx: &mut Tx, key: &Key) {
     let Some(pr) = pr_mut(app, key) else { return };
-    pr.body = pr.detail.get().map(|detail| TextEdit::new(detail.body.clone()));
+    pr.body = pr.detail.get().map(|detail| t3_pr_code::suggest::Editing::new(detail.body.clone()));
     tx.animated();
     tx.focus("pr-body-field", false);
 }
 
 pub fn save_body(app: &mut App, tx: &mut Tx, key: &Key) {
-    let edited = pr(app, key).and_then(|pr| pr.body.as_ref()).map(|edit| edit.text.clone());
+    let edited = pr(app, key).and_then(|pr| pr.body.as_ref()).map(|edit| edit.text.text.clone());
     let Some(body) = edited else { return };
     update_body(app, tx, key, body);
 }
@@ -500,7 +500,8 @@ const REFUSED: &str = "The host refused it. Check that you have write access to 
 
 pub fn edit_comment_text(app: &mut App, tx: &mut Tx, key: &Key, comment: &Comment) {
     if let Some(pr) = pr_mut(app, key) {
-        pr.comment = Some((comment.id.clone(), TextEdit::new(comment.body.clone())));
+        pr.comment =
+            Some((comment.id.clone(), t3_pr_code::suggest::Editing::new(comment.body.clone())));
         tx.animated();
         tx.focus(format!("comment-{}-field", comment.id), false);
     }
@@ -509,7 +510,7 @@ pub fn edit_comment_text(app: &mut App, tx: &mut Tx, key: &Key, comment: &Commen
 pub fn save_comment(app: &mut App, tx: &mut Tx, key: &Key, kind: CommentKind) {
     let Some((id, body)) = pr(app, key)
         .and_then(|pr| pr.comment.as_ref())
-        .map(|(id, edit)| (id.clone(), edit.text.clone()))
+        .map(|(id, edit)| (id.clone(), edit.text.text.clone()))
         .filter(|(_, body)| !body.trim().is_empty())
     else {
         return;

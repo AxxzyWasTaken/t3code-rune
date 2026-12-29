@@ -215,7 +215,7 @@ fn top_row(
 
 fn title(app: &App, key: &DetailKey, held: &Issue, detail: &Detail, can_edit: bool) -> El {
     let c = &app.colors;
-    let Some(Editing { text: edit, saving }) = &held.title else {
+    let Some(Editing { text: edit, saving, .. }) = &held.title else {
         let at = key.clone();
         let pencil = can_edit.then(|| {
             let edit = Button::icon(Icon::Pencil, t(app, "Edit title", &[]))
@@ -369,8 +369,17 @@ fn description(
         let [at, save, cancel] = [(); 3].map(|()| key.clone());
         editor(
             app,
-            ("issue-body", &title),
-            people(key, held),
+            ("issue-body", &title, people(key, held)),
+            |body| {
+                t3_markdown::preview(
+                    app,
+                    cx,
+                    "issue-body-preview",
+                    body,
+                    thread,
+                    &page(app, key, detail),
+                )
+            },
             editing,
             move |app| held_mut(app, &at).body.as_mut(),
             move |app, tx| save_body(app, tx, &save),
@@ -399,8 +408,8 @@ pub fn people(key: &DetailKey, issue: &Issue) -> Option<Scope> {
 /// A many-line editor with Save and Cancel. Ctrl+Enter saves and Escape gives up.
 pub fn editor(
     app: &App,
-    (key, label): (&str, &str),
-    scope: Option<Scope>,
+    (key, label, scope): (&str, &str, Option<Scope>),
+    render: impl FnOnce(&str) -> El,
     editing: &Editing,
     edit: impl Fn(&mut App) -> Option<&mut Editing> + Clone + 'static,
     save: impl Fn(&mut App, &mut Tx) + Clone + 'static,
@@ -410,10 +419,12 @@ pub fn editor(
     let area = text_area(&editing.text, label, 5, 18).disabled(editing.saving).autofocus();
     let field =
         Field { key: format!("{key}-field"), edit: &editing.text, area, scope, above: false };
-    let field = field.build(
+    let field = field.editor(
         app,
-        move |app| edit(app).map(|editing| &mut editing.text),
-        |_| {},
+        editing.preview,
+        editing.saving,
+        edit,
+        render,
         move |app, event: &KeyEvent, tx| {
             match event.key {
                 Key::Escape => gives_up(app, tx),
