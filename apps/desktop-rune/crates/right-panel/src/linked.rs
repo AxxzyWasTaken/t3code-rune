@@ -231,12 +231,24 @@ fn pull(app: &App, owner: &ThreadRef, entry: &stacks::Line, with_repository: boo
     let changes = link.snapshot.as_ref().and_then(|snapshot| {
         let (added, removed) = (snapshot.additions?, snapshot.deletions?);
         let part = |value: String, ink| text(value).font(font::TINY.mono()).color(ink);
-        Some(
-            row()
-                .gap(4.0)
-                .child(part(format!("+{added}"), c.success))
-                .child(part(format!("-{removed}"), c.error)),
-        )
+        let totals = row()
+            .gap(4.0)
+            .child(part(format!("+{added}"), c.success))
+            .child(part(format!("-{removed}"), c.error));
+        let thread = app.get::<Store>().thread(owner)?;
+        let reference = serde_json::json!({
+            "projectId": thread.project_id,
+            "host": link.host,
+            "repository": link.repository,
+            "number": link.number,
+        });
+        Some(t3_pr_detail::breakdown::on_changes(
+            totals,
+            format!("linked-lines-{}-{}", owner.environment, link.url),
+            &owner.environment,
+            reference,
+            t3_pr_detail::breakdown::Lines { additions: added, deletions: removed },
+        ))
     });
     let mark = icon(glyph, 16.0).color(color);
     let check = link.snapshot.as_ref().and_then(|snapshot| {

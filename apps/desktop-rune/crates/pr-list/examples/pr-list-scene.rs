@@ -131,6 +131,15 @@ fn answer(socket: &mut WebSocket<TcpStream>, request: &Value) {
             Err(fail("rate-limited", "GitHub API rate limit exceeded. It resets in 12 minutes."))
         }
         ("pullRequests.list", scene) => Ok(list(input, scene == "empty")),
+        ("pullRequests.changeBreakdown", _) => {
+            let number = input["number"].as_i64().unwrap_or_default();
+            let (added, removed) =
+                if number == 417 { (12480, 9310) } else { (number % 97 * 7 + 3, number % 31 * 3) };
+            let lines = |additions: i64, deletions: i64| json!({"additions":additions,"deletions":deletions});
+            Ok(
+                json!({"code":lines(added-added/3-added/10,removed-removed/3), "tests":lines(added/3,removed/3), "mocks":lines(0,0), "generated":lines(0,0), "docs":lines(added/10,0)}),
+            )
+        }
         ("pullRequests.listStats", _) => Ok(json!({ "stats": [] })),
         ("pullRequests.filterOptions", _) => Ok(json!({
             "labels": [{ "name": "needs-triage", "color": "fbca04" }],

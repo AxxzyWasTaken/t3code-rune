@@ -102,10 +102,20 @@ fn lines_changed(app: &App, entry: &Entry) -> Option<El> {
     let style = font::SMALL;
     let format = |count: i64| tr(app).count(count);
     (entry.size() > 0).then(|| {
-        row()
+        let totals = row()
             .gap(5.0)
             .child(text(format!("+{}", format(entry.additions))).font(style).color(c.added))
-            .child(text(format!("-{}", format(entry.deletions))).font(style).color(c.removed))
+            .child(text(format!("-{}", format(entry.deletions))).font(style).color(c.removed));
+        t3_pr_detail::breakdown::on_changes(
+            totals,
+            format!("list-lines-{}", entry.key()),
+            &entry.environment,
+            actions::reference(entry),
+            t3_pr_detail::breakdown::Lines {
+                additions: entry.additions as u64,
+                deletions: entry.deletions as u64,
+            },
+        )
     })
 }
 
