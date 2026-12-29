@@ -321,3 +321,13 @@ fn a_task_inside_a_footnote_cannot_claim_the_next_visible_box() {
     let rendered = piece.text.find("[ ]").unwrap();
     assert_eq!(&*piece.tasks, &[(rendered, raw.rfind("[ ]").unwrap())]);
 }
+
+#[test]
+fn task_offsets_allow_a_tab_or_a_line_break_after_the_bullet() {
+    for raw in ["-\t[ ] first", "1.\t[ ] second", "-\n  [ ] third", "> -\n>   [ ] quoted"] {
+        let doc = read(raw, false);
+        let Part::Text(piece) = &doc.parts[0] else { panic!() };
+        let at = piece.text.find("[ ]").unwrap();
+        assert_eq!(piece.tasks.as_slice(), &[(at, raw.find("[ ]").unwrap())], "{raw}");
+    }
+}
