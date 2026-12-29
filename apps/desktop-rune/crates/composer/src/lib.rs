@@ -6,6 +6,7 @@
 
 mod anywhere;
 mod balance;
+mod chips;
 mod citation;
 mod clones;
 mod commands;

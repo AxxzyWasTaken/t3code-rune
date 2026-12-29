@@ -31,7 +31,8 @@ use t3_core::intent::Disconnected;
 use t3_prefs::server::ProvidersChanged;
 use t3_store::ShellChanged;
 
-pub use edit::{Accepted, Action, Edit, Pill, file_link};
+pub use catalog::read as catalog;
+pub use edit::{Accepted, Action, Edit, Pill, file_link, skill_instructions};
 pub use items::{pull_request_context, thread_link};
 pub use links::can_tag_bot;
 pub use links::offered as links_available;

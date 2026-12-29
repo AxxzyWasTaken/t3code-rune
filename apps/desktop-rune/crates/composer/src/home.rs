@@ -59,6 +59,7 @@ pub(crate) fn register(app: &mut App) {
         composer.held.remove(&moved.from);
         if let Some(draft) = composer.drafts.get_mut(&moved.from) {
             draft.pending_threads.clear();
+            draft.preview = None;
         }
         if moved.from != moved.to
             && let Some(mut draft) = composer.drafts.remove(&moved.from)

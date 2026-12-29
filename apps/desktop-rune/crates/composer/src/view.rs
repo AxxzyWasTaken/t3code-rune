@@ -157,6 +157,7 @@ fn surface(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> El {
         .child(part(app, cx, thread, "branch", branch))
         .child(part(app, cx, thread, "notice", notice(app, thread)))
         .child(part(app, cx, thread, "reply", reply::banner(app, thread)))
+        .child(part(app, cx, thread, "chip", crate::chips::banner(app, thread)))
         .children(answer_or_editor(app, cx, thread))
 }
 
@@ -326,7 +327,7 @@ fn editor(app: &App, thread: &ThreadRef, edit: &TextEdit) -> El {
         Some(words) => (words.to_owned(), Color::TRANSPARENT),
         None => (t(app, "Ask anything. @ files, $ skills, / commands", &[]), c.text_faint),
     };
-    let [of, on_change, on_caret, on_key, on_paste, on_chip] =
+    let [of, on_change, on_caret, on_key, on_copy, on_paste, on_chip] =
         std::array::from_fn(|_| thread.clone());
     let field = text_input(edit, style)
         .key(field_key(thread))
@@ -350,13 +351,20 @@ fn editor(app: &App, thread: &ThreadRef, edit: &TextEdit) -> El {
         .on_input_key(move |app: &mut App, event: &KeyEvent, tx: &mut Tx| {
             input::key(app, tx, &on_key, event)
         })
+        .on_input_copy(move |app: &mut App, _, _| crate::chips::copy(app, &on_copy))
         .on_input_paste(move |app: &mut App, content: &ClipboardContent, tx: &mut Tx| {
             input::paste(app, tx, &on_paste, content)
         })
         .on_pill_press(move |app: &mut App, source: &str, _: PointerPress, tx: &mut Tx| {
             crate::citation::press(app, tx, &on_chip, source)
-                || tx.mods().cmd && input::open_chip(app, tx, &on_chip, source)
+                || crate::chips::show(app, tx, &on_chip, source, false)
         });
+    let field = if edit.pills().any(|(_, source)| source.contains("](t3-context://v1/thread/")) {
+        let own = thread.clone();
+        field.on_hover_offset(move |app: &mut App, at, tx| crate::chips::hover(app, tx, &own, at))
+    } else {
+        field
+    };
     let field = auto_grow(field, MIN_LINES, MAX_LINES);
     el().w_full().child(field.key(field_key(thread))).children(suggested)
 }

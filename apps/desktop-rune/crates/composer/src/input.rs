@@ -5,7 +5,7 @@ use std::ops::Range;
 use rune::{Block, ClipboardContent, InputCause, Key, KeyEvent, Mark, MarkRange, Tx};
 use serde_json::{Value, json};
 use t3_composer_menus::{Accepted, Action, Kind, SideChat};
-use t3_core::{App, EnvironmentId, ThreadRef, intent};
+use t3_core::{App, EnvironmentId, ThreadRef};
 use t3_model_picker::StripUltrathink;
 use t3_prefs::client::{self, SendShortcut};
 use t3_prefs::keys;
@@ -86,6 +86,7 @@ pub(crate) fn changed(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     composer.held.remove(thread);
     composer.finding.remove(thread);
     let draft = composer.draft_mut(thread);
+    draft.preview = None;
     draft.error = None;
     let text = draft.edit.text.to_string();
     let caret = draft.edit.range().1;
@@ -259,6 +260,9 @@ pub(crate) fn key(app: &mut App, tx: &mut Tx, thread: &ThreadRef, event: &KeyEve
     if suggestion::key(app, tx, thread, event) {
         return true;
     }
+    if event.key == Key::Escape && crate::chips::close(app, tx, thread) {
+        return true;
+    }
     if event.key == Key::Escape && reply::escape(app, tx, thread) {
         return true;
     }
@@ -348,21 +352,24 @@ pub(crate) fn paste(
         tx.animated();
         return true;
     }
-    let how = t3_attachments::Paste { text_chars, as_text };
+    // A long paste would otherwise become a text attachment and lose the records.
+    let rich = if as_text { None } else { t3_queue::clipboard::paste(content) };
+    let how = t3_attachments::Paste { text_chars, as_text: as_text || rich.is_some() };
     if t3_attachments::paste(app, tx, thread, content, how) {
         return true;
     }
     if content.text().is_empty() {
         return false;
     }
-    replace(app, tx, thread, start..end, content.text());
-    true
-}
-
-/// The file a chip names, when it names one.
-pub(crate) fn open_chip(app: &mut App, tx: &mut Tx, thread: &ThreadRef, source: &str) -> bool {
-    let Some(path) = tokens::file_path(source) else { return false };
-    app.emit(tx, intent::OpenFileLink { thread: thread.clone(), path, line: None });
+    if let Some((text, records)) = rich {
+        let draft = app.get_mut::<Composer>().draft_mut(thread);
+        for record in records {
+            draft.add_context(record);
+        }
+        replace(app, tx, thread, start..end, &text);
+    } else {
+        replace(app, tx, thread, start..end, content.text());
+    }
     true
 }
 
