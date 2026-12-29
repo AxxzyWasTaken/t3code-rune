@@ -4593,10 +4593,12 @@ dependencies = [
 name = "t3-settings-providers"
 version = "0.1.0"
 dependencies = [
+ "httparse",
  "rune",
  "rune-kit",
  "serde",
  "serde_json",
+ "t3-backend",
  "t3-core",
  "t3-model-picker",
  "t3-prefs",
@@ -4608,6 +4610,7 @@ dependencies = [
  "t3-store",
  "t3-ui",
  "tungstenite",
+ "url",
 ]
 
 [[package]]
