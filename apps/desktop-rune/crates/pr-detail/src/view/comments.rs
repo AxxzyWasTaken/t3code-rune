@@ -1,8 +1,8 @@
 //! What people wrote: comment cards, replies, reactions, and the fields that edit text.
 
-use rune::{Cx, El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
+use rune::{Cx, El, Key, KeyEvent, Tx, col, el, row, text};
 use t3_core::App;
-use t3_pr_code::suggest::{Field, Scope};
+use t3_pr_code::suggest::{Editing, Field, Scope};
 use t3_prefs::t;
 use t3_ui::{
     Button, ButtonKind, ButtonSize, Icon, Placement, Popover, Tone, disclosure_chevron, font, icon,
@@ -329,7 +329,7 @@ pub fn rest_of_replies(scene: &Scene, thread: &Thread) -> Option<El> {
 pub fn body(scene: &Scene, cx: &mut Cx<App>, comment: &Comment) -> Option<El> {
     let app = scene.app;
     if let Some((_, edit)) = scene.pr.comment.as_ref().filter(|(id, _)| *id == comment.id) {
-        return Some(edit_comment(scene, comment, edit));
+        return Some(edit_comment(scene, cx, comment, edit));
     }
     let editable = logic::can_edit_comment(scene.detail, comment);
     let words = visible_body(&comment.body);
@@ -389,14 +389,14 @@ pub fn pencil(
     motion::reveal_on_hover(button.my(-2.0), group.to_owned())
 }
 
-fn edit_comment(scene: &Scene, comment: &Comment, edit: &TextEdit) -> El {
+fn edit_comment(scene: &Scene, cx: &mut Cx<App>, comment: &Comment, edit: &Editing) -> El {
     let kind = comment.kind;
     Editor {
         id: format!("comment-{}", comment.id),
         label: "Edit comment",
         placeholder: "",
         saving: scene.pr.is_busy(&format!("comment-{}", comment.id)),
-        blocked: edit.text.trim().is_empty(),
+        blocked: edit.text.text.trim().is_empty(),
         field: |pr| pr.comment.as_mut().map(|(_, edit)| edit),
         save: move |app: &mut App, tx: &mut Tx, key: &state::Key| {
             actions::save_comment(app, tx, key, kind);
@@ -408,7 +408,7 @@ fn edit_comment(scene: &Scene, comment: &Comment, edit: &TextEdit) -> El {
             }
         },
     }
-    .build(scene, edit)
+    .build(scene, cx, edit)
 }
 
 /// A field for Markdown with Cancel and Save under it.
@@ -418,17 +418,17 @@ pub struct Editor<Save> {
     pub placeholder: &'static str,
     pub saving: bool,
     pub blocked: bool,
-    pub field: fn(&mut state::Pr) -> Option<&mut TextEdit>,
+    pub field: fn(&mut state::Pr) -> Option<&mut Editing>,
     pub save: Save,
     pub stop: fn(&mut App, &mut Tx, &state::Key),
 }
 
 impl<Save: Fn(&mut App, &mut Tx, &state::Key) + Clone + 'static> Editor<Save> {
-    pub fn build(self, scene: &Scene, edit: &TextEdit) -> El {
+    pub fn build(self, scene: &Scene, cx: &mut Cx<App>, edit: &Editing) -> El {
         let app = scene.app;
         let Self { id, saving, blocked, field, save, stop, .. } = self;
         let (typed, keyed, save_now) = (scene.key.clone(), scene.key.clone(), save.clone());
-        let area = text_area(edit, scene.t(self.label), 4, 24)
+        let area = text_area(&edit.text, scene.t(self.label), 4, 24)
             .placeholder(scene.t(self.placeholder))
             .autofocus()
             .disabled(saving);
@@ -436,7 +436,7 @@ impl<Save: Fn(&mut App, &mut Tx, &state::Key) + Clone + 'static> Editor<Save> {
         let environment = &scene.key.environment;
         let area = Field {
             key: format!("{id}-field"),
-            edit,
+            edit: &edit.text,
             area,
             scope: Scope::project(
                 environment,
@@ -446,16 +446,18 @@ impl<Save: Fn(&mut App, &mut Tx, &state::Key) + Clone + 'static> Editor<Save> {
             ),
             above: false,
         }
-        .build(
+        .editor(
             app,
+            edit.preview,
+            saving,
             move |app| field(state::pr_mut(app, &typed)?),
-            |_| {},
+            |body| prose(scene, cx, &format!("{id}-preview"), body),
             move |app, event: &KeyEvent, tx| match event.key {
                 Key::Escape => {
                     stop(app, tx, &keyed);
                     true
                 }
-                Key::Enter if event.mods.cmd => {
+                Key::Enter if event.mods.cmd || event.mods.ctrl => {
                     save_now(app, tx, &keyed);
                     true
                 }

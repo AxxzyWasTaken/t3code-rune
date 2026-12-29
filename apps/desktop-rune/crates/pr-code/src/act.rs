@@ -252,7 +252,7 @@ pub fn save_edit(app: &mut App, key: &Key) {
     let Some((id, text)) = find(app, key).and_then(|review| review.notes.editing.as_ref()) else {
         return;
     };
-    let (id, body) = (id.clone(), text.text.trim().to_owned());
+    let (id, body) = (id.clone(), text.text.text.trim().to_owned());
     if body.is_empty() {
         return;
     }

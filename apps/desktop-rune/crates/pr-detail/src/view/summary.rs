@@ -134,7 +134,7 @@ fn description(scene: &Scene, cx: &mut Cx<App>) -> El {
                 }
             },
         }
-        .build(scene, edit);
+        .build(scene, cx, edit);
     }
     let words = match visible_body(&detail.body) {
         Some(body) => prose(scene, cx, "pr-description-md", &body),

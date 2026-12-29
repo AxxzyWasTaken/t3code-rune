@@ -11,6 +11,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use t3_core::intent::Connected;
 use t3_core::{App, EnvironmentId, RpcError, StreamEvent, Subscription};
+use t3_pr_code::suggest::Editing;
 use t3_prefs::{server, ui_state};
 
 use crate::forge::{self, Forge, Link};
@@ -111,8 +112,8 @@ pub struct Pr {
     pub tab: Tab,
     pub condensed: bool,
     pub title: Option<TextEdit>,
-    pub body: Option<TextEdit>,
-    pub comment: Option<(String, TextEdit)>,
+    pub body: Option<Editing>,
+    pub comment: Option<(String, Editing)>,
     pub method: Option<MergeMethod>,
     /// The button waiting for its second press.
     pub armed: Option<(String, u32)>,
