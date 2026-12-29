@@ -392,6 +392,28 @@ fn the_parts_of_the_context_add_up_to_what_is_used() {
 }
 
 #[test]
+fn effort_steps_wrap_and_skip_prompt_only_choices_without_changing_other_options() {
+    let levels = with(
+        effort(&["low", "ultrathink", "high", "max"], "low"),
+        json!({"currentValue":"low","promptInjectedValues":["ultrathink"]}),
+    );
+    let controls = serde_json::from_value::<Vec<_>>(json!([
+        levels, {"type":"boolean", "id":"fastMode", "label":"Fast", "currentValue":true}
+    ]))
+    .unwrap();
+    let step = |typed, up| {
+        let options = options::step_effort(&controls, typed, up).unwrap();
+        serde_json::to_value(options).unwrap()
+    };
+    let expected =
+        |level: &str| json!([{"id":"effort","value":level},{"id":"fastMode","value":true}]);
+    assert_eq!(step(Ultrathink::None, true), expected("high"));
+    assert_eq!(step(Ultrathink::None, false), expected("max"));
+    assert_eq!(step(Ultrathink::Prefix, false), expected("low"));
+    assert!(options::step_effort(&controls, Ultrathink::Body, true).is_none());
+}
+
+#[test]
 fn effort_shortcut_targets_the_visible_control_in_both_layouts() {
     use crate::{effort, picker::Subject};
     let server = two_providers();

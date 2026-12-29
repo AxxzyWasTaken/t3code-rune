@@ -22,6 +22,21 @@ pub fn register(app: &mut App) {
             run(app, tx, &thread);
         }
     }
+    app.command("thread.toggleRead", |app, tx| {
+        if tx.key_repeat() || t3_ui::any_open(app) {
+            return;
+        }
+        let Some(reference) = t3_core::ChatPane::focused(tx).thread(app).cloned() else { return };
+        let Some(thread) = app.get::<Store>().thread(&reference) else { return };
+        if !t3_sidebar_row::can_mark_unread(thread) {
+            return;
+        }
+        if thread.is_unread() {
+            t3_store::visit(app, tx, &reference, false, None, report("Failed to mark thread read"));
+        } else {
+            t3_store::mark_unread(app, tx, &reference, report("Failed to mark thread unread"));
+        }
+    });
     app.command("thread.settle", |app, tx| on_current(app, tx, toggle_settled));
     app.command("thread.pin", |app, tx| on_current(app, tx, toggle_pinned));
     app.command("thread.regenerateTitle", |app, tx| on_current(app, tx, regenerate_title));
