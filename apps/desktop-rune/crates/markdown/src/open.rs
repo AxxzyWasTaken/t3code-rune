@@ -153,12 +153,19 @@ fn fill(app: &App, open: &LinkMenu, menu: Menu) -> Menu {
     }
 }
 
+/// Adds file actions supplied by the file preview, which itself renders Markdown.
+pub struct FileMenu(pub fn(&App, &ThreadRef, &str, Option<u32>, t3_ui::Menu) -> t3_ui::Menu);
+
 fn file_items(app: &App, thread: Option<ThreadRef>, file: FileLink, menu: Menu) -> Menu {
     let root = root(app, thread.as_ref());
     let relative = paths::relative_to(&file.path, root.as_deref()).to_owned();
     let full = match &root {
         Some(root) if !paths::is_absolute(&file.path) => paths::join(root, &file.path),
         _ => file.path,
+    };
+    let menu = match (thread.as_ref(), app.try_get::<FileMenu>()) {
+        (Some(thread), Some(actions)) => (actions.0)(app, thread, &relative, file.line, menu),
+        _ => menu,
     };
     let reveal = full.clone();
     let menu = match thread {

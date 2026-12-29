@@ -24,6 +24,7 @@ mod kind;
 mod large;
 mod load;
 mod media;
+mod menu;
 mod packed;
 mod picture;
 mod save;
@@ -44,6 +45,7 @@ pub struct Editing(pub ThreadRef);
 
 pub fn register(app: &mut App) {
     app.insert(Files::default());
+    app.insert(t3_markdown::FileMenu(menu::items));
     app.get_mut::<Files>().explorer = explorer::Explorer::saved(app);
     app.on::<Connected>(|app, tx, Connected(environment)| {
         let files = app.get_mut::<Files>();

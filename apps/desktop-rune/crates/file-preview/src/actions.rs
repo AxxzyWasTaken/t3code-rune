@@ -125,12 +125,14 @@ pub fn buttons(app: &App, thread: &ThreadRef, key: &FileKey, file: Option<&OpenF
         let of = key.clone();
         let label = t(app, "Open file in preview browser", &[]);
         let open = tool("browser", Icon::Globe, label);
-        buttons.push(open.on_press(move |app, tx| open_in_browser(app, tx, &of)).build(app));
+        let owner = thread.clone();
+        buttons.push(open.on_press(move |app, _| open_in_browser(app, &owner, &of)).build(app));
     }
     let label = if file.saving_copy { "Preparing file…" } else { "Save file" };
     let of = key.clone();
     let save = tool("save", Icon::Download, t(app, label, &[])).busy(file.saving_copy);
-    buttons.push(save.on_press(move |_, tx| save_copy(tx, &of)).build(app));
+    let owner = thread.clone();
+    buttons.push(save.on_press(move |_, tx| save_copy(tx, &owner, &of)).build(app));
     if key.attachment.is_some() {
         buttons.push(attachment::add_button(app, thread, key, file));
     }
@@ -145,9 +147,8 @@ pub fn reason(app: &App, error: &RpcError) -> String {
     said.map_or_else(|| t(app, "Please try again.", &[]), str::to_owned)
 }
 
-fn open_in_browser(app: &mut App, _tx: &mut Tx, key: &FileKey) {
-    let Some(file) = app.get::<Files>().file(key) else { return };
-    let thread = file.thread.clone();
+pub fn open_in_browser(app: &mut App, thread: &ThreadRef, key: &FileKey) {
+    let thread = thread.clone();
     // Pages in the project may load what sits beside them; other files stand alone.
     let purpose = if key.is_host() { Purpose::Page } else { Purpose::ProjectPage };
     asset::create(app, &thread.clone(), key, purpose, move |app, tx, asset| match asset {
@@ -163,12 +164,13 @@ fn open_in_browser(app: &mut App, _tx: &mut Tx, key: &FileKey) {
 }
 
 /// Saves the file as it is on the server to a place the person picks.
-fn save_copy(tx: &mut Tx, key: &FileKey) {
+pub fn save_copy(tx: &mut Tx, thread: &ThreadRef, key: &FileKey) {
+    let thread = thread.clone();
     let of = key.clone();
     choose_save_path(tx, "Save file", key.name(), move |app, to, _| {
-        let Some(file) = app.get_mut::<Files>().file_mut(&of) else { return };
-        file.saving_copy = true;
-        let thread = file.thread.clone();
+        if let Some(file) = app.get_mut::<Files>().file_mut(&of) {
+            file.saving_copy = true;
+        }
         asset::create(app, &thread, &of.clone(), Purpose::Attachment, move |app, tx, asset| {
             match asset {
                 Ok(asset) => {

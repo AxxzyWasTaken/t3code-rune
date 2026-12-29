@@ -24,6 +24,7 @@ mod view;
 pub use attached::{Video, VideoPlayer};
 pub use links::push_address;
 pub use media::{OpenUpload, written_out};
+pub use open::FileMenu;
 pub use page::Page;
 pub use plain::{comment_preview, plain_text};
 use rune::{Cx, El, Tx};
