@@ -22,6 +22,36 @@ fn command(app: &App, event: &KeyEvent) -> Option<String> {
 
 #[test]
 #[cfg(not(target_os = "macos"))]
+fn number_jumps_leave_editors_and_terminals_alone() {
+    let mut app = app();
+    let jump = ctrl(Key::Command('1'), false);
+    let tx = Tx { text_focused: true, ..Tx::default() };
+    when(&mut app, "threadTabs", |_, _| true);
+    assert_eq!(command_for(&app, &jump, &tx), None);
+    when(&mut app, "sidebarJumpHints", |_, _| true);
+    assert_eq!(command_for(&app, &jump, &tx), None);
+    when(&mut app, "terminalFocus", |_, _| true);
+    assert_eq!(command(&app, &jump), None);
+    when(&mut app, "modelPickerOpen", |_, _| true);
+    assert_eq!(command_for(&app, &jump, &tx).as_deref(), Some("modelPicker.jump.1"));
+}
+
+#[test]
+#[cfg(not(target_os = "macos"))]
+fn holding_for_sidebar_hints_yields_to_the_model_picker() {
+    let mut app = app();
+    let jump = ctrl(Key::Command('1'), false);
+    when(&mut app, "threadTabs", |_, _| true);
+    assert_eq!(command(&app, &jump).as_deref(), Some("tabs.jump.1"));
+    when(&mut app, "sidebarJumpHints", |_, _| true);
+    assert_eq!(command(&app, &jump).as_deref(), Some("thread.jump.1"));
+    assert!(label(&app, "thread.jump.1").is_some());
+    when(&mut app, "modelPickerOpen", |_, _| true);
+    assert_eq!(command(&app, &jump).as_deref(), Some("modelPicker.jump.1"));
+}
+
+#[test]
+#[cfg(not(target_os = "macos"))]
 fn conditions_pick_between_rules_on_the_same_keys() {
     let mut app = app();
     let new = ctrl(Key::Command('n'), false);
