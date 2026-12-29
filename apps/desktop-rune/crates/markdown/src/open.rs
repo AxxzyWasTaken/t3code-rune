@@ -1,6 +1,6 @@
 //! What happens when something in a message is clicked.
 
-use rune::{Cx, El, Tx, el};
+use rune::{Cx, El, Mods, PointerButton, Tx, el};
 use rune_kit::{ImageZoom, Preview};
 use serde_json::json;
 use t3_core::intent::{Navigate, OpenPanel, OpenPicture, Panel, PanelRevision};
@@ -50,19 +50,20 @@ pub fn follow(app: &mut App, tx: &mut Tx, look: &Look, href: &str) {
     }
 }
 
+fn external_click(tx: &Tx) -> bool {
+    tx.mods() != Mods::NONE || tx.button() == PointerButton::Middle
+}
+
 pub fn web(app: &mut App, tx: &mut Tx, thread: Option<&ThreadRef>, url: &str) {
     PanelRevision::advance(app);
     let Some(thread) = thread else { return t3_ui::open_link(app, tx, url) };
     if let Some(panel) = links::workflow_run(url) {
         return show(app, tx, thread, panel);
     }
-    let commit = commit_sha(app, thread, url);
-    let mods = tx.mods();
-    if (commit.is_some() && (mods.alt || mods.shift))
-        || ((mods.cmd || mods.ctrl) && (commit.is_some() || links::change(url).is_some()))
-    {
-        return t3_ui::open_link(app, tx, url);
+    if external_click(tx) {
+        return t3_port_forward::open_link(app, tx, &thread.environment, url);
     }
+    let commit = commit_sha(app, thread, url);
     if settings(app).pull_request_links_open_in_app
         && let Some(sha) = commit
         && let Some(cwd) = root(app, Some(thread))
@@ -130,7 +131,7 @@ fn open_web(app: &mut App, tx: &mut Tx, thread: &ThreadRef, url: &str) {
 
 /// Opens what `#12` names. GitHub writes pull requests as issues too, so its server says which.
 pub fn reference(app: &mut App, tx: &mut Tx, thread: Option<&ThreadRef>, url: &str) {
-    if tx.mods().cmd || tx.mods().ctrl {
+    if external_click(tx) {
         return web(app, tx, thread, url);
     }
     let asked = thread.filter(|_| settings(app).pull_request_links_open_in_app).and_then(|it| {

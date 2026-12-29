@@ -459,6 +459,9 @@ impl Painter<'_> {
                 if let Some([width, _]) = frame.image.intrinsic_size() {
                     picture = picture.max_w(width);
                 }
+                if link.as_deref().and_then(links::web_host).is_some() {
+                    picture = picture.pointer_buttons([rune::PointerButton::Middle]);
+                }
                 picture.on_press(move |app: &mut App, tx: &mut Tx| match &link {
                     Some(href) => open::follow(app, tx, &look, href),
                     None => open::enlarge(app, tx, &look, &source, &alt),
@@ -551,6 +554,7 @@ impl Painter<'_> {
             .focusable(true)
             .press_on_return()
             .focus_ring(1.5, 0.0, c.focus)
+            .pointer_buttons([rune::PointerButton::Middle])
             .on_press(move |app: &mut App, tx: &mut Tx| open::web(app, tx, thread.as_ref(), &url))
             .child(t3_ui::icon(Icon::Paperclip, 14.0).color(c.text_muted))
             .child(text(words).font(font::BODY).color(c.text).truncate().grow(1.0).w(0.0))
