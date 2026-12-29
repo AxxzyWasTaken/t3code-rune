@@ -101,8 +101,7 @@ pub(crate) fn show(
         else {
             return false;
         };
-        let panel = intent::Panel::File { path, line: None };
-        app.emit(tx, intent::OpenPanel { thread: thread.clone(), panel });
+        app.emit(tx, intent::OpenFileLink { thread: thread.clone(), path, line: None });
         return true;
     }
     let mut preview = Preview {
