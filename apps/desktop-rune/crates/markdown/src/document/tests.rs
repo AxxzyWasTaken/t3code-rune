@@ -312,3 +312,12 @@ fn a_page_shows_uploads_between_its_paragraphs() {
         "|  |  |\n| --- | --- |\n| Now | [Video](<https://a.dev/a.mp4>) |",
     );
 }
+
+#[test]
+fn a_task_inside_a_footnote_cannot_claim_the_next_visible_box() {
+    let raw = "[^note]: details\n  - [ ] hidden\n1.  [ ] visible";
+    let doc = read(raw, false);
+    let Part::Text(piece) = &doc.parts[0] else { panic!() };
+    let rendered = piece.text.find("[ ]").unwrap();
+    assert_eq!(&*piece.tasks, &[(rendered, raw.rfind("[ ]").unwrap())]);
+}

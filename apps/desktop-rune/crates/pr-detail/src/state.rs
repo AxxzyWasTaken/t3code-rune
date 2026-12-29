@@ -112,6 +112,8 @@ pub struct Pr {
     pub condensed: bool,
     pub title: Option<TextEdit>,
     pub body: Option<TextEdit>,
+    /// Latest checkbox clicks, including those made during an earlier save.
+    pub task_draft: Option<String>,
     pub comment: Option<(String, TextEdit)>,
     pub method: Option<MergeMethod>,
     /// The button waiting for its second press.
@@ -169,6 +171,7 @@ impl Pr {
             condensed: false,
             title: None,
             body: None,
+            task_draft: None,
             comment: None,
             method: None,
             armed: None,
@@ -316,7 +319,10 @@ pub fn close(app: &mut App, key: &Key) {
 
 impl Pr {
     fn has_draft(&self) -> bool {
-        self.title.is_some() || self.body.is_some() || self.comment.is_some()
+        self.title.is_some()
+            || self.body.is_some()
+            || self.task_draft.is_some()
+            || self.comment.is_some()
     }
 }
 

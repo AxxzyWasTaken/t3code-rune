@@ -137,22 +137,23 @@ fn description(scene: &Scene, cx: &mut Cx<App>) -> El {
         .build(scene, edit);
     }
     let editable = logic::can_edit(detail) && !scene.pr.is_busy(BODY);
-    let words = match visible_body(&detail.body) {
+    let body = scene.pr.task_draft.as_deref().unwrap_or(&detail.body);
+    let words = match visible_body(body) {
         Some(_) => {
             let tasks = editable.then(|| {
                 let key = scene.key.clone();
-                let body = detail.body.clone();
+                let body = body.to_owned();
                 let change: t3_markdown::TaskChange =
                     std::rc::Rc::new(move |app, tx, offset, checked| {
                         actions::toggle_task(app, tx, &key, &body, offset, checked);
                     });
                 change
             });
-            prose_with_tasks(scene, cx, "pr-description-md", &detail.body, tasks)
+            prose_with_tasks(scene, cx, "pr-description-md", body, tasks)
         }
         None => faint(scene.app, scene.t("No description provided.")),
     };
-    let edit = editable.then(|| {
+    let edit = (editable && scene.pr.task_draft.is_none()).then(|| {
         pencil(scene, "Edit description", "pr-description-words", scene.on(actions::edit_body))
     });
     let can = scene.forge.reacts_to_description() && detail.capabilities.reactions;

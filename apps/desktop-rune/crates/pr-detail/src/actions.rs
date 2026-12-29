@@ -325,13 +325,110 @@ pub fn toggle_task(
     offset: usize,
     checked: bool,
 ) {
-    let Some(pr) = pr(app, key) else { return };
+    let Some(pr) = pr_mut(app, key) else { return };
     let Some(detail) = pr.detail.get() else { return };
-    if pr.body.is_some() || detail.body != shown || !logic::can_edit(detail) {
+    if pr.body.is_some() || pr.is_busy(BODY) || !logic::can_edit(detail) {
         return;
     }
-    let Some(body) = task_body(shown, offset, checked) else { return };
-    update_body(app, tx, key, body);
+    let current = pr.task_draft.as_deref().unwrap_or(&detail.body);
+    if current != shown && detail.body != shown {
+        return;
+    }
+    let Some(body) = task_body(current, offset, checked) else { return };
+    tx.animated();
+    if pr.task_draft.replace(body).is_none() {
+        save_tasks(app, tx, key, shown.to_owned());
+    }
+}
+
+// The host replaces the whole description. Even a strict detail read uses the server's
+// cache, so invalidate it first and stop if the description changed under the checkboxes.
+fn save_tasks(app: &mut App, tx: &mut Tx, key: &Key, base: String) {
+    let Some(pr) = pr(app, key) else { return };
+    let reference = pr.reference();
+    let payload = json!({ "reference": reference });
+    send(app, tx, key, "pullRequests.invalidate", payload, move |app, tx, key, result| {
+        if let Err(error) = result {
+            return task_failed(app, tx, key, error);
+        }
+        let fresh = merged(reference.clone(), json!({ "allowStale": false }));
+        send(app, tx, key, "pullRequests.detail", fresh, move |app, tx, key, result| {
+            write_tasks(app, tx, key, reference, base, result);
+        });
+    });
+}
+
+fn write_tasks(
+    app: &mut App,
+    tx: &mut Tx,
+    key: &Key,
+    reference: Value,
+    base: String,
+    result: Result<Value, RpcError>,
+) {
+    let value = match result {
+        Ok(value) => value,
+        Err(error) => return task_failed(app, tx, key, error),
+    };
+    let Some(pr) = pr_mut(app, key) else { return };
+    let Some(body) = pr.task_draft.clone() else { return };
+    let fresh = serde_json::from_value::<Detail>(value).ok();
+    let unchanged = pr.detail.get().is_some_and(|shown| {
+        shown.body == base
+            && fresh.is_some_and(|d| d.url == shown.url && d.body == base && logic::can_edit(&d))
+    });
+    if pr.reference() != reference || !unchanged {
+        pr.task_draft = None;
+        let message = t(app, "The description changed. Review it and try again.", &[]);
+        toast(app, tx, Toast::error(message));
+        state::load_detail(app, tx, key);
+        return;
+    }
+    if body == base {
+        pr.task_draft = None;
+        return;
+    }
+    let payload = merged(reference, json!({ "body": body }));
+    send(app, tx, key, "pullRequests.update", payload, move |app, tx, key, result| {
+        if let Err(error) = result {
+            return task_failed(app, tx, key, error);
+        }
+        edit_detail(app, key, |detail| {
+            if detail.body == base {
+                detail.body.clone_from(&body);
+            }
+        });
+        let Some(pr) = pr_mut(app, key) else { return };
+        if pr.task_draft.as_ref() == Some(&body) {
+            pr.task_draft = None;
+        } else if pr.task_draft.is_some() {
+            save_tasks(app, tx, key, body);
+        }
+    });
+}
+
+#[test]
+fn a_second_click_edits_the_pending_description() {
+    let mut app = App::default();
+    state::register(&mut app);
+    let key = Key::new(&"home".into(), "https://github.com/acme/atlas/pull/482");
+    let detail = json!({
+        "body": "- [ ] one\n- [ ] two",
+        "capabilities": { "edit": { "changeRequest": true } },
+        "viewerPermissions": { "editChangeRequest": true }
+    });
+    state::seed(&mut app, &key, detail, json!({}), Value::Null, json!({}));
+    let first = "- [x] one\n- [ ] two";
+    pr_mut(&mut app, &key).unwrap().task_draft = Some(first.into());
+    toggle_task(&mut app, &mut Tx::default(), &key, first, first.rfind('[').unwrap(), true);
+    assert_eq!(pr(&app, &key).unwrap().task_draft.as_deref(), Some("- [x] one\n- [x] two"));
+}
+
+fn task_failed(app: &mut App, tx: &mut Tx, key: &Key, error: RpcError) {
+    if let Some(pr) = pr_mut(app, key) {
+        pr.task_draft = None;
+    }
+    say_failed(app, tx, "Could not save the description", REFUSED, &error);
 }
 
 fn task_body(shown: &str, offset: usize, checked: bool) -> Option<String> {
