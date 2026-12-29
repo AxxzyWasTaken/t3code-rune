@@ -466,7 +466,11 @@ pub fn transcript(
     let thread = thread.clone();
     let window = app.window().cloned();
     std::thread::spawn(move || {
-        let request = ureq::get(&url).header("x-t3-orchestration-protocol", "2");
+        let request = ureq::get(&url)
+            .config()
+            .timeout_global(Some(Duration::from_secs(60)))
+            .build()
+            .header("x-t3-orchestration-protocol", "2");
         let request = headers.into_iter().fold(request, |it, (name, value)| it.header(name, value));
         let answer = request
             .call()

@@ -25,6 +25,7 @@ pub(crate) fn open(app: &mut App, tx: &mut Tx, thread: &ThreadRef, queued: t3_qu
     let mut edit = Draft::new(&queued.prompt, records, composer.rich);
     let original = edit.prompt();
     let own = composer.draft_mut(thread);
+    own.pending_threads.clear();
     edit.edit.focused = own.edit.focused;
     let own = std::mem::replace(own, edit);
     let files = queued.attachments.len();

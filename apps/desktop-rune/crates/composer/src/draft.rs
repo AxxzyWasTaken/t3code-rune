@@ -11,6 +11,8 @@ use t3_requests::pasted::Keys;
 
 pub(crate) struct Draft {
     pub edit: TextEdit,
+    /// A peer lookup or transcript download belongs to this draft only.
+    pub pending_threads: std::collections::HashSet<t3_store::Id>,
     /// Records of the context chips in the text.
     pub contexts: Vec<Value>,
     /// Why the last message did not go.
@@ -32,6 +34,7 @@ impl Draft {
         Self {
             edit: editor(markdown::parse(prompt, rich), rich),
             contexts,
+            pending_threads: Default::default(),
             error: None,
             background_refusal: false,
             fresh: false,
