@@ -106,6 +106,13 @@ define_class!(
             decide.call((policy,));
         }
 
+        #[unsafe(method(webView:didFinishNavigation:))]
+        fn finished(&self, _: &WKWebView, _: Option<&WKNavigation>) {
+            if !self.ivars().shared.framed {
+                self.ivars().shared.tell(Event::Loaded);
+            }
+        }
+
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
         fn did_fail_to_start(&self, _: &WKWebView, _: Option<&WKNavigation>, error: &NSError) {
             self.failed(error);

@@ -9,6 +9,8 @@ mod host;
 mod input;
 mod pick;
 mod popup;
+mod proxy;
+pub use proxy::{client_pid, owns};
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
@@ -97,6 +99,7 @@ struct Home {
     window: HWND,
     profile: Option<String>,
     private: bool,
+    proxy: Option<crate::Proxy>,
 }
 
 /// What the page's callbacks share with it.
@@ -352,6 +355,10 @@ impl Page {
             Content::Framed(_) => (Some(name_for_one()), true),
             Content::Browser(browser) => profile_name(&browser.profile),
         };
+        let proxy = match &content {
+            Content::Browser(browser) => browser.proxy.clone(),
+            Content::Framed(_) => None,
+        };
         let shared = Rc::new_cyclic(|shared| {
             let framed = match &content {
                 Content::Framed(framed) => {
@@ -361,7 +368,12 @@ impl Page {
                 Content::Browser(_) => None,
             };
             let blur = Rc::new(move || handle.update(|_: &mut App, tx| tx.blur()));
-            Shared::new(slot.clone(), Home { window, profile, private }, blur, framed)
+            Shared::new(
+                slot.clone(),
+                Home { window, profile, private: private || proxy.is_some(), proxy },
+                blur,
+                framed,
+            )
         });
         shared.listen(emit);
         if is_framed && shared.framed.is_none() {
@@ -646,32 +658,49 @@ fn start_com() {
     STARTED.with(|()| {});
 }
 
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Partition {
+    Local,
+    Framed,
+    Remote(crate::Proxy),
+}
+
+pub fn forget_proxy(proxy: &crate::Proxy) {
+    RUNNING.with_borrow_mut(|running| {
+        running.remove(&Partition::Remote(proxy.clone()));
+    });
+}
+
 thread_local! {
     /// The browser's own pages and the framed ones run in browsers apart, since the rules are for a
     /// whole browser.
-    static RUNNING: RefCell<[Option<ICoreWebView2Environment>; 2]> = RefCell::default();
+    static RUNNING: RefCell<std::collections::HashMap<Partition, ICoreWebView2Environment>> = RefCell::default();
 }
 
 /// Its browser has ended, so the next web view gets another.
 fn forget_environment(ended: &ICoreWebView2Environment) {
     RUNNING.with_borrow_mut(|running| {
-        for kept in running {
-            kept.take_if(|kept| *kept == *ended);
-        }
+        running.retain(|_, kept| *kept != *ended);
     });
 }
 
-fn environment(framed: bool, then: impl FnOnce(Result<ICoreWebView2Environment>) + 'static) {
-    let which = usize::from(framed);
-    if let Some(running) = RUNNING.with_borrow(|running| running[which].clone()) {
+fn environment(which: Partition, then: impl FnOnce(Result<ICoreWebView2Environment>) + 'static) {
+    if let Some(running) = RUNNING.with_borrow(|running| running.get(&which).cloned()) {
         return then(Ok(running));
     }
-    let arguments = framed.then(browser_arguments);
+    let arguments = match &which {
+        Partition::Local => None,
+        Partition::Framed => Some(browser_arguments()),
+        Partition::Remote(proxy) => Some(Some(crate::framed::relay_arguments(proxy.port))),
+    };
     if arguments == Some(None) {
         return then(Err(E_FAIL.into()));
     }
-    let folder: PathBuf =
-        t3_prefs::state_dir().join(if framed { "web-view-frames" } else { "web-view" });
+    let folder: PathBuf = t3_prefs::state_dir().join(match &which {
+        Partition::Local => "web-view".to_owned(),
+        Partition::Framed => "web-view-frames".to_owned(),
+        Partition::Remote(proxy) => format!("web-view-remote-{}", hashed(&proxy.environment)),
+    });
     let options = CoreWebView2EnvironmentOptions::default();
     // SAFETY: nobody else has the options yet.
     unsafe {
@@ -696,7 +725,9 @@ fn environment(framed: bool, then: impl FnOnce(Result<ICoreWebView2Environment>)
         CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |result, it| {
             let made = result.and_then(|()| it.ok_or_else(|| E_FAIL.into()));
             if let Ok(made) = &made {
-                RUNNING.with_borrow_mut(|running| running[which] = Some(made.clone()));
+                RUNNING.with_borrow_mut(|running| {
+                    running.insert(which.clone(), made.clone());
+                });
             }
             answer(made);
             Ok(())
@@ -712,7 +743,12 @@ fn environment(framed: bool, then: impl FnOnce(Result<ICoreWebView2Environment>)
 }
 
 fn make(framed: bool, home: Home, then: impl FnOnce(Result<View>) + 'static) {
-    environment(framed, move |environment| match environment {
+    let partition = match &home.proxy {
+        Some(proxy) => Partition::Remote(proxy.clone()),
+        None if framed => Partition::Framed,
+        None => Partition::Local,
+    };
+    environment(partition, move |environment| match environment {
         Ok(environment) => make_in(environment, home, then),
         Err(error) => then(Err(error)),
     });
@@ -834,7 +870,7 @@ pub fn clear_profile(profile: &Profile, remove: bool, done: impl Fn(bool) + 'sta
     let (name, private) = profile_name(profile);
     let remove = remove && name.is_some() && !private;
     // Only a web view leads to its profile, so this makes one that never shows.
-    make(false, Home { window: HWND_MESSAGE, profile: name, private }, move |view| {
+    make(false, Home { window: HWND_MESSAGE, profile: name, private, proxy: None }, move |view| {
         let found = view.and_then(|view| {
             let profile = unsafe { view.web.cast::<ICoreWebView2_13>()?.Profile()? };
             Ok((view, profile))

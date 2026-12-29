@@ -20,6 +20,8 @@ mod live;
 mod mac;
 #[cfg(not(any(target_os = "macos", windows)))]
 mod pretend;
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+mod relay;
 mod rules;
 mod shortcuts;
 #[cfg(windows)]
@@ -45,6 +47,7 @@ pub use mac::clear_profile;
 use pretend as system;
 #[cfg(not(any(target_os = "macos", windows)))]
 pub use pretend::{pretend, pretend_popup};
+pub use relay::{Proxy, proxy_handshake, proxy_supported};
 pub use shortcuts::app_shortcuts;
 #[cfg(windows)]
 use win as system;
@@ -103,8 +106,9 @@ pub struct Permissions {
 }
 
 /// A page the person browses to themselves.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Browser {
+    pub proxy: Option<Proxy>,
     pub url: String,
     pub profile: Profile,
 }
@@ -151,7 +155,7 @@ pub enum Event {
     Message(String),
     /// A trusted context click in a document. The window supplies the pointer position.
     Selection(String, (f32, f32)),
-    /// The framed page finished loading.
+    /// The page finished loading.
     Loaded,
     /// A tool app's document is no longer the one that was loaded.
     Gone(Gone),

@@ -1,7 +1,8 @@
-//! Tabs the person opens on this computer's own server, where the app can show the page itself in
-//! the system's web view. The server and its agents never hear of them.
+//! Tabs in the system web view. For a thread on another machine only that machine's
+//! browser partition can reach its localhost through the preview tunnel.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 use rune::{El, TextEdit, Tx, el, row};
 use serde_json::Value;
@@ -26,6 +27,7 @@ const FIND: &str = "browser-find";
 pub struct WebTabs {
     live: Live,
     views: HashMap<TabId, View>,
+    proxies: HashMap<EnvironmentId, (t3_port_forward::BrowserProxy, t3_web_view::Proxy)>,
     shown: Option<TabId>,
     /// The window the panel is in. A web view is part of the window it was made in.
     window: Option<WindowKey>,
@@ -39,11 +41,21 @@ struct View {
     window: Option<WindowKey>,
     /// What it said last. After a page that did not open, this is the one before it.
     last: State,
+    /// Only close the server tab after this page actually loads.
+    moving: Option<Session>,
+    opening: Option<Instant>,
 }
 
 impl View {
     fn new(page: WebView, window: Option<WindowKey>) -> Self {
-        Self { page, window, screenshots: HashSet::new(), last: State::default() }
+        Self {
+            page,
+            window,
+            screenshots: HashSet::new(),
+            last: State::default(),
+            moving: None,
+            opening: None,
+        }
     }
 }
 
@@ -64,6 +76,7 @@ impl Default for WebTabs {
         Self {
             live: Live::new(MOST_RUNNING),
             views: HashMap::new(),
+            proxies: HashMap::new(),
             shown: None,
             window: None,
             find: Find::default(),
@@ -72,14 +85,93 @@ impl Default for WebTabs {
     }
 }
 
-/// Whether a page can open here: its `localhost` is then the one the thread's work runs on.
+fn primary(app: &App, environment: &str) -> bool {
+    let own = t3_backend::connection(app, t3_backend::LOCAL);
+    own.is_some_and(|own| own.environment.as_deref() == Some(environment))
+        || (environment == t3_backend::LOCAL
+            && browser(app).web.own_for_scenes.as_deref() == Some(environment))
+}
+
+fn local(app: &App, environment: &str) -> bool {
+    browser(app).web.own_for_scenes.as_deref() == Some(environment) || primary(app, environment)
+}
+
+pub fn can_move(app: &App, environment: &str) -> bool {
+    !primary(app, environment) && usable(app, environment)
+}
+
+fn remote(app: &App, environment: &str) -> bool {
+    t3_web_view::proxy_supported() && t3_port_forward::can_forward(app, environment)
+}
+
 pub fn usable(app: &App, environment: &str) -> bool {
-    let is_own = || {
-        let own = t3_backend::connection(app, t3_backend::LOCAL);
-        own.is_some_and(|own| own.environment.as_deref() == Some(environment))
+    t3_web_view::supported() && (local(app, environment) || remote(app, environment))
+}
+
+/// Each environment gets its own listener. Nothing in the system proxy settings changes.
+fn proxy(app: &mut App, environment: &EnvironmentId) -> Option<t3_web_view::Proxy> {
+    if !remote(app, environment) {
+        return None;
+    }
+    if let Some((_, proxy)) = browser(app).web.proxies.get(environment) {
+        return Some(proxy.clone());
+    }
+    let password = t3_backend::random_hex::<24>();
+    let handshake = t3_web_view::proxy_handshake(app, password.clone());
+    let listener = t3_port_forward::browser_proxy(app, environment, handshake)?;
+    let proxy =
+        t3_web_view::Proxy { port: listener.port(), password, environment: environment.clone() };
+    browser_mut(app).web.proxies.insert(environment.clone(), (listener, proxy.clone()));
+    Some(proxy)
+}
+
+pub fn routes_changed(app: &mut App, tx: &mut Tx) {
+    let unavailable: Vec<_> =
+        browser(app).web.proxies.keys().filter(|id| !remote(app, id)).cloned().collect();
+    for id in unavailable {
+        let state = browser_mut(app);
+        // Close the sockets as soon as access is lost. A retained tab can open again later.
+        if let Some((_, proxy)) = state.web.proxies.remove(&id) {
+            proxy.forget();
+        }
+        for (thread, entry) in &state.threads {
+            if thread.environment == id {
+                for tab in entry.tabs.visible().filter(|tab| tab.is_own()) {
+                    state.web.live.end(&tab.tab_id);
+                    state.web.views.remove(&tab.tab_id);
+                }
+            }
+        }
+    }
+    if browser(app).tab().is_some_and(Session::is_own) {
+        state::sync(app, tx);
+    }
+}
+
+/// Keep the source if the destination cannot load, or the source moves in the meantime.
+pub fn move_here(app: &mut App, tx: &mut Tx) {
+    let Some((thread, source)) = browser(app).shown.clone().zip(browser(app).tab().cloned()) else {
+        return;
     };
-    let for_scene = browser(app).web.own_for_scenes.as_deref() == Some(environment);
-    t3_web_view::supported() && (for_scene || is_own())
+    let Some(url) = source.url().and_then(|url| crate::address::normalize(url).ok()) else {
+        return;
+    };
+    if !source.on_server() || !can_move(app, &thread.environment) {
+        return;
+    }
+    let tab = t3_store::new_id();
+    let like = Session {
+        profile_id: source.profile_id.clone(),
+        viewport: source.viewport.clone(),
+        color_scheme: source.color_scheme.clone(),
+        zoom_factor: source.zoom_factor,
+        ..Session::default()
+    };
+    add(app, &thread, tab.clone(), &url, Some(like));
+    state::sync(app, tx);
+    if let Some(view) = browser_mut(app).web.views.get_mut(&tab) {
+        view.moving = Some(source);
+    }
 }
 
 /// Opens a new tab, which takes after the one a page opened it from.
@@ -131,9 +223,22 @@ fn add(app: &mut App, thread: &ThreadRef, tab: TabId, url: &str, opener: Option<
 
 /// Forgets the page of a closed tab.
 pub fn end(app: &mut App, tab: &str) {
-    let web = &mut browser_mut(app).web;
-    web.live.end(tab);
-    web.views.remove(tab);
+    let state = browser_mut(app);
+    state.web.live.end(tab);
+    state.web.views.remove(tab);
+    release_unused(state);
+}
+
+fn release_unused(state: &mut state::Browser) {
+    state.web.proxies.retain(|environment, (_, proxy)| {
+        let used = state.threads.iter().any(|(thread, entry)| {
+            &thread.environment == environment && entry.tabs.visible().any(Session::is_own)
+        });
+        if !used {
+            proxy.forget();
+        }
+        used
+    });
 }
 
 /// The panel came on screen in the window whose turn it is.
@@ -203,12 +308,46 @@ pub fn settle(app: &mut App) {
     if browser(app).web.views.get(&tab).is_some_and(|view| view.window == window) {
         return;
     }
-    let content = Content::Browser(t3_web_view::Browser { url, profile });
+    let proxy = if local(app, &thread.environment) {
+        None
+    } else {
+        // Failure must never silently send the page to this computer's localhost.
+        let Some(proxy) = proxy(app, &thread.environment) else { return };
+        Some(proxy)
+    };
+    let remote = proxy.is_some();
+    let content = Content::Browser(t3_web_view::Browser { url, profile, proxy });
     let hears = hears(&thread, &tab);
     let page = app.within(window.as_ref(), |app| WebView::new(app, content, hears));
     if let Some(page) = page {
-        browser_mut(app).web.views.insert(tab, View::new(page, window));
+        let mut view = View::new(page, window);
+        if remote {
+            let started = Instant::now();
+            view.opening = Some(started);
+            let id = tab.clone();
+            t3_ui::after(app, state::MOVE_TIMEOUT, move |app, tx| {
+                expire(app, tx, &thread, &id, started);
+            });
+        }
+        browser_mut(app).web.views.insert(tab, view);
     }
+}
+
+fn expire(app: &mut App, tx: &mut Tx, thread: &ThreadRef, tab: &TabId, started: Instant) {
+    let state = browser_mut(app);
+    let Some(view) = state.web.views.get(tab) else { return };
+    if view.opening != Some(started) {
+        return;
+    }
+    let url = state
+        .threads
+        .get(thread)
+        .and_then(|entry| entry.tabs.get(tab))
+        .and_then(Session::url)
+        .unwrap_or_default()
+        .to_owned();
+    view.page.stop();
+    hear(app, tx, thread, tab, Event::Failed { url, message: "The request timed out.".into() });
 }
 
 fn profile(app: &App, id: Option<&str>) -> Profile {
@@ -250,6 +389,7 @@ fn close_profile(browser: &mut state::Browser, id: &str) {
             browser.web.views.remove(&tab);
         }
     }
+    release_unused(browser);
 }
 
 fn hear(app: &mut App, tx: &mut Tx, thread: &ThreadRef, tab: &TabId, event: Event) {
@@ -274,12 +414,28 @@ fn hear(app: &mut App, tx: &mut Tx, thread: &ThreadRef, tab: &TabId, event: Even
             }
             state::sync(app, tx);
         }
+        Event::Loaded => {
+            view.opening = None;
+            // On Windows a failed navigation can report loading=false before the error.
+            if let Some(source) = view.moving.take()
+                && state::browser(app).shown.as_ref() == Some(thread)
+                && state::browser(app).tab().is_some_and(|active| active.tab_id == *tab)
+                && state::browser(app).thread().and_then(|entry| entry.tabs.get(&source.tab_id))
+                    == Some(&source)
+            {
+                state::close(app, tx, &source.tab_id);
+            }
+        }
         Event::Failed { url, message } => {
+            view.opening = None;
+            view.moving = None;
             session.nav_status = failure(url, message);
             settle_history(session, &view.last);
             state::sync(app, tx);
         }
         Event::Crashed => {
+            view.opening = None;
+            view.moving = None;
             session.nav_status = failure(view.last.url.clone(), "The page stopped working".into());
             state::sync(app, tx);
         }
@@ -353,7 +509,6 @@ fn hear(app: &mut App, tx: &mut Tx, thread: &ThreadRef, tab: &TabId, event: Even
         }
         Event::Selection(..)
         | Event::Message(_)
-        | Event::Loaded
         | Event::Gone(_)
         | Event::Escape
         | Event::Hovered(_) => tx.live_only(),
@@ -464,6 +619,12 @@ pub fn go_through_history(app: &mut App, tx: &mut Tx, delta: i32) {
 }
 
 pub fn go(app: &mut App, url: &str) {
+    // Navigating elsewhere during a move does not complete the original transfer.
+    let web = &mut browser_mut(app).web;
+    if let Some(view) = web.shown.as_ref().and_then(|id| web.views.get_mut(id)) {
+        view.moving = None;
+        view.opening = None;
+    }
     if let Some(page) = shown(app) {
         page.open(url);
         page.focus();
@@ -577,6 +738,53 @@ mod tests {
 
     #[cfg(not(any(target_os = "macos", windows)))]
     #[test]
+    fn moving_needs_a_route_and_a_failed_load_keeps_the_source() {
+        let mut app = App::default();
+        let host =
+            rune::App::new(rune::AppSpec::new("test", (320.0, 240.0), App::default, |_, _| el()));
+        app.handle = Some(host.handle());
+        app.insert(state::Browser::default());
+        t3_web_view::pretend();
+        let thread = ThreadRef { environment: "elsewhere".into(), thread: "one".into() };
+        let url = "http://localhost:3000/start";
+        let server = Session {
+            tab_id: "server-tab".into(),
+            runtime: Some("server".into()),
+            nav_status: Nav::Success { url: url.into(), title: "Shop".into() },
+            zoom_factor: Some(1.25),
+            ..Session::default()
+        };
+        let state = browser_mut(&mut app);
+        state.shown = Some(thread.clone());
+        let tabs = &mut state.threads.entry(thread.clone()).or_default().tabs;
+        tabs.answered(&serde_json::json!(server), true);
+        let mut tx = Tx::default();
+        move_here(&mut app, &mut tx);
+        assert_eq!(browser(&app).tab(), Some(&server));
+        assert!(shown(&app).is_none());
+
+        crate::scene::own(&mut app, thread.environment.clone());
+        move_here(&mut app, &mut tx);
+        let destination = browser(&app).tab().unwrap();
+        assert!(destination.is_own());
+        assert_eq!(destination.zoom_factor, server.zoom_factor);
+        assert_eq!(shown(&app).unwrap().asked(), [format!("open {url}")]);
+        let id = destination.tab_id.clone();
+        let started = Instant::now();
+        browser_mut(&mut app).web.views.get_mut(&id).unwrap().opening = Some(started);
+        expire(&mut app, &mut tx, &thread, &id, started - std::time::Duration::from_secs(1));
+        assert!(browser(&app).web.views[&id].moving.is_some());
+        expire(&mut app, &mut tx, &thread, &id, started);
+        assert!(matches!(&browser(&app).tab().unwrap().nav_status,
+            Nav::LoadFailed { description, .. } if description == "The request timed out"));
+        hear(&mut app, &mut tx, &thread, &id, Event::Loaded);
+        let state = browser(&app);
+        assert!(state.web.views[&id].moving.is_none());
+        assert!(state.thread().unwrap().tabs.visible().any(|tab| tab == &server));
+    }
+
+    #[cfg(not(any(target_os = "macos", windows)))]
+    #[test]
     fn a_late_picture_cannot_fill_a_new_annotation_or_follow_a_thread_switch() {
         let mut app = App::default();
         let host =
@@ -585,6 +793,7 @@ mod tests {
         app.insert(state::Browser::default());
         t3_web_view::pretend();
         let thread = ThreadRef { environment: "local".into(), thread: "one".into() };
+        crate::scene::own(&mut app, thread.environment.clone());
         let tab: TabId = "page".into();
         let browser = browser_mut(&mut app);
         browser.shown = Some(thread.clone());
@@ -623,6 +832,7 @@ mod tests {
         app.insert(state::Browser::default());
         t3_web_view::pretend();
         let thread = ThreadRef { environment: "local".into(), thread: "one".into() };
+        crate::scene::own(&mut app, thread.environment.clone());
         let (page, mut tx): (TabId, _) = ("page".into(), Tx::default());
         browser_mut(&mut app).shown = Some(thread.clone());
         let own = |tab: &TabId, profile: &str| Session {
