@@ -26,6 +26,9 @@ pub use link::{dialog as link_dialog, open as open_link_dialog};
 pub use view::{check_rows, layer_mark};
 pub use wire::{Check, Layer, Stack};
 
+/// The workflows page supplies this section to both pull request and issue details.
+pub struct WorkflowRuns(pub fn(&App, serde_json::Value) -> Option<El>);
+
 /// Emitted on the pull requests page when another part of a stack is chosen there. Beside a
 /// thread the right panel opens it instead.
 pub struct ShowPullRequest {

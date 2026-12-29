@@ -1,5 +1,6 @@
 //! The workflows, automations and tasks pages.
 
+mod about;
 mod automation;
 mod automations;
 mod board;
@@ -42,6 +43,7 @@ pub use schedule::{Schedule, relative_run};
 pub use workflows::{open as open_run, run_title};
 
 pub fn register(app: &mut App) {
+    about::register(app);
     automation::register(app);
     workflows::register(app);
     tasks::register(app);

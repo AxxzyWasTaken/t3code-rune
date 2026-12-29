@@ -231,7 +231,7 @@ fn runs(app: &App, cx: &mut Cx<App>) -> El {
     let empty = server.runs.as_ref().is_some_and(|runs| {
         runs.runs.is_empty() && runs.workflows.is_empty() && list.answered() == 0
     });
-    if empty {
+    if empty && list.other_run.is_none() {
         let id = server.id.clone();
         let files = Button::new(t_in(app, "workflow definition files", "Definitions", &[]))
             .key("make")
@@ -276,6 +276,9 @@ fn detail(app: &App, cx: &mut Cx<App>, narrow: bool, width: f32) -> El {
     let list = state(app);
     let pane = col().key("workflow-detail").grow(1.0).w(0.0).h_full().min_h(0.0);
     let Some(row) = list.row() else {
+        if list.other_run.is_some() {
+            return pane.child(feed::layer(app, cx, list, narrow, width));
+        }
         return if list.queue && list.runs().is_some() {
             pane.child(clear(app, list))
         } else {
