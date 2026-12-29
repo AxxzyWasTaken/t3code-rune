@@ -130,7 +130,7 @@ fn unwrap_dpapi_key(wrapped: &[u8]) -> Result<[u8; 32], ImportError> {
             .map_err(|_| ImportError::ReadFailed)?;
         let plain = std::slice::from_raw_parts(output.pbData, output.cbData as usize);
         let key: Result<[u8; 32], _> = plain.try_into();
-        let _ = LocalFree(HLOCAL(output.pbData.cast()));
+        let _ = LocalFree(Some(HLOCAL(output.pbData.cast())));
         key.map_err(|_| ImportError::ReadFailed)
     }
 }
