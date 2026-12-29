@@ -328,12 +328,22 @@ fn more(app: &App, tab: Option<&Session>, driven: bool) -> El {
             };
             item.on_select(move |app, _| state::zoom(app, step))
         };
+        let picture = if crate::picture::showing(app) {
+            "Close separate preview window"
+        } else {
+            "Open separate preview window"
+        };
         let percent = (tab.zoom_factor.unwrap_or(1.0) * 100.0).round();
         let menu = menu
             .item(
                 MenuItem::new(t(app, "Hard reload", &[]))
                     .disabled(!driven)
                     .on_select(|app, _| reload(app, true)),
+            )
+            .item(
+                MenuItem::new(t(app, picture, &[]))
+                    .disabled(!capture::can_capture(app) && !crate::picture::showing(app))
+                    .on_select(crate::picture::toggle),
             )
             .item(MenuItem::new(t(app, device, &[])).on_select(toolbar::toggle))
             .item(MenuItem::new(t(app, "Appearance", &[])).submenu(|menu| menu.items(appearance)))

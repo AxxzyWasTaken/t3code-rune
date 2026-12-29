@@ -34,6 +34,7 @@ pub struct Browser {
     server_follow: Option<Subscription>,
     pub live: Option<Live>,
     pub web: WebTabs,
+    pub picture: Option<crate::picture::Picture>,
     pub address: TextEdit,
     pub device: DeviceFields,
     pub annotation: Option<Annotation>,
@@ -154,6 +155,7 @@ pub fn follow(app: &mut App, environment: &EnvironmentId) {
 
 pub fn unfollow(app: &mut App, environment: &EnvironmentId) {
     let browser = browser_mut(app);
+    crate::picture::disconnected(browser, environment);
     browser.follows.remove(environment);
     if browser.shown.as_ref().is_some_and(|thread| thread.environment == *environment) {
         browser.server_follow = None;
@@ -368,6 +370,7 @@ fn configured_urls(app: &App, thread: &ThreadRef) -> Vec<String> {
 /// Brings the connection and the address bar in line with the tab that should be on screen.
 pub fn sync(app: &mut App, tx: &mut Tx) {
     float::settle(browser_mut(app));
+    crate::picture::settle(browser_mut(app));
     let wanted = browser(app)
         .shown
         .clone()

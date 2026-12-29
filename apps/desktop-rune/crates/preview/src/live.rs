@@ -27,7 +27,7 @@ pub struct Live {
     id: u64,
     pub thread: ThreadRef,
     pub tab: TabId,
-    target: Target,
+    pub target: Target,
     stream: Option<Stream>,
     pub painter: Option<Painter>,
     pub drawn: bool,
@@ -80,6 +80,7 @@ pub fn open(app: &mut App, tx: &mut Tx, thread: ThreadRef, tab: TabId) {
         let stream = Stream::open(
             target.clone(),
             cap,
+            true,
             move |event| {
                 handle.update(move |app: &mut App, tx: &mut Tx| hear(app, tx, id, event));
             },
