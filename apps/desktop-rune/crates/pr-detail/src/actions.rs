@@ -6,7 +6,6 @@ use std::time::Duration;
 use rune::{TextEdit, Tx};
 use serde_json::{Value, json};
 use t3_core::{App, RpcError};
-use t3_pr_code::suggest::Editing;
 use t3_prefs::{server, t};
 use t3_ui::{Toast, toast};
 
@@ -307,7 +306,7 @@ pub fn save_title(app: &mut App, tx: &mut Tx, key: &Key) {
 
 pub fn edit_body(app: &mut App, tx: &mut Tx, key: &Key) {
     let Some(pr) = pr_mut(app, key) else { return };
-    pr.body = pr.detail.get().map(|detail| Editing::new(detail.body.clone()));
+    pr.body = pr.detail.get().map(|detail| t3_pr_code::suggest::Editing::new(detail.body.clone()));
     tx.animated();
     tx.focus("pr-body-field", false);
 }
@@ -335,7 +334,8 @@ const REFUSED: &str = "The host refused it. Check that you have write access to 
 
 pub fn edit_comment_text(app: &mut App, tx: &mut Tx, key: &Key, comment: &Comment) {
     if let Some(pr) = pr_mut(app, key) {
-        pr.comment = Some((comment.id.clone(), Editing::new(comment.body.clone())));
+        pr.comment =
+            Some((comment.id.clone(), t3_pr_code::suggest::Editing::new(comment.body.clone())));
         tx.animated();
         tx.focus(format!("comment-{}-field", comment.id), false);
     }
