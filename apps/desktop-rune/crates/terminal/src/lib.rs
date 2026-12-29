@@ -54,16 +54,38 @@ pub fn new_in_panel(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     actions::new(app, tx, &state::Place::panel(thread));
 }
 
-/// Stops a discarded draft's shells after the person has confirmed the discard.
-pub fn close_sessions(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
-    if app.try_get::<state::Terminals>().is_none() {
+/// The server closes the whole draft under its thread lock, including hidden terminals.
+/// Keep it recoverable until the server confirms the close.
+pub fn close_sessions(
+    app: &mut App,
+    thread: &ThreadRef,
+    done: impl FnOnce(&mut App, &mut Tx) + Send + 'static,
+) {
+    let mut keys = Vec::new();
+    for place in [state::Place::drawer(thread), state::Place::panel(thread)] {
+        keys.extend(state::layout(app, &place).ids().map(|id| state::key(&place, id)));
+    }
+    if keys.iter().any(|key| state::is_closing(app, key)) {
         return;
     }
-    for place in [state::Place::drawer(thread), state::Place::panel(thread)] {
-        for id in state::layout(app, &place).ids() {
-            actions::close(app, tx, &state::key(&place, id));
-        }
+    for key in &keys {
+        state::closing(app, key);
     }
+    let payload = serde_json::json!({ "threadId": thread.thread, "deleteHistory": true });
+    app.call(&thread.environment, "terminal.close", payload, move |app, tx, reply| {
+        for key in &keys {
+            state::closed(app, key, reply.is_ok());
+        }
+        if let Err(error) = reply {
+            let title = t3_prefs::t(app, "Could not close terminals", &[]);
+            t3_ui::toast(app, tx, t3_ui::Toast::error(title).description(error.to_string()));
+            return;
+        }
+        for key in keys {
+            actions::forget(app, &key);
+        }
+        done(app, tx);
+    });
 }
 
 /// Whether the thread on screen has its drawer open.

@@ -262,6 +262,37 @@ mod tests {
     }
 
     #[test]
+    fn moving_a_draft_leaves_its_previous_repository_and_base_behind() {
+        let mut app = App::default();
+        t3_store::register(&mut app);
+        t3_branch::register(&mut app);
+        crate::register(&mut app);
+        let fixtures = t3_store::fixtures::fill(&mut app);
+        let thread = ThreadRef { thread: "draft".into(), ..fixtures.long };
+        let tx = &mut rune::Tx::default();
+        t3_branch::begin_draft(&mut app, tx, &thread, "harbor".into());
+        let panel = app.get_mut::<Diffs>().panel_mut(&thread);
+        panel.repository = Some("docs".into());
+        panel.repositories.push(Repository {
+            path: "docs".into(),
+            name: "docs".into(),
+            cwd: "/home/dev/harbor-docs".into(),
+        });
+        panel.base = Some("docs-main".into());
+        assert!(t3_branch::move_draft(
+            &mut app,
+            tx,
+            &thread,
+            &thread.environment,
+            &fixtures.project
+        ));
+        let moved = target(&app, &thread);
+        assert!(
+            matches!(moved.query, Ok(Query::Git { cwd, base: None, .. }) if cwd == "/home/dev/atlas")
+        );
+    }
+
+    #[test]
     fn a_vanished_turn_gives_way_to_what_exists() {
         let turn = |run: &str, count| Turn { run: run.into(), count, at: 0 };
         let gone = || Some(Scope::Turn("gone".into()));

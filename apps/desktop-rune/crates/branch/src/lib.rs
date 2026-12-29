@@ -32,8 +32,8 @@ use t3_store::{Id, ShellChanged};
 pub use draft::{
     Balancing, Draft, DraftMoved, Machine, Mode, PullRequestCheckout, balance_draft,
     balanced_machines, begin_draft, draft, end_draft, is_finding_base, is_same_repository,
-    keep_machine_while, launches, move_draft, move_draft_to_clone, show_balancing, start_beside,
-    start_like, workspace,
+    keep_machine_while, keep_project_while, launches, move_draft, move_draft_to_clone,
+    show_balancing, start_beside, start_like, workspace,
 };
 pub use place::{machines_to_add, project_folder};
 pub use pull_request::open_pull_request_checkout;
@@ -54,6 +54,7 @@ pub(crate) struct Branches {
     /// Drafts whose base branch is being looked for on the machine they moved to.
     pub carrying: HashSet<ThreadRef>,
     pub balancing: HashMap<ThreadRef, Balancing>,
+    pub keeps_project: Option<fn(&App, &ThreadRef) -> bool>,
     pub keeps_machine: Option<fn(&App, &ThreadRef) -> bool>,
     pub picker: picker::Picker,
     /// The thread whose toolbar is drawn. The home page has no thread in its route.

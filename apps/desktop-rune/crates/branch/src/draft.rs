@@ -175,6 +175,11 @@ pub fn keep_machine_while(app: &mut App, reason: fn(&App, &ThreadRef) -> bool) {
     app.get_mut::<Branches>().keeps_machine = Some(reason);
 }
 
+/// A shell already running in one project cannot move to another with its draft.
+pub fn keep_project_while(app: &mut App, reason: fn(&App, &ThreadRef) -> bool) {
+    app.get_mut::<Branches>().keeps_project = Some(reason);
+}
+
 /// Whether both projects are the same repository, on whatever machine.
 pub fn is_same_repository(app: &App, one: (&str, &str), other: (&str, &str)) -> bool {
     let store = app.get::<Store>();
@@ -286,7 +291,9 @@ fn relocate(
     same: bool,
 ) -> bool {
     let Some(before) = draft(app, from).cloned() else { return false };
-    if from.environment != *environment && place::keeps_machine(app, from) {
+    if (from.environment != *environment && place::keeps_machine(app, from))
+        || (before.project != *project && place::keeps_project(app, from))
+    {
         return false;
     }
     let to = ThreadRef { environment: environment.clone(), thread: from.thread.clone() };

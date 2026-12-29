@@ -93,6 +93,11 @@ pub fn count(app: &App, thread: &ThreadRef) -> usize {
     app.get::<Attachments>().items(thread).len()
 }
 
+/// Distinguish a replacement from the original while a draft discard waits for the server.
+pub fn item_keys(app: &App, thread: &ThreadRef) -> Vec<model::Key> {
+    app.get::<Attachments>().items(thread).iter().map(|item| item.key).collect()
+}
+
 /// Why the message cannot go yet, in a few words for the send button. A failed upload does not
 /// count: [`take`] starts it again.
 pub fn block_reason(app: &App, thread: &ThreadRef) -> Option<String> {

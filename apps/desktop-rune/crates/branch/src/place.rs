@@ -197,7 +197,11 @@ pub(crate) fn can_add_to_machine(app: &App, place: &Place) -> bool {
     place.server.is_none() && !machines_to_add(app, place.thread).is_empty()
 }
 
-/// The message names something only its machine has.
+/// A running terminal keeps its draft in this project.
+pub(crate) fn keeps_project(app: &App, thread: &ThreadRef) -> bool {
+    app.get::<Branches>().keeps_project.is_some_and(|reason| reason(app, thread))
+}
+
 pub(crate) fn keeps_machine(app: &App, thread: &ThreadRef) -> bool {
     app.get::<Branches>().keeps_machine.is_some_and(|reason| reason(app, thread))
 }

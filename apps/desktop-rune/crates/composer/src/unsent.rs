@@ -62,9 +62,25 @@ pub fn discard_unsent(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
 }
 
 fn discard(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
-    if crate::is_unsent(app, thread) {
-        t3_terminal::close_sessions(app, tx, thread);
+    if crate::is_unsent(app, thread) && t3_terminal::has_sessions(app, thread) {
+        let owner = thread.clone();
+        let text = crate::text(app, thread);
+        let attachments = t3_attachments::item_keys(app, thread);
+        return t3_terminal::close_sessions(app, thread, move |app, tx| {
+            // The reply can arrive after another edit, a new shell or a successful send.
+            if crate::is_unsent(app, &owner)
+                && !t3_terminal::has_sessions(app, &owner)
+                && crate::text(app, &owner) == text
+                && t3_attachments::item_keys(app, &owner) == attachments
+            {
+                remove(app, tx, &owner);
+            }
+        });
     }
+    remove(app, tx, thread);
+}
+
+fn remove(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     app.get_mut::<Composer>().drafts.remove(thread);
     saved::forget(app, thread);
     t3_attachments::discard(app, tx, thread);

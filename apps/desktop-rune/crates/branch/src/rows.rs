@@ -227,6 +227,7 @@ fn projects(app: &App, place: &Place) -> Vec<Row> {
     }
     groups.sort_by_key(|group| std::cmp::Reverse(group.latest));
     let kept = place::keeps_machine(app, place.thread);
+    let pinned = place::keeps_project(app, place.thread);
     let row = |group: Group| {
         let here = |(environment, _): &&(&EnvironmentId, _)| *environment == place.environment();
         let is_own = |(environment, project): &&(&EnvironmentId, &std::sync::Arc<Project>)| {
@@ -241,7 +242,7 @@ fn projects(app: &App, place: &Place) -> Vec<Row> {
         let row = Row::new(key, project.title.to_string(), lead, act);
         Some(Row {
             selected: own.is_some(),
-            disabled: kept && *environment != place.environment(),
+            disabled: (kept && *environment != place.environment()) || (pinned && own.is_none()),
             ..row
         })
     };
@@ -270,7 +271,8 @@ fn no_project(app: &App, place: &Place) -> Option<Row> {
     let lead = Lead::Icon(Icon::MessageSquareDashed);
     Some(Row {
         selected: place.is_scratch(app),
-        disabled: environment != own && place::keeps_machine(app, place.thread),
+        disabled: (environment != own && place::keeps_machine(app, place.thread))
+            || (!place.is_scratch(app) && place::keeps_project(app, place.thread)),
         ..Row::new("no-project", t(app, "No project", &[]), lead, act)
     })
 }

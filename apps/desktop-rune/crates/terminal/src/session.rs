@@ -240,6 +240,9 @@ pub fn cwd(app: &App, thread: &ThreadRef) -> Option<String> {
 }
 
 pub fn attach(app: &mut App, key: &Key) {
+    if crate::state::is_closing(app, key) {
+        return;
+    }
     let (Some(environment), Some(handle)) =
         (app.environments.get(&key.thread.environment), app.handle.clone())
     else {

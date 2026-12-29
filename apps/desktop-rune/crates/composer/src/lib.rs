@@ -132,6 +132,7 @@ pub fn register(app: &mut App) {
     app.insert_per_window::<EditorMotion>();
     app.fill(Slot::Composer, view::composer);
     t3_branch::keep_machine_while(app, keeps_machine);
+    t3_branch::keep_project_while(app, t3_terminal::has_sessions);
     clones::register(app);
     commands::register(app);
     dictation::register(app);
