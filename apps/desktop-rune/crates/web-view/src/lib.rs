@@ -73,12 +73,26 @@ pub enum Content {
 /// address, open windows, or load anything from this machine or its network.
 #[derive(Clone, Debug)]
 pub struct Framed {
-    /// The signed address of the page's file, with its query and fragment.
+    /// The signed address of the page's file, or about:srcdoc for an offline document.
     pub url: String,
+    pub srcdoc: Option<String>,
     pub title: String,
     pub permissions: Permissions,
     /// Set for a tool app: what its document proves itself with before it is heard.
     pub proof: Option<String>,
+}
+
+impl Framed {
+    /// A file preview has no server URL, scripts, forms or network resources.
+    pub fn document(title: String, html: String) -> Self {
+        Self {
+            url: "about:srcdoc".into(),
+            srcdoc: Some(html),
+            title,
+            permissions: Permissions::default(),
+            proof: None,
+        }
+    }
 }
 
 /// What a tool app says it needs. Everything else is refused without asking.
@@ -369,6 +383,15 @@ iframe{display:block;width:100%;height:100%;border:0;background:transparent}</st
 </head><body></body></html>";
 
 fn shell_script(page: &Framed) -> String {
+    if let Some(html) = &page.srcdoc {
+        // Install the policy before any supplied markup. The frame has an opaque origin,
+        // and this shell does not forward messages or grant permissions.
+        let config = json!({ "title": page.title, "html": html });
+        return format!(
+            "({})({config})",
+            include_str!("document.js").trim_end().trim_end_matches(';')
+        );
+    }
     let allowed = [
         // A tool app asks the app instead.
         (page.proof.is_none(), "fullscreen"),
@@ -398,6 +421,10 @@ pub fn free_download_path(name: &str) -> Option<PathBuf> {
 
 /// `https://host:port/`, the server a page comes from.
 fn origin(url: &str) -> Option<String> {
+    if url == "about:srcdoc" {
+        // The web view needs a base for its own shell. Never borrow the app's origin.
+        return Some("https://preview.invalid/".into());
+    }
     let (scheme, rest) = url.split_once("://")?;
     let host = rest.split(['/', '?', '#']).next().filter(|host| !host.is_empty())?;
     Some(format!("{scheme}://{host}/"))
