@@ -25,7 +25,35 @@ pub fn open(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     t3_ui::open(app, tx, DIALOG);
 }
 
+pub(crate) fn is_linked(
+    thread: &t3_store::Thread,
+    host: &str,
+    repository: &str,
+    number: u64,
+) -> bool {
+    thread.shown_pull_requests().any(|it| {
+        it.number == number
+            && it.host.eq_ignore_ascii_case(host)
+            && it.repository.eq_ignore_ascii_case(repository)
+    })
+}
+
 fn resolve(
+    app: &App,
+    thread: &ThreadRef,
+    value: &str,
+) -> Result<(PullRequestLink, String), String> {
+    let Some(row) = app.get::<Store>().thread(thread) else {
+        return Err(t(app, "This thread is no longer available.", &[]));
+    };
+    let (link, project) = reference(app, thread, value)?;
+    if is_linked(row, &link.host, &link.repository, link.number) {
+        return Err(t(app, "This pull request is already linked to this thread.", &[]));
+    }
+    Ok((link, project))
+}
+
+fn reference(
     app: &App,
     thread: &ThreadRef,
     value: &str,
@@ -91,6 +119,15 @@ fn manual(link: forge::Link, url: String) -> PullRequestLink {
     }
 }
 
+#[test]
+fn the_link_dialog_rejects_a_thread_that_disappeared() {
+    let mut app = App::default();
+    t3_store::register(&mut app);
+    let thread = ThreadRef { environment: "local".into(), thread: "gone".into() };
+    let error = resolve(&app, &thread, "https://github.com/acme/app/pull/3").err().unwrap();
+    assert_eq!(error, "This thread is no longer available.");
+}
+
 fn changed(app: &mut App, _: &mut Tx) {
     let state = app.get_mut::<Linking>();
     state.error = None;
@@ -152,11 +189,9 @@ fn submit(app: &mut App, tx: &mut Tx) {
     });
 }
 
-pub fn dialog(app: &App, thread: &ThreadRef) {
+pub fn dialog(app: &App) {
     let state = app.get::<Linking>();
-    if state.thread.as_ref() != Some(thread) {
-        return;
-    }
+    let Some(thread) = state.thread.as_ref() else { return };
     Dialog::new(DIALOG, t(app, "Link pull request", &[]))
         .description(t(app, "Paste a pull request URL or enter 123 / #123.", &[]))
         .width(440.0)

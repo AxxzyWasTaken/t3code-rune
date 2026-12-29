@@ -359,13 +359,17 @@ pub fn reload(app: &mut App, tx: &mut Tx, key: &Key) {
     }
     load_detail(app, tx, key);
     read(app, tx, key, "pullRequests.stack", json!({}), |pr| &mut pr.stack, |_, _, _| {});
-    read(app, tx, key, "pullRequests.linkedThreads", json!({}), |pr| &mut pr.threads, |_, _, _| {});
+    load_threads(app, tx, key);
     if needs_activity(tab) {
         load_activity(app, tx, key);
     }
     if tab == Tab::Artifacts {
         load_artifacts(app, tx, key);
     }
+}
+
+pub fn load_threads(app: &mut App, tx: &mut Tx, key: &Key) {
+    read(app, tx, key, "pullRequests.linkedThreads", json!({}), |pr| &mut pr.threads, |_, _, _| {});
 }
 
 /// Has the server ask the host again instead of answering from what it remembers.

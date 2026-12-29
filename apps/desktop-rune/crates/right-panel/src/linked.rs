@@ -85,7 +85,6 @@ pub fn panel(app: &App, owner: &ThreadRef) -> El {
     let pulls: Vec<&PullRequestLink> =
         thread.into_iter().flat_map(|thread| thread.shown_pull_requests()).collect();
     let issues: Vec<&IssueLink> = thread.into_iter().flat_map(|thread| &thread.issues).collect();
-    t3_pr_detail::link_dialog(app, owner);
     let thread_ref = owner.clone();
     let add = Button::new(t_in(app, "verb, button", "Link pull request", &[]))
         .key("linked-add")

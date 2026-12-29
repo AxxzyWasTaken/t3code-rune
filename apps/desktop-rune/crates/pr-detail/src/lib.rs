@@ -22,7 +22,7 @@ use t3_core::{App, EnvironmentId};
 use t3_pr_code::{ShowCode, ShowGuide};
 
 use crate::state::{Key, Tab};
-pub use link::{dialog as link_dialog, open as open_link_dialog};
+pub use link::open as open_link_dialog;
 pub use view::{check_rows, layer_mark};
 pub use wire::{Check, Layer, Stack};
 
@@ -55,6 +55,20 @@ pub fn register(app: &mut App) {
     });
     app.on::<ShowGuide>(|app, tx, ShowGuide { environment, url }| {
         state::show_tab(app, tx, &Key::new(environment, url), Tab::Guide);
+    });
+    app.on::<t3_core::intent::LinkPullRequest>(|app, tx, request| {
+        let thread = &request.0;
+        if app.route == t3_core::Route::Thread(thread.clone())
+            && app.environments.contains_key(&thread.environment)
+            && t3_prefs::server::capability(app, &thread.environment, "threadPullRequests")
+            && app.get::<t3_store::Store>().thread(thread).is_some()
+        {
+            link::open(app, tx, thread);
+        }
+    });
+    app.fill(t3_core::Slot::Overlay("link-pull-request"), |app, _| {
+        link::dialog(app);
+        rune::el().absolute(0.0, 0.0)
     });
     app.command("pullRequest.copyNumber", |app, tx| {
         if let Some(key) = state::front(app) {
