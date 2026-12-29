@@ -92,6 +92,18 @@ pub fn draft<'a>(app: &'a App, thread: &ThreadRef) -> Option<&'a Draft> {
     app.try_get::<Branches>()?.drafts.get(thread)
 }
 
+/// Keep a new draft in the requested project folder even when a worktree is the default.
+pub fn start_in_project(app: &mut App, thread: &ThreadRef) {
+    edit(app, thread, |draft| {
+        draft.mode = Mode::Local;
+        draft.branch = None;
+        draft.worktree_path = None;
+        draft.start_from_origin = false;
+        draft.explicit = true;
+        draft.machine = Machine::Picked;
+    });
+}
+
 /// Has a draft start where another thread works: on its branch, in its worktree if it has one.
 pub fn start_beside(app: &mut App, tx: &mut Tx, thread: &ThreadRef, other: &t3_store::Thread) {
     edit(app, thread, |draft| {

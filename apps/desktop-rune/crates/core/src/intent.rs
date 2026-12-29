@@ -16,6 +16,14 @@ pub struct NewTab {
     pub project: Arc<str>,
 }
 
+/// Opens a fresh, unsent message in the project folder on this machine.
+pub struct ProjectDraft {
+    pub environment: EnvironmentId,
+    pub project: Arc<str>,
+    pub context: Vec<(String, String)>,
+    pub prompt: String,
+}
+
 /// Another page is open over the main one, or none is any more.
 pub struct ModalChanged(pub Option<Route>);
 

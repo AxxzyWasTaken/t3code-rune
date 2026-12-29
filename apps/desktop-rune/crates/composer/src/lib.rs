@@ -136,6 +136,18 @@ pub fn register(app: &mut App) {
     offline::register(app);
     stop::register(app);
     suggestion::register(app);
+    app.on::<intent::ProjectDraft>(|app, tx, draft| {
+        // A handoff must not append to the person's existing project draft.
+        let thread = home::start_in_tab(app, tx, &draft.environment, &draft.project);
+        t3_branch::start_in_project(app, &thread);
+        for (label, body) in &draft.context {
+            input::add_context(app, tx, &thread, label, body);
+        }
+        if !draft.prompt.is_empty() {
+            insert(app, tx, &thread, &draft.prompt);
+        }
+        show_draft(app, tx, &thread);
+    });
     app.on::<intent::InsertText>(|app, tx, it| {
         insert(app, tx, &it.thread, &it.text);
         focus(app, tx, &it.thread);

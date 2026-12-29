@@ -1,10 +1,10 @@
-//! Hands a pull request to an agent: into the open thread's composer, or a new thread on its code.
+//! Hand a pull request to an open composer, a project draft, or a checkout for a fix.
 
 use rune::Tx;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
-use t3_core::intent::{AddContext, InsertText, Navigate};
+use t3_core::intent::{AddContext, InsertText, Navigate, ProjectDraft};
 use t3_core::{App, Route, ThreadRef};
 use t3_pr_code::Task;
 use t3_prefs::{server, t};
@@ -33,7 +33,7 @@ pub fn beside(app: &App, key: &Key) -> Option<ThreadRef> {
     }
 }
 
-/// Puts a task in the composer beside the panel, or in a new thread on the pull request's branch.
+/// Puts a task in the composer beside the panel or opens a new thread for it.
 pub fn hand_off(app: &mut App, tx: &mut Tx, key: &Key, task: impl FnOnce(&Detail, bool) -> Task) {
     let Some(detail) = pr(app, key).and_then(|pr| pr.detail.value.clone()) else { return };
     match beside(app, key) {
@@ -42,8 +42,34 @@ pub fn hand_off(app: &mut App, tx: &mut Tx, key: &Key, task: impl FnOnce(&Detail
             let title = t(app, "Added to the composer", &[]);
             toast(app, tx, Toast::success(title));
         }
-        None => check_out(app, tx, key, Checkout::Worktree, Some(task(&detail, false))),
+        None => start_task(app, tx, key, task(&detail, false)),
     }
+}
+
+pub fn start_task(app: &mut App, tx: &mut Tx, key: &Key, task: Task) {
+    if task.checkout {
+        return check_out(app, tx, key, Checkout::Worktree, Some(task));
+    }
+    let Some(detail) = pr(app, key).and_then(|pr| pr.detail.get()) else { return };
+    let project: t3_store::Id = detail.project_id.as_str().into();
+    if app.get::<Store>().project(&key.environment, &project).is_none() {
+        return say(
+            app,
+            tx,
+            Toast::error,
+            "Could not open a thread",
+            "Try again from the project, or open a thread first.",
+        );
+    }
+    app.emit(
+        tx,
+        ProjectDraft {
+            environment: key.environment.clone(),
+            project,
+            context: task.context,
+            prompt: task.prompt,
+        },
+    );
 }
 
 fn compose(app: &mut App, tx: &mut Tx, thread: &ThreadRef, task: Task) {
