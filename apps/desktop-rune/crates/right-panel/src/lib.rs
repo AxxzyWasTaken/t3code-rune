@@ -47,6 +47,7 @@ struct Shown {
     rename: Option<rune::TextEdit>,
     strip: tabs::Strip,
     widths: frame::Widths,
+    sheet_layout: std::cell::Cell<bool>,
     /// The row of the empty panel's list that Enter opens.
     highlight: Option<char>,
 }
@@ -69,6 +70,26 @@ pub fn register(app: &mut App) {
     app.on::<OpenPanel>(|app, tx, open| {
         let (owner, surface) = destination(app, &open.thread, (&open.panel).into());
         show(app, tx, &owner, surface);
+    });
+    app.on::<t3_device::Revealed>(|app, tx, opened| {
+        if app.get::<Shown>().sheet_layout.get() {
+            return;
+        }
+        let (owner, surface) = destination(app, &opened.thread, Surface::Device);
+        t3_device::select(app, &opened.thread, opened.device.clone());
+        if tabs(app, &owner).is_some_and(|tabs| tabs.is_showing(&surface)) {
+            return;
+        }
+        if t3_prefs::client::settings(app).browser_auto_show_floating_preview {
+            t3_preview::float_device(app, tx, &owner, &opened.thread);
+        } else {
+            show(app, tx, &owner, surface);
+        }
+    });
+    app.on::<t3_device::FloatRequested>(|app, tx, asked| {
+        let owner = panel_owner(app, &asked.0);
+        update(app, tx, &owner, Tabs::hide);
+        t3_preview::float_device(app, tx, &owner, &asked.0);
     });
     app.on::<t3_preview::Revealed>(|app, tx, page| {
         let (owner, surface) = destination(app, &page.thread, Surface::Browser);
@@ -381,10 +402,14 @@ fn apply(app: &mut App, tx: &mut Tx, thread: &ThreadRef, change: impl FnOnce(&mu
     }
     let empty = after.open && after.active().is_none();
     // The tab is still there, so its page can stay on screen over the chat.
-    let closed_on = before.active().filter(|active| {
-        before.open && !after.open && after.surfaces.contains(active) && active.is_browser()
-    });
-    let page = closed_on.map(|surface| surface.source().unwrap_or_else(|| thread.clone()));
+    let closed_on = before
+        .active()
+        .filter(|active| before.open && !after.open && after.surfaces.contains(active));
+    if after.open
+        && let Some(surface) = after.active().filter(|surface| surface.shows(&Surface::Device))
+    {
+        t3_preview::hide_device(app, tx, surface.source().as_ref().unwrap_or(thread), None);
+    }
     let toggled = after.open != before.open;
     let saved = format!("{THREADS}{key}");
     for closed in before.surfaces.iter().filter(|surface| !after.surfaces.contains(surface)) {
@@ -399,8 +424,15 @@ fn apply(app: &mut App, tx: &mut Tx, thread: &ThreadRef, change: impl FnOnce(&mu
         ui_state::set(app, &saved, &after);
         app.get_mut::<RightPanel>().threads.insert(key, after);
     }
-    if let Some(page) = page {
-        t3_preview::panel_closed(app, tx, thread, &page);
+    if let Some(surface) = closed_on {
+        let source = surface.source().unwrap_or_else(|| thread.clone());
+        if surface.is_browser() {
+            t3_preview::panel_closed(app, tx, thread, &source);
+        } else if surface.shows(&Surface::Device)
+            && t3_prefs::client::settings(app).browser_auto_show_floating_preview
+        {
+            t3_preview::float_device(app, tx, thread, &source);
+        }
     }
     tx.animated();
     if toggled {

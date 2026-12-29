@@ -164,6 +164,7 @@ pub fn docked(app: &App, cx: &mut Cx<App>) -> El {
     let owner = storage_key(&thread);
     let opened = widths.changes_owner(&owner);
     let room = Room::read(app, cx);
+    app.get::<Shown>().sheet_layout.set(room.is_sheet(&Tabs::default()));
     let open = tabs(app, &thread).filter(|tabs| tabs.open);
     let form = match open {
         None => Form::Closed,

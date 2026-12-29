@@ -34,7 +34,10 @@ use t3_core::{App, ThreadRef};
 use t3_prefs::keys;
 
 pub use annotate::{NoteTools, Written, comment, comment_mut, connect_notes};
-pub use float::{FloatRequested, Revealed, float, float_current, panel_closed, view as floating};
+pub use float::{
+    FloatRequested, Revealed, float, float_current, float_device, hide_device, panel_closed,
+    view as floating,
+};
 use state::{Browser, browser};
 pub use state::{PageClosed, is_incognito, reopen};
 pub use state::{select_tab, start_tab};
@@ -45,6 +48,9 @@ pub use web_tabs::clear_profile;
 pub fn register(app: &mut App) {
     app.insert(Browser::default());
     app.on(state::profiles_changed);
+    app.on::<t3_device::Ended>(|app, tx, ended| {
+        hide_device(app, tx, &ended.thread, Some(&ended.device))
+    });
     app.on::<Connected>(|app, _, Connected(environment)| state::follow(app, environment));
     app.on::<Disconnected>(|app, _, Disconnected(environment)| state::unfollow(app, environment));
     app.on::<OpenPanel>(|app, tx, open| {

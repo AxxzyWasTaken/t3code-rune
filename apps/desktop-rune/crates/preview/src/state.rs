@@ -97,14 +97,14 @@ impl Browser {
     }
 
     /// The page on screen, when it floats.
-    pub fn float(&self) -> Option<&Float> {
-        self.floats.get(self.over.as_ref()?)
+    pub fn float(&self) -> Option<&TabId> {
+        self.floats.get(self.over.as_ref()?)?.page()
     }
 
     /// The tab on screen, unless that is an empty one.
     pub fn tab(&self) -> Option<&Session> {
         if let Some(float) = self.float() {
-            return self.thread()?.tabs.visible().find(|tab| tab.tab_id == float.tab);
+            return self.thread()?.tabs.visible().find(|tab| &tab.tab_id == float);
         }
         self.thread().filter(|thread| !thread.blank)?.tabs.active()
     }
@@ -243,7 +243,7 @@ pub fn list(app: &mut App, thread: &ThreadRef) {
 pub fn show(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     let state = browser_mut(app);
     state.over = None;
-    state.floats.retain(|_, float| float.thread != *thread);
+    state.floats.retain(|_, float| float.thread != *thread || float.page().is_none());
     take_screen(app, thread);
     follow_servers(app, thread);
     sync(app, tx);

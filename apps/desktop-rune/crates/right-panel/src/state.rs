@@ -64,6 +64,7 @@ impl Surface {
             | Self::Files
             | Self::Diff
             | Self::Browser
+            | Self::Device
             | Self::Terminal => Self::FromChat {
                 environment: source.environment.to_string(),
                 thread: source.thread.to_string(),

@@ -22,6 +22,28 @@ use t3_core::{App, ThreadRef};
 use t3_prefs::t;
 use t3_ui::{Button, Empty, Icon};
 
+pub use model::DeviceKey;
+pub use state::{Ended, FloatRequested, Revealed, select, set_floating};
+
+pub fn active_key(app: &App, thread: &ThreadRef) -> Option<DeviceKey> {
+    app.try_get::<state::Devices>()?;
+    Some(state::active(app, thread)?.key())
+}
+
+pub fn floating(
+    app: &App,
+    cx: &mut Cx<App>,
+    thread: &ThreadRef,
+    key: &DeviceKey,
+) -> Option<(El, f32)> {
+    let device = state::active(app, thread).filter(|device| device.is(key))?;
+    let screen =
+        live::live(app, thread).filter(|live| live.device.is(key)).and_then(|live| live.screen);
+    let aspect =
+        screen.map_or_else(|| workspace::usual_aspect(device.platform), |screen| screen.aspect());
+    Some((workspace::view(app, cx, thread, device, None).w_full().h_full(), aspect))
+}
+
 pub fn register(app: &mut App) {
     state::register(app);
 }
@@ -61,7 +83,7 @@ pub fn panel(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> El {
     let notices = notices::view(app, thread, environment, active.is_some());
     let is_loading = loading.is_some();
     let body = match (active, loading) {
-        (Some(device), _) => workspace::view(app, cx, thread, device, width),
+        (Some(device), _) => workspace::view(app, cx, thread, device, Some(width)),
         (None, Some(loading)) => loading,
         (None, None) => list::view(app, thread, environment),
     };
