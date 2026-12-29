@@ -57,27 +57,27 @@ pub fn trigger(app: &App, entry: &Row, kind: Kind, words: String, part: El) -> E
             };
             peek.current = Some((entry.clone(), key.clone(), Content::Message(loading)));
             t3_ui::open(app, tx, PANEL);
-            app.call(
-                &entry.environment,
-                kind.method(),
-                actions::reference(&entry),
-                move |app, tx, result| {
-                    let peek = app.get_mut::<Peek>();
-                    if turn != peek.turn {
-                        return;
-                    }
-                    if let Some((_, _, content)) = &mut peek.current {
-                        *content = match result {
-                            Ok(value) => read(kind, value),
-                            Err(_) => Content::Message(match kind {
-                                Kind::Checks => "Could not load checks.",
-                                Kind::Stack => "Could not load the stack.",
-                            }),
-                        };
-                        tx.animated();
-                    }
-                },
-            );
+            let mut reference = actions::reference(&entry);
+            if matches!(kind, Kind::Checks) {
+                // A held detail can predate the failing status that opened this popover.
+                reference["allowStale"] = false.into();
+            }
+            app.call(&entry.environment, kind.method(), reference, move |app, tx, result| {
+                let peek = app.get_mut::<Peek>();
+                if turn != peek.turn {
+                    return;
+                }
+                if let Some((_, _, content)) = &mut peek.current {
+                    *content = match result {
+                        Ok(value) => read(kind, value),
+                        Err(_) => Content::Message(match kind {
+                            Kind::Checks => "Could not load checks.",
+                            Kind::Stack => "Could not load the stack.",
+                        }),
+                    };
+                    tx.animated();
+                }
+            });
         })
 }
 
