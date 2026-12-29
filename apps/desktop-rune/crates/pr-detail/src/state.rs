@@ -148,6 +148,15 @@ impl<T> Remote<T> {
         *self = Self { turn: self.turn + 1, ..Self::default() };
     }
 
+    fn failed(&mut self, failure: Failure) {
+        // A transient failure can leave the previous answer on screen. A removed
+        // or inaccessible review must stop showing its contents and actions.
+        if failure.missing {
+            self.value = None;
+        }
+        self.error = Some(failure);
+    }
+
     pub fn set(&mut self, value: T) {
         self.value = Some(Rc::new(value));
         self.error = None;
@@ -430,7 +439,10 @@ fn read<T: DeserializeOwned + 'static>(
     part: fn(&mut Pr) -> &mut Remote<T>,
     then: impl FnOnce(&mut App, &mut Tx, &Key) + Send + 'static,
 ) {
-    let Some(pr) = pr_mut(app, key).filter(|pr| pr.project.is_some()) else { return };
+    // A detail reply or an invalidation may arrive after another tab was selected.
+    let Some(pr) = pr_mut(app, key).filter(|pr| pr.is_shown() && pr.project.is_some()) else {
+        return;
+    };
     let payload = merged(pr.reference(), extra);
     let remote = part(pr);
     remote.turn += 1;
@@ -452,7 +464,7 @@ fn read<T: DeserializeOwned + 'static>(
         });
         match decoded {
             Ok(value) => remote.set(value),
-            Err(failure) => remote.error = Some(failure),
+            Err(failure) => remote.failed(failure),
         }
         then(app, tx, &key);
     });
@@ -693,4 +705,35 @@ pub fn seed_artifacts(app: &mut App, key: &Key, list: Value, open: Option<u64>) 
     pr.artifacts.list.set(list());
     pr.artifacts.html.set(list());
     pr.artifacts.open = open;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_review_replaces_the_cached_detail() {
+        let mut remote = Remote::default();
+        remote.set(Detail::default());
+        remote.failed(Failure::from(&RpcError::Interrupted));
+        assert!(remote.get().is_some());
+        remote.failed(Failure::from(&RpcError::Failed(json!({"reason": "not-found"}))));
+        assert!(remote.get().is_none());
+        assert!(remote.error.unwrap().missing);
+    }
+
+    #[test]
+    fn a_late_detail_reply_cannot_start_an_activity_read_for_a_hidden_review() {
+        let mut app = App::default();
+        let mut tx = Tx::default();
+        register(&mut app);
+        let key = Key::new(&"machine".into(), "https://github.com/acme/repo/pull/1");
+        let mut review = Pr::new(forge::parse(&key.url).unwrap());
+        review.project = Some("project".into());
+        review.viewers = 1;
+        app.get_mut::<Panels>().prs.insert(key.clone(), review);
+        close(&mut app, &key);
+        load_activity(&mut app, &mut tx, &key);
+        assert!(!pr(&app, &key).unwrap().activity.loading);
+    }
 }
