@@ -4,7 +4,6 @@ use rune::{Cx, Drag, El, Key, KeyEvent, ScrollPos, Tx, row, text};
 use t3_core::intent::Navigate;
 use t3_core::{App, Route, Split, ThreadRef};
 use t3_prefs::{keys, t};
-use t3_store::Store;
 use t3_ui::tab_strip::{self, GAP};
 use t3_ui::{Button, ButtonSize, FieldSize, Icon, Menu, MenuItem, font, input};
 
@@ -372,7 +371,5 @@ fn draggable(app: &App, owner: &ThreadRef, tab: El, id: &str, index: usize, widt
 
 /// Whether the store knows the thread's project, which changes and terminals need.
 pub fn has_project(app: &App, thread: &ThreadRef) -> bool {
-    let store = app.get::<Store>();
-    let project = store.thread(thread).map(|row| &row.project_id);
-    project.is_some_and(|project| store.project(&thread.environment, project).is_some())
+    t3_branch::project_folder(app, thread).is_some()
 }

@@ -123,7 +123,9 @@ impl Composer {
 }
 
 fn keeps_machine(app: &App, thread: &ThreadRef) -> bool {
-    t3_attachments::count(app, thread) > 0 || secrets::has_any(app, thread)
+    t3_attachments::count(app, thread) > 0
+        || secrets::has_any(app, thread)
+        || t3_terminal::has_sessions(app, thread)
 }
 
 /// Tells when the side panel covers a thread's composer, which then takes no keys meant for nobody.
@@ -140,10 +142,14 @@ pub fn register(app: &mut App) {
     };
     app.insert(composer);
     app.insert_per_window::<send::approval::Review>();
+    app.insert(t3_core::HomeThread(|app| {
+        current(app).filter(|thread| t3_branch::project_folder(app, thread).is_some())
+    }));
     app.insert_per_window::<EditorMotion>();
     app.fill(Slot::Composer, view::composer);
     t3_branch::keep_machine_while(app, keeps_machine);
     citation::register(app);
+    t3_branch::keep_project_while(app, t3_terminal::has_sessions);
     clones::register(app);
     commands::register(app);
     dictation::register(app);

@@ -206,7 +206,7 @@ fn read_commits(app: &mut App, thread: &ThreadRef) {
     });
 }
 
-fn base_key(thread: &ThreadRef) -> String {
+pub(crate) fn base_key(thread: &ThreadRef) -> String {
     format!("diff.base.{}.{}", thread.environment, thread.thread)
 }
 
@@ -339,7 +339,7 @@ pub fn repositories(app: &App, thread: &ThreadRef, target: &Target) -> Option<El
 
 impl Panel {
     /// A base branch or commit of one repository means nothing in another.
-    fn leave_repository(&mut self) {
+    pub(crate) fn leave_repository(&mut self) {
         self.base = None;
         if matches!(self.scope, Some(Scope::Commit(_))) {
             self.scope = Some(Scope::Branch);

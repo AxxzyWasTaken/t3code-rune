@@ -63,6 +63,19 @@ pub fn register(app: &mut App) {
         load::ensure(app, &open.thread);
         load::reveal(app, tx, &open.thread);
     });
+    app.on::<t3_branch::DraftMoved>(|app, _, moved| {
+        // A project change on the same machine reuses the draft id.
+        t3_prefs::ui_state::remove(app, &menus::base_key(&moved.from));
+        if app.get::<Diffs>().panel(&moved.from).is_some() {
+            let panel = app.get_mut::<Diffs>().panel_mut(&moved.from);
+            panel.leave_repository();
+            panel.repository = None;
+            panel.repositories.clear();
+            panel.ticket += 1;
+            panel.asked = None;
+            panel.clear();
+        }
+    });
     app.on::<DetailChanged>(|app, _, DetailChanged(thread)| {
         if app.get::<Diffs>().panel(thread).is_some_and(|panel| panel.on_screen) {
             load::ensure(app, thread);

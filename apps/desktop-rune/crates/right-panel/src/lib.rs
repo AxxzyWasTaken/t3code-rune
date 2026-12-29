@@ -115,10 +115,11 @@ pub fn register(app: &mut App) {
             tabs.surfaces.retain(|tab| !matches!(tab, Surface::File { .. }));
         });
         if moved.from != moved.to
-            && tabs(app, &moved.from).is_some_and(|tabs| tabs.is_showing(&Surface::Files))
+            && let Some(old) = tabs(app, &moved.from).filter(|tabs| tabs.open)
+            && let Some(surface @ (Surface::Files | Surface::Diff)) = old.active().cloned()
         {
             update(app, tx, &moved.from, Tabs::hide);
-            show(app, tx, &moved.to, Surface::Files);
+            show(app, tx, &moved.to, surface);
         }
     });
     app.on_per_window::<Navigate>(|app, _, _| {

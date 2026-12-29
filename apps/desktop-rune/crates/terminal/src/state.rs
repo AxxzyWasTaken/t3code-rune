@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use rune::{Live, TextEdit, Tx};
 use serde_json::{Value, json};
-use t3_core::{App, EnvironmentId, Route, StreamEvent, Subscription, ThreadRef};
+use t3_core::{App, EnvironmentId, StreamEvent, Subscription, ThreadRef};
 use t3_prefs::{t, ui_state};
 
 use crate::find::Find;
@@ -68,7 +68,7 @@ pub struct Terminals {
     pub rooms: RefCell<HashMap<ThreadRef, Live<f32>>>,
     layouts: RefCell<HashMap<Place, Layout>>,
     feeds: HashMap<EnvironmentId, Feed>,
-    /// Closed here, until the server says so too.
+    /// Reserve the id until the close reply, even if metadata arrives first.
     closing: HashSet<Key>,
 }
 
@@ -91,11 +91,12 @@ struct Summary {
     cwd: String,
 }
 
-pub fn current_thread(app: &App) -> Option<ThreadRef> {
-    match &app.route {
-        Route::Thread(thread) => Some(thread.clone()),
-        _ => None,
-    }
+/// A draft with a shell must start on the same machine, even if the drawer is hidden.
+pub fn has_sessions(app: &App, thread: &ThreadRef) -> bool {
+    app.try_get::<Terminals>().is_some()
+        && [Place::drawer(thread), Place::panel(thread)]
+            .iter()
+            .any(|place| !layout(app, place).groups.is_empty())
 }
 
 pub fn layout(app: &App, place: &Place) -> Layout {
@@ -135,7 +136,12 @@ fn follow(app: &App, place: &Place, layout: &mut Layout, before: &HashSet<Key>) 
     let terminals = app.get::<Terminals>();
     let Some(feed) = terminals.feeds.get(&place.thread.environment) else { return };
     let here = |key: &&Key| key.thread == place.thread;
-    let seen = before.iter().filter(here).map(|key| key.id.to_string()).collect();
+    let seen = before
+        .iter()
+        .filter(here)
+        .filter(|key| !terminals.closing.contains(key))
+        .map(|key| key.id.to_string())
+        .collect();
     let mut listed: Vec<String> = feed
         .terminals
         .keys()
@@ -256,12 +262,15 @@ fn heard(app: &mut App, environment: &EnvironmentId, event: &Value) {
             let Some((key, _)) = summary(environment, event) else { return };
             before = feed.terminals.keys().cloned().collect();
             feed.terminals.remove(&key);
-            terminals.closing.remove(&key);
             threads.insert(key.thread);
         }
         _ => return,
     }
     threads.iter().for_each(|thread| reconcile(app, thread, &before));
+}
+
+pub fn is_closing(app: &App, key: &Key) -> bool {
+    app.get::<Terminals>().closing.contains(key)
 }
 
 pub fn closing(app: &mut App, key: &Key) {
