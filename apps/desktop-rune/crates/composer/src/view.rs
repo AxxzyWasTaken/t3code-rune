@@ -144,6 +144,7 @@ fn surface(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> El {
             "server-update",
             t3_server_updates::banner(app, &thread.environment),
         ))
+        .child(part(app, cx, thread, "force-stop", stop::banner(app, thread)))
         .child(part(app, cx, thread, "limits", limits::banner(app, thread)))
         .child(part(app, cx, thread, "clone", clones::banner(app, thread)))
         .child(part(app, cx, thread, "read-aloud", read_aloud::bar(app, thread)))

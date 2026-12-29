@@ -58,6 +58,7 @@ pub(crate) struct Composer {
     /// New threads being written, one per project and group. The home page shows the first.
     pub homes: Vec<home::Home>,
     pub preparing: HashSet<input::Worktree>,
+    pub forcing: HashSet<ThreadRef>,
     pub stops: HashMap<ThreadRef, stop::Stop>,
     /// Sends that wait for their attachments.
     pub held: HashMap<ThreadRef, send::How>,
