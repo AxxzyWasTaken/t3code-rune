@@ -25,6 +25,24 @@ struct Action {
     opens: Result<Target, String>,
 }
 
+pub fn has_links(app: &App, thread: &ThreadRef) -> bool {
+    app.get::<Store>()
+        .thread(thread)
+        .is_some_and(|row| row.shown_pull_requests().next().is_some() || !row.issues.is_empty())
+}
+
+pub fn has_subagents(app: &App, thread: &ThreadRef) -> bool {
+    !subagents::is_empty(app, thread)
+}
+
+pub fn show_linked_items(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
+    choose(app, tx, thread, Surface::LinkedItems);
+}
+
+pub fn show_subagents(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
+    choose(app, tx, thread, Surface::Subagents);
+}
+
 /// What there is to open for this thread right now.
 fn actions(app: &App, thread: &ThreadRef) -> Vec<Action> {
     let store = app.get::<Store>();
@@ -35,9 +53,8 @@ fn actions(app: &App, thread: &ThreadRef) -> Vec<Action> {
         let link = || row.shown_pull_requests().next().map(|link| &link.url);
         own.map(|own| &own.url).or_else(link).cloned()
     });
-    let has_links =
-        row.is_some_and(|row| row.shown_pull_requests().next().is_some() || !row.issues.is_empty());
-    let has_agents = !subagents::is_empty(app, thread);
+    let has_links = has_links(app, thread);
+    let has_agents = has_subagents(app, thread);
     let environment = thread.environment.to_string();
     let files = in_project.then_some(Surface::Files);
     let pull = pull.map(|url| Surface::PullRequest { environment, url });

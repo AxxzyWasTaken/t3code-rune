@@ -34,6 +34,7 @@ pub fn rows(app: &App) -> Vec<Row> {
         Page::Themes => list(app, typed, crate::themes::themes(app)),
         Page::Appearance => list(app, typed, crate::themes::appearance(app)),
         Page::Snooze(thread) => list(app, typed, snooze_rows(app, thread)),
+        Page::AutoSettle(thread) => list(app, typed, auto_settle_rows(app, thread)),
         Page::Ports => ports::rows(app, &state.servers, typed),
         Page::Port(forward) => list(app, typed, ports::actions(app, forward)),
         Page::Environments => list(app, typed, add::environments(app)),
@@ -132,6 +133,29 @@ fn bot_rows(app: &App, desktop: bool) -> Group {
     Group::new("bots", t(app, "Bots", &[]), items)
 }
 
+fn auto_settle_rows(app: &App, thread: &ThreadRef) -> Group {
+    let never = app
+        .get::<t3_store::Store>()
+        .thread(thread)
+        .is_some_and(|row| row.auto_settle_disabled_at.is_some());
+    let choice = |label: &str, enabled: bool| {
+        let thread = thread.clone();
+        let icon = Lead::Icon(Icon::Timer);
+        let mut item = Item::new(
+            format!("auto-settle:{enabled}"),
+            t(app, label, &[]),
+            icon,
+            move |app, tx| {
+                t3_sidebar_row::set_auto_settle(app, tx, &thread, enabled);
+            },
+        );
+        item.trail = (never != enabled).then(|| t(app, "Current", &[]));
+        item
+    };
+    let items = vec![choice("Follow settings", true), choice("Never", false)];
+    Group::new("auto-settle", t(app, "Auto-settle behavior", &[]), items)
+}
+
 fn snooze_rows(app: &App, thread: &ThreadRef) -> Group {
     let choices = snoozes::choices(app, &thread.environment);
     let items = choices.into_iter().enumerate().map(|(i, choice)| {
@@ -181,6 +205,7 @@ pub fn icon(page: &Page) -> Icon {
         Page::Themes => Icon::Palette,
         Page::Appearance => Icon::Monitor,
         Page::Snooze(_) => Icon::Clock,
+        Page::AutoSettle(_) => Icon::Timer,
         Page::Ports | Page::Port(_) => Icon::Cable,
         Page::Environments | Page::Sources(_) => Icon::FolderPlus,
         Page::Folder(_, Purpose::AddProject) => Icon::FolderPlus,

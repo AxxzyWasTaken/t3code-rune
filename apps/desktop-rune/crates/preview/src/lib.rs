@@ -46,6 +46,12 @@ pub use state::{select_tab, start_tab};
 #[cfg(any(target_os = "macos", windows))]
 pub use web_tabs::clear_profile;
 
+pub fn can_find_in_page(app: &App, thread: &ThreadRef) -> bool {
+    app.try_get::<Browser>()
+        .is_some_and(|browser| browser.shown.as_ref() == Some(thread) && browser.over.is_none())
+        && web_tabs::is_drawn(app)
+}
+
 pub fn register(app: &mut App) {
     app.insert(Browser::default());
     app.on(state::profiles_changed);
@@ -130,4 +136,18 @@ pub fn panel(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> El {
         root = root.child(control).child(line("control"));
     }
     root.child(pages::body(app, thread))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_blank_browser_has_no_page_to_search() {
+        let mut app = App::default();
+        let thread = ThreadRef { environment: "server".into(), thread: "thread".into() };
+        app.insert(Browser::default());
+        app.get_mut::<Browser>().shown = Some(thread.clone());
+        assert!(!can_find_in_page(&app, &thread));
+    }
 }

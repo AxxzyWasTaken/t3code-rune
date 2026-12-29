@@ -223,8 +223,7 @@ fn auto_settle_item(app: &App, reference: &ThreadRef, thread: &Thread) -> MenuIt
     let choice = |label: &str, enabled: bool| {
         let reference = reference.clone();
         MenuItem::new(t(app, label, &[])).radio(never != enabled).on_select(move |app, tx| {
-            let done = report("Failed to update auto-settle");
-            t3_store::set_auto_settle(app, tx, &reference, enabled, done);
+            t3_sidebar_row::set_auto_settle(app, tx, &reference, enabled);
         })
     };
     let item = MenuItem::new(t(app, "Auto-settle behavior", &[])).icon(Icon::Timer);

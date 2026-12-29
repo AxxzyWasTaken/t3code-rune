@@ -92,6 +92,10 @@ fn changed(change: ThreadChange, failure: &'static str) -> impl t3_store::Done {
     }
 }
 
+pub fn set_auto_settle(app: &mut App, tx: &mut Tx, thread: &ThreadRef, enabled: bool) {
+    t3_store::set_auto_settle(app, tx, thread, enabled, or_toast("Failed to update auto-settle"));
+}
+
 pub fn toggle_settled(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     let Some(row) = app.get::<Store>().thread(thread) else { return };
     let run = if row.is_settled() { unsettle } else { settle };

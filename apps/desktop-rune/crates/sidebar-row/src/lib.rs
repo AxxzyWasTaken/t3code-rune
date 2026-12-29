@@ -27,10 +27,11 @@ use rune::{Cx, El, Tx, el};
 use t3_core::{App, Slot, ThreadRef};
 
 pub use actions::{
-    settle, snooze, toggle_pinned, toggle_settled, unpin, unpin_confirmed, unsettle, wake,
+    delete, set_auto_settle, settle, snooze, toggle_pinned, toggle_settled, unpin, unpin_confirmed,
+    unsettle, wake,
 };
 pub use group::{GroupHeading, NewThread, Section, group_row};
-pub use group_dialog::add as add_to_group;
+pub use group_dialog::{add as add_to_group, set as set_group};
 pub use menu::can_mark_unread;
 pub use snooze::dismiss_woke;
 pub use pull_requests::current_pull_request;
