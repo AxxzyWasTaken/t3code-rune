@@ -71,6 +71,14 @@ pub fn register(app: &mut App) {
         let (owner, surface) = destination(app, &open.thread, (&open.panel).into());
         show(app, tx, &owner, surface);
     });
+    app.on::<t3_preview::DockDevice>(|app, tx, dock| {
+        // The side chat may have left the screen when its device started floating.
+        let mut surface = Surface::Device;
+        if dock.host != dock.thread {
+            surface = surface.in_chat(&dock.thread);
+        }
+        show(app, tx, &dock.host, surface);
+    });
     app.on::<t3_device::Revealed>(|app, tx, opened| {
         if app.get::<Shown>().sheet_layout.get() {
             return;

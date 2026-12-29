@@ -23,13 +23,14 @@ pub fn view(
     panel_width: Option<f32>,
 ) -> El {
     let floating = panel_width.is_none();
-    let key = format!("device-{}-{}-{}", thread.environment, device.host_id, device.id);
+    let key =
+        format!("device-{:?}", (&thread.environment, &thread.thread, &device.host_id, &device.id));
     let (started, ended, gone) = (thread.clone(), thread.clone(), device.key());
     let root = row()
         .key(key)
         .min_h(0.0)
-        .on_mount(move |app: &mut App, _: &mut Tx| live::start(app, &started, floating))
-        .on_unmount(move |app: &mut App, _: &mut Tx| live::end(app, &ended, &gone, floating));
+        .on_mount(move |app: &mut App, _: &mut Tx| live::start(app, &started))
+        .on_unmount(move |app: &mut App, _: &mut Tx| live::end(app, &ended, &gone));
     let Some(live) = live::live(app, thread).filter(|live| live.device.is(&device.key())) else {
         return root;
     };
