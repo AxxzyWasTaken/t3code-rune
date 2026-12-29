@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use rune::{El, Tx, col, row, text};
 use t3_core::{App, ThreadRef};
 use t3_prefs::{server, t};
-use t3_store::{DetailChanged, Id, ItemBody, ShellChanged, Status, Store, ThreadDetail};
+use t3_store::{DetailChanged, Id, ItemBody, ShellChanged, Status, Store, Thread, ThreadDetail};
 use t3_ui::{Button, ButtonKind, ButtonSize, Icon, Toast, after, font, icon, toast};
 
 use crate::Composer;
@@ -93,10 +93,19 @@ fn interrupt(app: &mut App, tx: &mut Tx, thread: &ThreadRef, run: Option<&str>) 
 }
 
 /// A queued follow-up has no Stop of its own. The last run may still have background work.
-fn unanswered(detail: &ThreadDetail) -> Option<&Id> {
+fn unanswered<'a>(detail: &'a ThreadDetail, row: &Thread) -> Option<&'a Id> {
+    // Background work can finish without an interrupt result on the already completed run.
+    if !row.can_stop() {
+        return None;
+    }
     let run = detail
-        .active_run()
-        .or_else(|| detail.runs.iter().rev().find(|run| run.status != Status::Queued))?;
+        .runs
+        .iter()
+        .filter(|run| run.status != Status::Queued)
+        .max_by_key(|run| (run.status.is_active(), run.ordinal))?;
+    if row.active_run_id.as_ref().is_some_and(|active| active != &run.id) {
+        return None;
+    }
     let mut last = None;
     for item in detail.items().rev() {
         if item.run_id.as_ref() != Some(&run.id) || item.status == Status::Cancelled {
@@ -124,7 +133,8 @@ fn target<'a>(app: &'a App, thread: &ThreadRef) -> Option<&'a Id> {
     {
         return None;
     }
-    unanswered(app.get::<Store>().detail(thread)?)
+    let store = app.get::<Store>();
+    unanswered(store.detail(thread)?, store.thread(thread)?)
 }
 
 pub(crate) fn banner(app: &App, thread: &ThreadRef) -> Option<El> {
@@ -201,26 +211,39 @@ mod tests {
         let request = json!({"id":"stop", "type":"run_interrupt_request", "runId":"a",
             "status":"running", "unresponsiveAt":"2026-12-25T01:36:05.215Z"});
         let result = json!({"id":"result", "type":"run_interrupt_result", "runId":"a"});
-        let check = |items: Vec<serde_json::Value>, first, next| {
+        let check = |items: Vec<serde_json::Value>, first, next, row: &Thread| {
             let items = items.into_iter().map(|it| Item::from_wire(it).unwrap()).collect();
             let mut detail = ThreadDetail::preview(Default::default(), items);
             detail.runs = vec![
-                Run { id: "a".into(), status: first, ..Default::default() },
-                Run { id: "b".into(), status: next, ..Default::default() },
+                Run { id: "a".into(), ordinal: 1, status: first, ..Default::default() },
+                Run { id: "b".into(), ordinal: 2, status: next, ..Default::default() },
             ];
-            unanswered(&detail).cloned()
+            unanswered(&detail, row).cloned()
         };
         use Status::{Completed, Queued, Running};
-        assert_eq!(check(vec![request.clone()], Running, Queued).as_deref(), Some("a"));
-        assert_eq!(check(vec![request.clone()], Completed, Queued).as_deref(), Some("a"));
-        assert_eq!(check(vec![request.clone()], Completed, Running), None);
-        assert_eq!(check(vec![request.clone(), result], Running, Queued), None);
+        let running = Thread {
+            active_run_id: Some("a".into()),
+            activity_run_status: Some(Running),
+            ..Default::default()
+        };
+        let next = Thread { active_run_id: Some("b".into()), ..running.clone() };
+        let background =
+            Thread { pending_background_tasks: vec![Default::default()], ..Default::default() };
+        assert_eq!(check(vec![request.clone()], Running, Queued, &running).as_deref(), Some("a"));
+        assert_eq!(check(vec![request.clone()], Running, Queued, &next), None);
+        assert_eq!(check(vec![request.clone()], Completed, Queued, &Thread::default()), None);
+        assert_eq!(
+            check(vec![request.clone()], Completed, Queued, &background).as_deref(),
+            Some("a")
+        );
+        assert_eq!(check(vec![request.clone()], Completed, Running, &next), None);
+        assert_eq!(check(vec![request.clone(), result], Running, Queued, &running), None);
         let mut cancelled = request.clone();
         cancelled["status"] = json!("cancelled");
-        assert_eq!(check(vec![cancelled], Running, Queued), None);
+        assert_eq!(check(vec![cancelled], Running, Queued, &running), None);
         let mut waiting = request;
         waiting["unresponsiveAt"] = json!(null);
-        assert_eq!(check(vec![waiting], Running, Queued), None);
+        assert_eq!(check(vec![waiting], Running, Queued, &running), None);
     }
 
     #[test]
