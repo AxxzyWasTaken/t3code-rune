@@ -77,6 +77,9 @@ pub fn written_in(
     view::draw(app, cx, key, text, false, (thread, Source::Page(page)), None)
 }
 
+/// Called with the byte offset of the opening bracket in the original source and the new state.
+pub type TaskChange = std::rc::Rc<dyn Fn(&mut App, &mut Tx, usize, bool)>;
+
 /// [`written_in`] a temporary panel. Keep the parsed document, but release the view with the panel.
 pub fn preview(
     app: &App,
@@ -85,8 +88,9 @@ pub fn preview(
     text: &str,
     thread: Option<&ThreadRef>,
     page: &Page<'_>,
+    tasks: Option<TaskChange>,
 ) -> El {
-    view::draw(app, cx, key, text, false, (thread, Source::Preview(page)), None)
+    view::draw(app, cx, key, text, false, (thread, Source::Preview(page, tasks)), None)
 }
 
 /// A Markdown file in full. Its links and images start at `folder`, where the file is.

@@ -38,6 +38,17 @@ fn reads(text: &str, expected: &str) {
 }
 
 #[test]
+fn task_offsets_survive_rewritten_text_and_identical_markers() {
+    let raw = "é <b>bold</b>\r\n<!-- - [ ] hidden -->\r\n\r\n- [ ] same\r\n  - [ ] same";
+    let doc = read(raw, false);
+    let Part::Text(piece) = &doc.parts[0] else { panic!() };
+    let rendered = piece.text.rfind("[ ]").unwrap();
+    assert_ne!(rendered, raw.rfind("[ ]").unwrap());
+    assert_eq!(piece.tasks.len(), 2);
+    assert_eq!(piece.tasks[1], (rendered, raw.rfind("[ ]").unwrap()));
+}
+
+#[test]
 fn html_becomes_markdown() {
     reads("a<br>b", "a\\\nb");
     reads("<p align=\"center\">\n  <b>Hi</b> there\n</p>\nnext", "**Hi** there\n\nnext");
@@ -300,4 +311,13 @@ fn a_page_shows_uploads_between_its_paragraphs() {
         "<table><tr><td>Now</td><td><video src=\"https://a.dev/a.mp4\"></video></td></tr></table>",
         "|  |  |\n| --- | --- |\n| Now | [Video](<https://a.dev/a.mp4>) |",
     );
+}
+
+#[test]
+fn a_task_inside_a_footnote_cannot_claim_the_next_visible_box() {
+    let raw = "[^note]: details\n  - [ ] hidden\n1.  [ ] visible";
+    let doc = read(raw, false);
+    let Part::Text(piece) = &doc.parts[0] else { panic!() };
+    let rendered = piece.text.find("[ ]").unwrap();
+    assert_eq!(&*piece.tasks, &[(rendered, raw.rfind("[ ]").unwrap())]);
 }
