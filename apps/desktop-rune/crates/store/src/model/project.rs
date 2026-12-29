@@ -211,6 +211,9 @@ mod tests {
         assert_eq!(repo.commit_sha(&url.replace("shop", "shopper")), None);
         assert_eq!(repo.commit_sha(&url.replace("github.com", "other.dev")), None);
         assert_eq!(repo.commit_sha(&url[..url.len() - 1]), None);
+        assert_eq!(repo.commit_sha(&url.replace("shop", "shoé")), None);
+        assert_eq!(repo.commit_sha(&url.replace(&sha, &"z".repeat(40))), None);
+        assert_eq!(repo.commit_sha(&url.replace(&sha, &"é".repeat(20))), None);
         let pr = url.replace("/commit/", "/pull/42/commits/");
         assert_eq!(repo.commit_sha(&pr), Some(sha.clone()));
         assert_eq!(repo.commit_sha(&format!("{pr}#diff-file")), None);

@@ -96,6 +96,8 @@ pub fn web(app: &mut App, tx: &mut Tx, thread: Option<&ThreadRef>, url: &str) {
                 if found {
                     show(app, tx, &owner, Panel::Commit(sha.into()));
                 } else {
+                    let title = t(app, "This commit is unavailable in the thread's workspace", &[]);
+                    t3_ui::toast(app, tx, Toast::info(title));
                     open_web(app, tx, &owner, &url);
                 }
             },
