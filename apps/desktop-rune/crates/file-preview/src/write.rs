@@ -187,6 +187,9 @@ fn wrote(app: &mut App, tx: &mut Tx, key: &FileKey, result: Result<(), RpcError>
     let saved = on_disk.is_some();
     if let Some(contents) = on_disk {
         text.bytes = contents.len() as u64;
+        if crate::Kind::of(&key.path) == crate::Kind::Html && !text.saves.is_pending() {
+            text.page = t3_documents::Html::read(contents.as_bytes());
+        }
         text.loaded = contents;
     }
     let again = !matches!(text.saves.next(Instant::now()), Next::Nothing);

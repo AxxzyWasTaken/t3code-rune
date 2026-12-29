@@ -157,7 +157,7 @@ pub struct TextFile {
     pub moves: u64,
     /// The text as the table view reads it, made when that view opens.
     pub table: Option<Arc<[u8]>>,
-    /// An attached page as it reads. A project's own pages open in the browser.
+    /// Inert text for platforms without sandboxed web views and for failed page loads.
     pub page: Option<t3_documents::Html>,
 }
 

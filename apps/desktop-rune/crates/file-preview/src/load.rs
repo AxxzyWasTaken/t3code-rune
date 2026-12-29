@@ -189,6 +189,7 @@ fn show_text(app: &mut App, tx: &mut Tx, key: &FileKey, request: u64, read: File
     let Some(file) = current(app, key, request) else { return };
     file.loading = read.truncated;
     let is_table = file.kind == Kind::Table;
+    let is_html = file.kind == Kind::Html;
     match &mut file.content {
         // Reading a long file again keeps the whole text in view until the new one is here.
         Content::Large(_) if read.truncated => {}
@@ -198,6 +199,9 @@ fn show_text(app: &mut App, tx: &mut Tx, key: &FileKey, request: u64, read: File
             // A draft stays; saving it finds out whether the file changed underneath.
             if !text.saves.is_pending() && text.loaded != read.contents {
                 text.replace(read.contents);
+                if is_html {
+                    text.page = Html::read(text.edit.text.as_bytes());
+                }
                 text.bytes = read.byte_length;
                 text.table = is_table.then(|| text.edit.text.as_bytes().into());
             }
@@ -205,6 +209,9 @@ fn show_text(app: &mut App, tx: &mut Tx, key: &FileKey, request: u64, read: File
         content => {
             let mut text = TextFile::new(read.contents, read.byte_length);
             text.truncated = read.truncated;
+            if is_html && !read.truncated {
+                text.page = Html::read(text.edit.text.as_bytes());
+            }
             text.read_only = read.read_only || read.truncated;
             text.table = is_table.then(|| text.edit.text.as_bytes().into());
             *content = Content::Text(Box::new(text));
