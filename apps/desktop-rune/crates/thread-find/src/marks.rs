@@ -44,6 +44,15 @@ impl Marks {
         Self { query, active: Some(index), case: Case::Sensitive, colors, seen: Cell::new(0) }
     }
 
+    pub fn new(app: &App, query: Arc<str>, active: Option<usize>) -> Self {
+        Self { query, active, case: Case::Insensitive, colors: colors(app), seen: Cell::new(0) }
+    }
+
+    /// The matches actually drawn, across all runs of rendered text.
+    pub fn count(&self) -> usize {
+        self.seen.get()
+    }
+
     /// Match ranges in the item's next text, and whether each is the active one. Call it once per
     /// text in reading order: matches are numbered through the whole item.
     pub fn ranges(&self, text: &str) -> Vec<(Range<usize>, bool)> {
@@ -82,7 +91,7 @@ impl Marks {
 /// What to mark in an item of `thread`. None while find is closed or has no query.
 pub fn marks(app: &App, thread: &ThreadRef, item: &str) -> Option<Marks> {
     let (query, active) = crate::find::shown_in(app, thread, item)?;
-    Some(Marks { query, active, case: Case::Insensitive, colors: colors(app), seen: Cell::new(0) })
+    Some(Marks::new(app, query, active))
 }
 
 /// The paint of one match in text that has a find of its own.
@@ -101,5 +110,20 @@ fn paint([mark, current, ink]: [Color; 3], range: Range<usize>, active: bool) ->
         TextHighlight::new(range, current).color(ink).key(ACTIVE)
     } else {
         TextHighlight::new(range, mark)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rendered_count_spans_runs_and_ignores_link_targets() {
+        let marks = Marks::new(&App::default(), "release".into(), Some(1));
+        let dialect = Dialect::new();
+        let first = marks.markdown("# Release", dialect);
+        let second = marks.markdown("**Re**lease [notes](https://example.com/release)", dialect);
+        assert_eq!(marks.count(), 2);
+        assert_ne!(first[0].1, second[0].1);
     }
 }
