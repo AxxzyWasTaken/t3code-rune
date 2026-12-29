@@ -1,7 +1,8 @@
 //! What the copy shortcut refers to while the panel is open.
 
 use crate::{Surface, current, tabs};
-use t3_core::{App, ThreadRef};
+use t3_core::intent::Panel;
+use t3_core::{App, Route, ThreadRef};
 
 #[derive(Debug, PartialEq)]
 pub enum Reference {
@@ -15,6 +16,22 @@ pub enum Reference {
 }
 
 pub fn active_reference(app: &App) -> Option<Reference> {
+    match app.route {
+        Route::Page(t3_pr_list::PAGE) => {
+            return Some(Reference::PullRequest(t3_pr_list::selected_url(app)?.trim().to_owned()));
+        }
+        Route::Page("issues") => {
+            return match t3_issues::selected_panel(app)? {
+                Panel::PullRequest { url, .. } => {
+                    Some(Reference::PullRequest(url.trim().to_owned()))
+                }
+                Panel::Issue { url, .. } => Some(Reference::Issue(url.trim().to_owned())),
+                _ => None,
+            };
+        }
+        Route::Home | Route::Thread(_) => {}
+        _ => return None,
+    }
     let owner = current(app)?;
     let surface = tabs(app, &owner).filter(|tabs| tabs.open)?.active()?;
     let source = surface.source().unwrap_or(owner);
@@ -49,15 +66,30 @@ pub fn active_reference(app: &App) -> Option<Reference> {
 }
 
 fn clipboard_path(path: &str, root: &str) -> String {
-    let windows = |s: &str| s.as_bytes().get(1) == Some(&b':') || s.starts_with("\\\\");
-    if windows(root) || windows(path) { path.replace('/', "\\") } else { path.to_owned() }
+    let windows = |s: &str| match s.as_bytes() {
+        [b'\\', b'\\', ..] => true,
+        [drive, b':', b'/' | b'\\', ..] | [drive, b':'] => drive.is_ascii_alphabetic(),
+        _ => false,
+    };
+    if windows(path) || (!path.starts_with('/') && windows(root)) {
+        path.replace('/', "\\")
+    } else {
+        path.to_owned()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{RightPanel, Tabs, storage_key};
-    use t3_core::Route;
+
+    #[test]
+    fn paths_follow_the_file_host() {
+        assert_eq!(clipboard_path("a:b/src/main.rs", "/project"), "a:b/src/main.rs");
+        assert_eq!(clipboard_path("src/main.rs", "D:/project"), r"src\main.rs");
+        assert_eq!(clipboard_path("src/main.rs", r"\\host\share"), r"src\main.rs");
+        assert_eq!(clipboard_path("/tmp/file", "D:/project"), "/tmp/file");
+    }
 
     #[test]
     fn follows_the_visible_tab_only() {

@@ -58,3 +58,8 @@ pub fn open(app: &mut App, tx: &mut Tx, environment: &EnvironmentId, url: &str) 
     app.emit(tx, Navigate(Route::Page(PAGE)));
     actions::select(app, tx, environment, url);
 }
+
+/// The detail beside the list, including when it fills a narrow window.
+pub fn selected_url(app: &App) -> Option<&str> {
+    Some(&app.try_get::<state::PrList>()?.selected.as_ref()?.url)
+}
