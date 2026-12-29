@@ -189,6 +189,7 @@ mod tests {
         app.insert(Browser::default());
         t3_web_view::pretend();
         let thread = ThreadRef { environment: "local".into(), thread: "one".into() };
+        crate::scene::own(&mut app, thread.environment.clone());
         let page: TabId = "page".into();
         let state = browser_mut(&mut app);
         state.shown = Some(thread.clone());
