@@ -11,6 +11,7 @@
 //! `MEASURE=1` opens no window and prints how long frames take.
 //! `SHOW=bulk MEASURE=append` times streamed text updates separately from drawing frames.
 //! `T3_MODE=light` draws it on the light theme.
+//! `loading` and `syncing` leave the message stream pending, without and with cached messages.
 //! `REVEAL=<item id>` jumps to an item, and `STREAM=1` writes to the long thread.
 
 mod after;
@@ -78,6 +79,7 @@ fn setup(app: &mut App) {
     let thread = match show.as_str() {
         "home" => return,
         "asking" => shown.asking,
+        "loading" => ThreadRef { thread: "issue".into(), ..shown.long },
         "empty" | "setup" => ThreadRef { thread: "empty".into(), ..shown.long },
         _ => shown.long,
     };
@@ -92,7 +94,7 @@ fn setup(app: &mut App) {
         };
         app.environments.insert(thread.environment.clone(), connected);
     }
-    if after::shows(&show) {
+    if after::shows(&show) || matches!(show.as_str(), "loading" | "syncing") {
         after::connect(app, &thread);
     }
     if let Some(problem) = agent::problem(&show) {

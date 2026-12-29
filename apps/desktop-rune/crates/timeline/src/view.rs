@@ -46,15 +46,18 @@ pub fn timeline(app: &App, cx: &mut Cx<App>) -> El {
 }
 
 pub(crate) fn conversation(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> El {
+    let sync = crate::sync::line(app, cx, thread);
     let Some(laid) = laid(app, thread) else {
         let detail = app.get::<Store>().detail(thread);
         return match detail.map(|detail| &detail.state) {
             Some(DetailState::Failed(reason)) => failed(app, thread, reason),
-            // It takes a moment at most, and a mark that comes and goes would only flicker.
-            _ => el(),
+            _ => loading(app, sync),
         };
     };
     if laid.rows.is_empty() && laid.lead.is_none() && !t3_guest_share::is_waiting(app, thread) {
+        if sync.is_some() {
+            return loading(app, sync);
+        }
         let empty = Empty::new(t(app, "No messages yet", &[]))
             .description(t(app, "Send a message to start the conversation.", &[]))
             .icon(Icon::MessageSquare)
@@ -73,7 +76,7 @@ pub(crate) fn conversation(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> E
         .animated_height_auto(t3_thread_find::is_open(app, thread), motion::LAYOUT)
         .child(el().w_full().h(FIND_BAR));
     let notice = agent_notice::notice(app, cx, thread);
-    let list = list(app, cx, thread, &laid, lane, size.unwrap_or_default());
+    let list = list(app, cx, thread, &laid, lane, size.unwrap_or_default(), sync);
     let conversation = el()
         .key(frame(app, thread))
         .w_full()
@@ -124,6 +127,22 @@ fn failed(app: &App, thread: &ThreadRef, reason: &str) -> El {
     col().w_full().h_full().center().child(error)
 }
 
+fn content(width: f32) -> El {
+    if width.is_finite() { col().w_full().max_w(width) } else { col().w_full() }
+}
+
+fn loading(app: &App, sync: Option<El>) -> El {
+    let Some(line) = sync else { return el() };
+    col()
+        .w_full()
+        .h_full()
+        .items_center()
+        .justify_end()
+        .px(SIDE)
+        .pb(28.0)
+        .child(content(lane(app)).child(line))
+}
+
 fn list(
     app: &App,
     cx: &mut Cx<App>,
@@ -131,6 +150,7 @@ fn list(
     laid: &Rc<Laid>,
     lane: f32,
     size: [f32; 2],
+    sync: Option<El>,
 ) -> El {
     let pane = ChatPane::of(app, thread);
     tick(app, cx, laid, pane);
@@ -200,14 +220,13 @@ fn list(
     let rows = select::area(app, rows, thread, rows_key(pane), None);
     let stopping = t3_composer::is_stopping(app, thread);
     let now = t3_timeline_cards::now(app, thread, stopping, t3_composer::stop_background);
-    let lane = if lane.is_finite() { col().w_full().max_w(lane) } else { col().w_full() };
-    let page = col()
-        .w_full()
-        .items_center()
-        .px(SIDE)
-        .pt(16.0)
-        .pb(28.0)
-        .child(lane.child(rows).children(now).children(t3_guest_share::waiting(app, thread)));
+    let lane = content(lane);
+    let page = col().w_full().items_center().px(SIDE).pt(16.0).pb(28.0).child(
+        lane.child(rows)
+            .children(now)
+            .children(t3_guest_share::waiting(app, thread))
+            .children(sync),
+    );
     col()
         .key(viewport_key(thread))
         .w_full()
