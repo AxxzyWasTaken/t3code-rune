@@ -147,3 +147,58 @@ pub fn typeface(app: &App, key: &FileKey, families: &[String]) -> El {
     let scroll = el().key(format!("{}:font", key.id())).w_full().grow(1.0).min_h(0.0);
     scroll.scroll(ScrollSpec::default()).child(page)
 }
+
+/// Rune decodes the other formats itself. Read TIFF on the same worker that got the bytes.
+pub enum Source {
+    Encoded(Vec<u8>),
+    Tiff(image::RgbaImage),
+}
+
+impl Source {
+    pub fn read(bytes: Vec<u8>) -> Option<Self> {
+        use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
+        if !matches!(image::guess_format(&bytes), Ok(ImageFormat::Tiff)) {
+            return Some(Self::Encoded(bytes));
+        }
+        let reader = ImageReader::with_format(std::io::Cursor::new(bytes), ImageFormat::Tiff);
+        let mut decoder = reader.into_decoder().ok()?;
+        let (width, height) = decoder.dimensions();
+        // A small compressed file can expand to a much larger buffer, especially at 16 bits.
+        if width.max(height) > rune::ImageLimits::new().max_side()
+            || u64::from(width) * u64::from(height) > 32_000_000
+            || decoder.total_bytes() > 128 * 1024 * 1024
+        {
+            return None;
+        }
+        let orientation = decoder.orientation().ok()?;
+        let mut picture = DynamicImage::from_decoder(decoder).ok()?;
+        picture.apply_orientation(orientation);
+        Some(Self::Tiff(picture.into_rgba8()))
+    }
+
+    pub fn load(self, cache: &rune::ImageCache) -> Image {
+        match self {
+            Self::Encoded(bytes) => cache.load(std::sync::Arc::<[u8]>::from(bytes)),
+            Self::Tiff(image) => cache.rgba(image.width(), image.height(), image.into_raw()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Source;
+    use image::ImageEncoder;
+
+    #[test]
+    fn a_tiff_preserves_transparency_and_a_truncated_one_fails() {
+        let mut stream = std::io::Cursor::new(Vec::new());
+        let pixel = [14, 55, 190, 127];
+        image::codecs::tiff::TiffEncoder::new(&mut stream)
+            .write_image(&pixel, 1, 1, image::ExtendedColorType::Rgba8)
+            .unwrap();
+        let bytes = stream.into_inner();
+        assert!(Source::read(bytes[..8].to_vec()).is_none());
+        let Some(Source::Tiff(image)) = Source::read(bytes) else { panic!("expected TIFF pixels") };
+        assert_eq!(image.into_raw(), pixel);
+    }
+}

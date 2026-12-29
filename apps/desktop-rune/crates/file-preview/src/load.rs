@@ -297,7 +297,8 @@ fn unavailable(app: &App, kind: Kind, error: RpcError) -> String {
 
 /// What a download became on its own thread.
 enum Fetched {
-    Bytes(Vec<u8>),
+    Image(crate::picture::Source),
+    Document(Vec<u8>),
     Font(Vec<u8>),
     Text(String, u64),
     Page(String, u64, Html),
@@ -363,7 +364,13 @@ fn fetch(app: &mut App, key: &FileKey, request: u64, kind: Kind, url: String, an
 fn read_bytes(kind: Kind, name: &str, bytes: Vec<u8>, editor_limit: usize) -> Fetched {
     let size = bytes.len() as u64;
     match kind {
-        Kind::Image | Kind::Document => return Fetched::Bytes(bytes),
+        Kind::Image => {
+            return match crate::picture::Source::read(bytes) {
+                Some(image) => Fetched::Image(image),
+                None => Fetched::Failed("Unable to load image."),
+            };
+        }
+        Kind::Document => return Fetched::Document(bytes),
         Kind::Font => return Fetched::Font(bytes),
         _ => {}
     }
@@ -423,11 +430,11 @@ fn show_fetched(
             let fixed = kind == Kind::Binary;
             return fail(app, key, request, Failed { message, fixed, ..Failed::default() });
         }
-        Fetched::Bytes(bytes) if kind == Kind::Image => {
-            let image = images(app).load(std::sync::Arc::<[u8]>::from(bytes));
+        Fetched::Image(source) => {
+            let image = source.load(images(app));
             Content::Image { image, zoom: ImageZoom::new() }
         }
-        Fetched::Bytes(bytes) => Content::Document(bytes.into()),
+        Fetched::Document(bytes) => Content::Document(bytes.into()),
         Fetched::Font(bytes) => Content::Font(tx.add_font(bytes)),
         Fetched::Text(full, bytes) => {
             let Some(file) = current(app, key, request) else { return };
