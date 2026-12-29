@@ -233,6 +233,7 @@ fn list(
             .children(t3_guest_share::waiting(app, thread))
             .children(sync),
     );
+    // A split's other half already has a focusable background. A second one
     // here would intercept clicks on messages before the half can activate.
     let viewport = col().key(viewport_key(thread));
     let viewport = if t3_core::Split::thread(app) == Some(thread) {
