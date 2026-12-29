@@ -138,6 +138,9 @@ fn read(app: &mut App, key: &FileKey, request: u64) {
                         address(app, &key, request, Kind::Binary);
                     }
                 }
+                Err(RpcError::Failed(error)) if error["failure"] == "path_not_file" => {
+                    folder(app, &key, request, error["resolvedPath"].as_str());
+                }
                 Err(error) => {
                     let failed = read_failure(app, &key, &error);
                     fail(app, &key, request, failed);
@@ -148,14 +151,50 @@ fn read(app: &mut App, key: &FileKey, request: u64) {
     app.call(&key.environment, "projects.readFile", payload, reply);
 }
 
+// A project-relative link can point through a symlink to a different folder.
+fn folder(app: &mut App, key: &FileKey, request: u64, resolved: Option<&str>) {
+    let Some(file) = current(app, key, request) else { return };
+    if file.has_draft() {
+        file.loading = false;
+        return;
+    }
+    let path = resolved.filter(|p| crate::kind::is_host_path(p)).unwrap_or(&key.path);
+    let root = path.trim_end_matches(['/', '\\']);
+    if root == key.cwd.trim_end_matches(['/', '\\']) {
+        return show(app, key, request, Content::ProjectFolder("".into()));
+    }
+    let relative = crate::kind::workspace_path(&key.cwd, path);
+    if !crate::kind::is_host_path(&relative) {
+        return show(app, key, request, Content::ProjectFolder(relative.into()));
+    }
+    let root: Arc<str> = path.into();
+    let payload = json!({ "cwd": root, "directoryPath": "" });
+    let of = key.clone();
+    app.call(&key.environment, "projects.listEntries", payload, move |app, _, result| match result
+        .ok()
+        .and_then(crate::header::HostFolder::read)
+    {
+        Some(list) => {
+            if let Some(file) = current(app, &of, request)
+                && file.has_draft()
+            {
+                file.loading = false;
+                return;
+            }
+            show(app, &of, request, Content::HostFolder { root, list });
+        }
+        None => {
+            let message = t!(app, "Unable to load files.");
+            fail(app, &of, request, Failed { message, ..Failed::default() });
+        }
+    });
+}
+
 fn read_failure(app: &App, key: &FileKey, error: &RpcError) -> Failed {
     let RpcError::Failed(error) = error else {
         return Failed { message: error.to_string(), ..Failed::default() };
     };
     let message = match (error["failure"].as_str(), error["operation"].as_str()) {
-        (Some("path_not_file"), _) => {
-            "The path is a directory or special file, not a regular file."
-        }
         (Some("binary_file"), _) => "The file is binary and cannot be displayed as text.",
         (Some("workspace_path_outside_root"), _) => "The requested path is outside the workspace.",
         (Some("resolved_path_outside_root"), _) => {
@@ -270,7 +309,7 @@ fn address(app: &mut App, key: &FileKey, request: u64, kind: Kind) {
             Ok(asset) => asset,
             Err(error) => {
                 let failed = Failed { message: unavailable(app, kind, error), ..Failed::default() };
-                return fail(app, &key, request, failed);
+                return asset_failed(app, &key, request, failed);
             }
         };
         let Some(file) = current(app, &key, request) else { return };
@@ -285,6 +324,26 @@ fn address(app: &mut App, key: &FileKey, request: u64, kind: Kind) {
         file.revision = asset.file_revision;
         let any_size = file.any_size;
         fetch(app, &key, request, kind, asset.url, any_size);
+    });
+}
+
+// A folder named like an image or archive bypasses projects.readFile. Only ask for
+// metadata on failure so opening ordinary media doesn't cost another round trip.
+fn asset_failed(app: &mut App, key: &FileKey, request: u64, failed: Failed) {
+    if key.attachment.is_some() {
+        return fail(app, key, request, failed);
+    }
+    let payload = json!({ "paths": [key.absolute()] });
+    let of = key.clone();
+    app.call(&key.environment, "filesystem.getMetadata", payload, move |app, _, result| {
+        if result.is_ok_and(|reply| reply["entries"][0]["kind"] == "directory") {
+            // Read the resolved path too, since this may be a link out of the project.
+            if current(app, &of, request).is_some() {
+                read(app, &of, request);
+            }
+        } else {
+            fail(app, &of, request, failed);
+        }
     });
 }
 
@@ -370,7 +429,7 @@ fn fetch(app: &mut App, key: &FileKey, request: u64, kind: Kind, url: String, an
                 _ => "The file could not be loaded. Close it and try again.",
             };
             let message = t(app, message, &[]);
-            fail(app, &key, request, Failed { message, ..Failed::default() });
+            asset_failed(app, &key, request, Failed { message, ..Failed::default() });
         }
     });
 }

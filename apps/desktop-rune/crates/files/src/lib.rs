@@ -78,6 +78,23 @@ pub fn beside(app: &App, thread: &ThreadRef, path: &str) -> El {
     view::panel(app, thread, Some(path))
 }
 
+/// Shows the linked folder in the project tree when its panel comes into view.
+pub fn folder(app: &App, thread: &ThreadRef, path: &str) -> El {
+    let path = path.trim_end_matches(['/', '\\']).replace('\\', "/");
+    let tree = view::panel(app, thread, None);
+    let of = thread.clone();
+    rune::el().key(format!("folder:{path}")).w_full().h_full().child(tree).on_mount(
+        move |app: &mut App, tx: &mut Tx| {
+            let Some((root, _)) = state::root_of(app, &of) else { return };
+            load::ensure(app, &of, &root);
+            if !path.is_empty() && path != "." {
+                state::reveal(app, tx, &root, &path);
+                state::set_open(app, tx, &root, &path, true);
+            }
+        },
+    )
+}
+
 /// Selects `path` in the thread's tree, opening the folders above it.
 pub fn reveal(app: &mut App, tx: &mut Tx, thread: &ThreadRef, path: &str) {
     if let Some((root, _)) = state::root_of(app, thread) {

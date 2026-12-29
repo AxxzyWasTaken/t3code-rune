@@ -116,6 +116,8 @@ pub struct OpenFile {
 }
 
 pub enum Content {
+    ProjectFolder(Arc<str>),
+    HostFolder { root: Arc<str>, list: crate::header::HostFolder },
     Loading,
     Failed(Failed),
     Text(Box<TextFile>),

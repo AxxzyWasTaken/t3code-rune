@@ -153,12 +153,13 @@ fn page(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: FileKey) -> El {
         let message = t3_prefs::t(app, "This connection cannot read host files.", &[]);
         return page.child(states::failure(app, &key, message, false));
     }
-    let header = header::view(app, cx, thread, &key, file);
-    let strips = file.map(|file| states::strips(app, &key, file)).unwrap_or_default();
+    let is_folder = file.is_some_and(|file| {
+        matches!(file.content, Content::ProjectFolder(_) | Content::HostFolder { .. })
+    });
     let content = match file {
         Some(file) => {
             editor::settle_reveal(app, cx, &key, file);
-            body(app, cx, &key, file)
+            body(app, cx, thread, &key, file)
         }
         None => states::loading(app),
     };
@@ -184,6 +185,11 @@ fn page(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: FileKey) -> El {
         })
         .on_unmount(move |app: &mut App, _| app.get_mut::<Files>().unmount(&hidden))
         .child(content);
+    if is_folder {
+        return page.child(content.w_full().min_h(0.0));
+    }
+    let header = header::view(app, cx, thread, &key, file);
+    let strips = file.map(|file| states::strips(app, &key, file)).unwrap_or_default();
     // Outside the file's own key, so it holds still from one file to the next.
     let tree = explorer::beside(app, cx, thread, &key);
     let main = row().key(explorer::ROW).w_full().grow(1.0).min_h(0.0);
@@ -201,8 +207,13 @@ fn page(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: FileKey) -> El {
     )
 }
 
-fn body(app: &App, cx: &mut Cx<App>, key: &FileKey, file: &OpenFile) -> El {
+fn body(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: &FileKey, file: &OpenFile) -> El {
     match &file.content {
+        Content::ProjectFolder(path) => t3_files::folder(app, thread, path),
+        Content::HostFolder { root, list } => {
+            let folder = FileKey { path: root.clone(), ..key.clone() };
+            list.view(app, thread, &folder, file)
+        }
         Content::Loading => states::loading(app),
         Content::Failed(failed) => states::failed(app, key, failed),
         Content::Text(text) if actions::is_rendered(app, key, file) => {

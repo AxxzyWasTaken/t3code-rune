@@ -29,7 +29,6 @@ const MAX_WRAPPED: i32 = 32;
 pub enum Target {
     Url(String),
     File { path: String, line: Option<u32> },
-    Folder,
 }
 
 /// What the server said about a path.
@@ -119,7 +118,7 @@ pub fn update(app: &mut App, key: &Key, cell: Option<(usize, usize)>) {
             unknown.push(path.clone());
         }
         if let Some(folder) = checked.and_then(|checked| checked.folder) {
-            let target = if folder { Target::Folder } else { Target::File { path, line } };
+            let target = Target::File { path, line: if folder { None } else { line } };
             link = Some((cells, target));
             break;
         }
@@ -178,7 +177,6 @@ pub fn open(app: &mut App, tx: &mut Tx, key: &Key, target: Target) {
             }
             Panel::Browser { url: Some(url) }
         }
-        Target::Folder => Panel::Files,
         Target::File { path, line } => {
             // The file panel names files from the thread's folder.
             let folder = session::cwd(app, &key.thread).unwrap_or_default();
