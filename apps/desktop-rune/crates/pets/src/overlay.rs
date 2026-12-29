@@ -103,7 +103,10 @@ pub fn open(app: &App, shown: Snapshot, words: Translator, colors: Colors) -> Op
             .options(options)
             .poll(poll)
             .on_displays(|pet, _: &DisplayEvent, displays, tx| pet.displays_changed(displays, tx))
-            .on_availability(|pet, _: Availability, _| pet.stay_out_of_the_way());
+            .on_availability(|pet, _: Availability, _| {
+                pet.stay_out_of_the_way();
+                pet.app.update(crate::publisher::visibility_changed);
+            });
         (spec, pet)
     });
     let own = window.clone();
@@ -119,6 +122,11 @@ pub fn open(app: &App, shown: Snapshot, words: Translator, colors: Colors) -> Op
 }
 
 impl Handle {
+    pub fn visible(&self) -> bool {
+        self.0.availability() == Availability::Available
+            && self.0.capabilities().click_through == OverlaySupport::Supported
+    }
+
     pub fn show(&self, shown: Snapshot, words: Translator) {
         self.0.update(move |pet, tx| {
             pet.words = words;

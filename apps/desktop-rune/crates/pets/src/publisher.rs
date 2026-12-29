@@ -94,6 +94,7 @@ pub fn refresh(app: &mut App, tx: &mut Tx) {
         publisher.timer += 1;
         if let Some(overlay) = publisher.overlay.take() {
             overlay.close();
+            visibility_changed(app, tx);
         }
         return;
     };
@@ -113,6 +114,12 @@ pub fn refresh(app: &mut App, tx: &mut Tx) {
             app.get_mut::<Publisher>().overlay = overlay;
         }
     }
+}
+
+/// Read the current window: a late availability event can belong to one already put away.
+pub fn visibility_changed(app: &mut App, tx: &mut Tx) {
+    let visible = app.get::<Publisher>().overlay.as_ref().is_some_and(overlay::Handle::visible);
+    app.emit(tx, t3_core::intent::DesktopPetVisible(visible));
 }
 
 /// Refreshes when the clock alone changes what the pet shows.
