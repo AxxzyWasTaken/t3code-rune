@@ -47,7 +47,7 @@ pub use live::{Live, Room};
 #[cfg(target_os = "macos")]
 use mac as system;
 #[cfg(target_os = "macos")]
-pub use mac::{clear_profile, open_in_safari, set_cookies};
+pub use mac::{clear_profile, keeps_named_profiles, open_in_safari, set_cookies};
 #[cfg(not(any(target_os = "macos", windows)))]
 use pretend as system;
 #[cfg(not(any(target_os = "macos", windows)))]
@@ -57,7 +57,7 @@ pub use shortcuts::app_shortcuts;
 #[cfg(windows)]
 use win as system;
 #[cfg(windows)]
-pub use win::{clear_profile, set_cookies};
+pub use win::{clear_profile, set_cookies, supported as keeps_named_profiles};
 
 /// Whether this computer can show web pages in the app.
 pub fn supported() -> bool {
