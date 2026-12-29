@@ -58,6 +58,7 @@ if [[ -n ${BROWSER_PASSKEYS_PROFILE:-} ]]; then
   cp "$BROWSER_PASSKEYS_PROFILE" "$profile"
   security cms -D -i "$profile" | python3 "$HERE/passkeys.py" \
     "$APP/Contents/Info.plist" "$entitlements" > "$WORK/app-entitlements.plist"
+  plutil -insert T3BrowserPasskeys -bool YES "$APP/Contents/Info.plist"
   entitlements="$WORK/app-entitlements.plist"
 fi
 "${SIGN[@]}" --entitlements "$entitlements" "$APP"

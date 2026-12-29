@@ -18,7 +18,7 @@ use objc2_app_kit::{
     NSBitmapImageFileType, NSBitmapImageRep, NSImage, NSView,
 };
 use objc2_foundation::{
-    NSArray, NSDate, NSDictionary, NSError, NSKeyValueObservingOptions,
+    NSArray, NSBundle, NSDate, NSDictionary, NSError, NSKeyValueObservingOptions,
     NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSRect, NSSet, NSString, NSURL,
     NSURLRequest, NSUUID, ns_string,
 };
@@ -464,6 +464,20 @@ fn configuration(
             Content::Browser(browser) => {
                 config.setWebsiteDataStore(&data_store(mtm, &browser.profile));
                 config.setApplicationNameForUserAgent(Some(&NSString::from_str(BROWSER_NAME)));
+                // The packager adds this key only after checking the profile. Approved
+                // builds leave WebAuthn entirely to WebKit.
+                if NSBundle::mainBundle()
+                    .objectForInfoDictionaryKey(ns_string!("T3BrowserPasskeys"))
+                    .is_none()
+                {
+                    let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+                        WKUserScript::alloc(mtm),
+                        &NSString::from_str(include_str!("passkeys.js")),
+                        WKUserScriptInjectionTime::AtDocumentStart,
+                        false,
+                    );
+                    config.userContentController().addUserScript(&script);
+                }
                 // Adds Inspect Element to the page's menu.
                 if preferences.respondsToSelector(sel!(_setDeveloperExtrasEnabled:)) {
                     let _: () = msg_send![&*preferences, _setDeveloperExtrasEnabled: true];

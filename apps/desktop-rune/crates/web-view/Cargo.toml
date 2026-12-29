@@ -63,6 +63,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
   "std",
   "objc2-core-foundation",
   "NSArray",
+  "NSBundle",
   "NSData",
   "NSDate",
   "NSDictionary",
