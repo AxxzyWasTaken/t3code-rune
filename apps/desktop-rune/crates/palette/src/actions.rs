@@ -176,7 +176,7 @@ fn open_thread(app: &App, place: &Place, items: &mut Vec<Item>) {
         &find,
         "chat.find",
     ));
-    if t3_preview::is_open_for(app, thread) {
+    if t3_preview::can_find_in_page(app, thread) {
         items.push(command(
             "find-in-browser-page",
             t("Find on page in browser"),
@@ -648,16 +648,29 @@ mod tests {
             open_thread(app, &place, &mut items);
             items
         };
-        let items = list(&app, threads.long);
+        app.route = Route::Thread(threads.long.clone());
+        let items = list(&app, threads.long.clone());
         let find = |key: &str| items.iter().find(|item| item.key == key);
         assert!(find("action:watch-with-bot").is_none());
         assert!(find("action:move-machine").is_none());
+        assert!(find("action:move-project").is_none());
         assert!(find("action:pop-out").is_none());
         assert!(find("action:find-in-browser-page").is_none());
         assert!(!find("action:subagents").unwrap().disabled);
-        let asking = list(&app, threads.asking);
+        let asking = list(&app, threads.asking.clone());
         assert!(asking.iter().any(|item| item.key == "action:subagents" && item.disabled));
-        (find("action:delete-thread").unwrap().run)(&mut app, &mut Tx::default());
+        let delete = find("action:delete-thread").unwrap();
+        let mut tx = Tx::default();
+        crate::register(&mut app);
+        app.on::<Navigate>(|app, _, Navigate(route)| app.route = route.clone());
+        let state = crate::state::palette_mut(&mut app);
+        state.open = true;
+        state.rows = vec![crate::item::Row::Item(Box::new(delete.clone()))];
+        app.emit(&mut tx, Navigate(Route::Thread(threads.asking)));
+        crate::keys::choose(&mut app, &mut tx, 0);
+        assert!(!t3_ui::is_confirming(&app));
+        app.route = Route::Thread(threads.long);
+        (delete.run)(&mut app, &mut tx);
         assert!(t3_ui::is_confirming(&app));
     }
 }

@@ -58,6 +58,15 @@ pub fn register(app: &mut App) {
     app.command("theme.select", |app, tx| state::toggle(app, tx, Page::Themes));
     app.command("usage.open", |app, tx| app.emit(tx, Navigate(Route::Page("usage"))));
 
+    // A notification or another window can navigate while a thread action
+    // is highlighted. Drop the old rows before Enter can run one of them.
+    app.on::<Navigate>(|app, tx, _| {
+        if is_open(app)
+            && matches!(palette(app).page(), Page::Root | Page::AutoSettle(_) | Page::Snooze(_))
+        {
+            state::close(app, tx);
+        }
+    });
     app.on::<ShellChanged>(|app, _, _| refresh(app, false));
     t3_settings_connections::bots::on_change(app, |app, _, environment| {
         if !t3_bots::enabled(app, environment) {
