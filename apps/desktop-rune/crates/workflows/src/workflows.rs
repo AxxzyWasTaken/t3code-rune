@@ -349,6 +349,7 @@ pub fn follow(app: &mut App, tx: &mut Tx) {
 pub fn arrange(app: &mut App) {
     let list = change(app);
     let Some(runs) = list.server.as_ref().and_then(|server| server.runs.as_ref()) else { return };
+    let previous = list.shown_run();
     let open: HashSet<_> = runs.questions.iter().map(|asked| asked.key()).collect();
     // Coming from the runs, the rows are still runs, which are no question to keep.
     let is_question = |row: &&Row| row.ask.as_ref().is_some_and(|ask| ask.key == row.key);
@@ -395,6 +396,10 @@ pub fn arrange(app: &mut App) {
     if own.is_some_and(|own| Some(&own.run_id) == list.other_run.as_ref()) {
         list.other_run = None;
         list.run_open = false;
+    }
+    // A live update can remove the selected row, or move its first question to another run.
+    if list.chat.is_some() && previous != list.shown_run() {
+        list.chat = None;
     }
     read(app);
 }
@@ -755,6 +760,41 @@ pub fn parent_of<'a>(list: &'a Workflows, node: &Node) -> Option<&'a Arc<crate::
 mod tests {
     use super::*;
     use t3_core::intent::{OpenPanel, Panel};
+
+    #[test]
+    fn a_live_list_update_cannot_leave_a_chat_beside_a_different_run() {
+        let mut app = App::default();
+        register(&mut app);
+        let list = change(&mut app);
+        let runs = |id: &str| {
+            Runs::apply(
+                None,
+                json!({
+                    "runs": [{"runId":id, "title":id, "workflow":"deploy", "status":"running",
+                        "startedAt":"2026-12-23T12:00:00Z","updatedAt":"2026-12-23T12:00:00Z"}],
+                    "questions":[]
+                }),
+            )
+        };
+        list.server = Some(Server {
+            id: "studio".into(),
+            subscription: None,
+            runs: runs("first"),
+            tree: Vec::new(),
+            peers: HashMap::new(),
+            error: None,
+            updates: 0,
+        });
+        arrange(&mut app);
+        let thread = ThreadRef { environment: "rack".into(), thread: "agent".into() };
+        open_thread(&mut app, &mut Tx::default(), thread);
+        arrange(&mut app);
+        assert!(state(&app).chat.is_some());
+        change(&mut app).server.as_mut().unwrap().runs = runs("next");
+        arrange(&mut app);
+        assert_eq!(state(&app).shown_run().as_deref(), Some("next"));
+        assert!(state(&app).chat.is_none());
+    }
 
     #[test]
     fn closing_the_chat_keeps_the_run_and_step() {

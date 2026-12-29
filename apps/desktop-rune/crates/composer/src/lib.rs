@@ -289,7 +289,7 @@ fn provider_agent<'a>(app: &'a App, thread: &ThreadRef) -> Option<&'a t3_store::
 }
 
 fn read_only(app: &App, thread: &ThreadRef) -> bool {
-    provider_agent(app, thread).is_some()
+    app.get::<t3_store::Store>().is_peer_thread(thread) || provider_agent(app, thread).is_some()
 }
 
 /// Whether a request takes the place of the message box, or will once the conversation is here.

@@ -615,6 +615,7 @@ fn closing_a_peer_view_never_retains_its_contents_as_a_direct_thread() {
     let host = EnvironmentId::from("studio");
     open_thread(&mut app, &target);
     read_via(&mut app, &target, &host);
+    assert!(app.get::<Store>().is_peer_thread(&target));
     assert_eq!(app.get::<Store>().details[&target].via.as_ref(), Some(&host));
     close_thread(&mut app, &target);
     assert!(!app.get::<Store>().details.contains_key(&target));
