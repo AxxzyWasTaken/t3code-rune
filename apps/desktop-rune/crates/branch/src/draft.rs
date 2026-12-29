@@ -392,7 +392,7 @@ fn read_project_file(app: &App, thread: &ThreadRef, generation: u64, root: &str)
     app.call(&thread.environment, "projects.readFile", payload, move |app, tx, reply| {
         let contents =
             reply.ok().and_then(|reply| Some(reply.get("contents")?.as_str()?.to_owned()));
-        let file: Option<Value> = contents.and_then(|text| serde_json::from_str(&text).ok());
+        let file = contents.as_deref().and_then(server::project_file);
         let mode = file.as_ref().and_then(|file| file.get("defaultThreadEnvMode")?.as_str());
         if mode != Some("worktree")
             || draft(app, &target)
