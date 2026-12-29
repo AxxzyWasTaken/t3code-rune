@@ -35,6 +35,8 @@ pub struct Piece {
     /// Changes whenever `text` did anything but grow.
     pub epoch: u64,
     pub fences: Rc<Vec<Fence>>,
+    /// Only real Markdown fences, never a converted HTML pre block.
+    pub shells: Vec<usize>,
     fence_count: usize,
     /// How much of `text` came from finished lines.
     settled: usize,
@@ -138,6 +140,7 @@ pub struct Doc {
     /// The column the text of the last list item starts in.
     item: usize,
     blank: bool,
+    indented_code: bool,
     note: bool,
     finished: bool,
     stamp: u64,
@@ -160,6 +163,7 @@ impl Default for Doc {
             list: false,
             item: 0,
             blank: true,
+            indented_code: false,
             note: false,
             finished: false,
             stamp: 0,
@@ -458,7 +462,16 @@ impl Doc {
             return;
         }
         if indented && was_blank && !self.list && !in_html {
+            // Rune numbers indented blocks alongside fences. Blank lines within
+            // an indented block do not start another one.
+            if !partial && !self.indented_code {
+                self.piece().fence_count += 1;
+                self.indented_code = true;
+            }
             return self.emit(line, partial);
+        }
+        if !partial {
+            self.indented_code = false;
         }
         // A page's references are links and its names emoji, but not in code in a list.
         let margin = margin(line);
@@ -656,6 +669,9 @@ impl Doc {
         let titled = title.is_some();
         let piece = self.piece();
         let index = piece.fence_count;
+        if crate::code::shell(&language) {
+            piece.shells.push(index);
+        }
         if !is_diff {
             piece.fence_count += 1;
         }

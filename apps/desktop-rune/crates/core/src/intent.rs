@@ -49,6 +49,12 @@ impl PanelRevision {
     }
 }
 
+/// Runs a command from a reply in that thread's terminal.
+pub struct RunShellCommand {
+    pub thread: ThreadRef,
+    pub command: String,
+}
+
 /// Shows something in the right panel, opening the panel if it is closed.
 pub struct OpenPanel {
     pub thread: ThreadRef,

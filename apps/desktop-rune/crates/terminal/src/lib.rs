@@ -21,7 +21,7 @@ mod state;
 mod view;
 mod writer;
 
-pub use state::{is_busy, running_count, script_terminal};
+pub use state::{command_terminal, is_busy, running_count, script_terminal};
 
 use rune::{Cx, El, Ime, Tx};
 use t3_core::intent::{Connected, Disconnected};

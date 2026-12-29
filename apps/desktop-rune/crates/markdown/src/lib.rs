@@ -66,6 +66,19 @@ pub fn markdown(
     view::draw(app, cx, key, text, streaming, (thread, Source::Message), None)
 }
 
+/// A reply can offer to run finished shell commands in its own thread.
+pub fn reply(
+    app: &App,
+    cx: &mut Cx<App>,
+    key: &str,
+    text: &str,
+    streaming: bool,
+    thread: &ThreadRef,
+    marks: Option<&Marks>,
+) -> El {
+    view::draw(app, cx, key, text, streaming, (Some(thread), Source::Reply), marks)
+}
+
 /// What someone wrote in a pull request or issue, as its host shows it.
 pub fn written_in(
     app: &App,

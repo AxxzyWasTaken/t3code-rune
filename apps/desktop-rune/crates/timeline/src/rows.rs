@@ -230,7 +230,7 @@ fn assistant(
             .map(|(_, marks)| marks.clone())
             .or_else(|| t3_thread_find::marks(app, thread, &item.id));
         let (words, marks) = (&message.text, marks.as_ref());
-        t3_markdown::searched(app, cx, &item.id, words, streaming, Some(thread), marks)
+        t3_markdown::reply(app, cx, &item.id, words, streaming, thread, marks)
     };
     let below = if has_footer {
         Some(footer(app, thread, row, item, footer::Shown::OnHover))
