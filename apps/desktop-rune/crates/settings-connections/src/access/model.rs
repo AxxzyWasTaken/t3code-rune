@@ -106,6 +106,8 @@ impl PairingLink {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectDevice {
+    #[serde(default, deserialize_with = "maybe_time")]
+    pub approved_at: Option<i64>,
     pub proof_key_thumbprint: String,
     pub client: Option<Client>,
 }

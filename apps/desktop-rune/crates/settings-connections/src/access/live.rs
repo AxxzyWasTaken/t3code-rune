@@ -138,6 +138,7 @@ fn apply(app: &mut App, tx: &mut Tx, environment: &EnvironmentId, events: Vec<Va
     followed.failure = None;
     tx.animated();
     approvals::announce(app, tx, environment);
+    super::notices::refresh(app, tx);
 }
 
 /// The lists go too: with the stream over, they would only grow older.
@@ -145,6 +146,7 @@ fn fail(app: &mut App, tx: &mut Tx, environment: &str, reason: String) {
     if let Some(followed) = app.get_mut::<Live>().by_id.get_mut(environment) {
         followed.lists = None;
         followed.failure = Some(reason);
+        super::notices::refresh(app, tx);
         tx.animated();
     }
 }

@@ -157,3 +157,33 @@ fn stream_events_change_one_entry() {
     Snapshot::apply(&mut lists, gone).unwrap();
     assert!(lists.unwrap().client_sessions.is_empty());
 }
+
+#[test]
+fn new_devices_start_quiet_and_count_once_across_managed_hosts() {
+    let device = |address: &str| {
+        json!({
+            "approvedAt": iso(NOW), "proofKeyThumbprint": "phone",
+            "client": {"label":"Phone", "ipAddress":address}
+        })
+    };
+    let a = snapshot(vec![], vec![], vec![device("192.0.2.1")]);
+    let b = snapshot(vec![], vec![], vec![device("192.0.2.2")]);
+    let mut host = env("A", Some(&a));
+    let mut notice = super::notices::Notice::default();
+    assert_eq!(notice.watch(&host, Some(0)), Some(NOW));
+    host.approval_required = false;
+    assert_eq!(notice.watch(&host, None), Some(NOW));
+    assert_eq!(notice.watch(&host, Some(NOW)), None);
+    assert!(notice.hosts.is_empty());
+    assert_eq!(notice.watch(&host, Some(NOW - 1)), None);
+    host = env("B", Some(&b));
+    host.approval_required = false;
+    host.can_write = false;
+    assert_eq!(notice.watch(&host, Some(0)), None);
+    assert_eq!(notice.hosts.len(), 1);
+    host.can_write = true;
+    assert_eq!(notice.watch(&host, Some(0)), None);
+    assert_eq!(notice.hosts.len(), 2);
+    assert_eq!(notice.devices.len(), 1);
+    assert_eq!(notice.devices["phone"].ip_address, None);
+}
