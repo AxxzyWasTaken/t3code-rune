@@ -286,6 +286,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn middle_clicking_a_linked_picture_opens_its_destination_once() {
+        let mut app = App::default();
+        crate::register(&mut app);
+        let media = &app.get::<State>().media;
+        let image = media.cache.rgba(64, 64, vec![255; 64 * 64 * 4]);
+        image.wait().unwrap();
+        media.pictures.borrow_mut().insert(
+            "https://example.org/icon.png".into(),
+            Picture::Ready(image, None, Instant::now()),
+        );
+        let mut rt = rune::Runtime::new(
+            app,
+            |app, cx| {
+                let body = "[![Icon](https://example.org/icon.png)](https://example.org/docs)";
+                crate::markdown(app, cx, "message", body, false, None)
+            },
+            (300.0, 120.0),
+            rune::Env::default(),
+        );
+        rt.frame(0.0);
+        for button in [rune::PointerButton::Primary, rune::PointerButton::Middle] {
+            rt.pointer_move(24.0, 24.0);
+            rt.button_down(24.0, 24.0, button);
+            rt.button_up(24.0, 24.0, button);
+            rt.frame(1.0);
+            assert_eq!(rt.take_url_requests(), ["https://example.org/docs"], "{button:?}");
+        }
+    }
+
+    #[test]
     fn budget_counts_shared_pixels_once_and_keeps_visible_and_pending_pictures() {
         let media = Media::new(&App::default());
         let image = media.cache.rgba(4, 4, vec![255; 64]);

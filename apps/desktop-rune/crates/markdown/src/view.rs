@@ -426,6 +426,9 @@ impl Painter<'_> {
                 if let Some([width, _]) = frame.image.intrinsic_size() {
                     picture = picture.max_w(width);
                 }
+                if link.as_deref().and_then(links::web_host).is_some() {
+                    picture = picture.pointer_buttons([rune::PointerButton::Middle]);
+                }
                 picture.on_press(move |app: &mut App, tx: &mut Tx| match &link {
                     Some(href) => open::follow(app, tx, &look, href),
                     None => open::enlarge(app, tx, &look, &source, &alt),
