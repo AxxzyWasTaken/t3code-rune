@@ -149,6 +149,7 @@ pub fn forget_environment(app: &mut App, tx: &mut Tx, environment: &EnvironmentI
     let store = app.get_mut::<Store>();
     store.streams.remove(environment);
     store.environments.remove(environment);
+    store.triage.forget(environment);
     store.details.retain(|thread, _| thread.environment != *environment);
     store.sending.retain(|thread, _| thread.environment != *environment);
     saved::forget(app, environment);
@@ -195,6 +196,7 @@ fn on_shell(
             });
             let mut awaited: Vec<_> = awaited.map(|(thread, _)| thread.clone()).collect();
             let before = shell.revision();
+            let synchronized = events.iter().any(|event| matches!(event, ShellEvent::Synchronized));
             let resync = shell.apply(events) == Applied::Resync;
             let changed = shell.revision() != before;
             awaited.retain(|thread| shell.thread(&thread.thread).is_some());
@@ -204,10 +206,14 @@ fn on_shell(
             for thread in awaited {
                 follow_detail(app, &thread);
             }
-            if !changed {
+            if synchronized && !resync {
+                crate::commands::triage::replay(app, tx, environment);
+            }
+            if changed {
+                saved::save_later(app, Key::List(environment.clone()));
+            } else if !synchronized {
                 return;
             }
-            saved::save_later(app, Key::List(environment.clone()));
         }
         // `Disconnected` follows and says so itself.
         Err(Err(RpcError::Disconnected(_))) => return,

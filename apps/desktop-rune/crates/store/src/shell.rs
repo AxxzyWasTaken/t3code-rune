@@ -363,6 +363,11 @@ impl Shell {
         self.projects.values()
     }
 
+    /// The server row before any local changes.
+    pub(crate) fn original(&self, id: &str) -> Option<&Thread> {
+        self.threads.get(id).map(AsRef::as_ref)
+    }
+
     /// A thread as it should be shown: changes on their way to the server are already in it.
     /// Finds archived threads too once [`crate::load_archived`] has run.
     pub fn thread(&self, id: &str) -> Option<&Arc<Thread>> {

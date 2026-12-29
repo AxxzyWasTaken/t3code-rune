@@ -296,3 +296,69 @@ fn bench_saved_sidebar() {
     eprintln!("{} bytes/thread, restored in {:?}", size_of::<Thread>(), start.elapsed());
     assert_eq!(shell.threads().len(), 10_000);
 }
+
+#[test]
+fn pending_changes_survive_restart_and_undo_without_a_server() {
+    let folder = Folder::new();
+    let (_, _, shown) = filled(&folder);
+    let (mut app, mut tx) = restarted(&folder, &shown.long);
+    let issue = ThreadRef { environment: shown.long.environment.clone(), thread: "issue".into() };
+    let plan = ThreadRef { environment: shown.long.environment.clone(), thread: "plan".into() };
+    let until = Timestamp(Timestamp::now().0 + 600_000);
+    settle(&mut app, &mut tx, &issue, |_, _, result| result.unwrap());
+    snooze(&mut app, &mut tx, &plan, until, |_, _, result| result.unwrap());
+    let (mut app, mut tx) = restarted(&folder, &shown.long);
+    let store = app.get::<Store>();
+    let row = store.thread(&issue).unwrap();
+    assert!(row.pending_triage && row.is_settled());
+    let row = store.thread(&plan).unwrap();
+    assert!(row.pending_triage);
+    assert_eq!(row.snoozed_until, Some(until));
+    unsettle(&mut app, &mut tx, &issue, |_, _, result| result.unwrap());
+    unsnooze(&mut app, &mut tx, &plan, |_, _, result| result.unwrap());
+    let (app, _) = restarted(&folder, &shown.long);
+    for target in [&issue, &plan] {
+        let row = app.get::<Store>().thread(target).unwrap();
+        assert!(!row.pending_triage);
+        assert!(!row.is_settled());
+        assert!(row.snoozed_until.is_none());
+    }
+}
+
+#[test]
+fn a_new_run_on_the_host_supersedes_a_saved_settle() {
+    let folder = Folder::new();
+    let (_, _, shown) = filled(&folder);
+    let (mut app, mut tx) = restarted(&folder, &shown.long);
+    let target = ThreadRef { environment: shown.long.environment.clone(), thread: "issue".into() };
+    settle(&mut app, &mut tx, &target, |_, _, result| result.unwrap());
+    let shell = app.get_mut::<Store>().environments.get_mut(&target.environment).unwrap();
+    let thread = json!({"id":"issue","projectId":"field-notes","latestRunId":"new-run"});
+    let list = json!({"kind":"snapshot","snapshot":{"snapshotSequence":12,"projects":[],"threads":[thread]}});
+    shell.apply(ShellEvent::read(list));
+    crate::commands::triage::replay(&mut app, &mut tx, &target.environment);
+    let row = app.get::<Store>().thread(&target).unwrap();
+    assert!(!row.pending_triage && !row.is_settled());
+    assert_eq!(row.latest_run_id.as_deref(), Some("new-run"));
+    let (app, _) = restarted(&folder, &shown.long);
+    assert!(!app.get::<Store>().thread(&target).unwrap().pending_triage);
+}
+
+#[test]
+fn failed_write_keeps_the_previous_snooze() {
+    let folder = Folder::new();
+    let (_, _, shown) = filled(&folder);
+    let (mut app, mut tx) = restarted(&folder, &shown.long);
+    let target = ThreadRef { environment: shown.long.environment.clone(), thread: "plan".into() };
+    let until = Timestamp(Timestamp::now().0 + 600_000);
+    snooze(&mut app, &mut tx, &target, until, |_, _, result| result.unwrap());
+    // Make the next atomic replacement fail, including under a privileged test runner.
+    fs::create_dir(folder.0.join("pending.tmp")).unwrap();
+    settle(&mut app, &mut tx, &target, |_, _, result| assert!(result.is_err()));
+    let (next, _) = restarted(&folder, &shown.long);
+    for state in [&app, &next] {
+        let row = state.get::<Store>().thread(&target).unwrap();
+        assert!(row.pending_triage && !row.is_settled());
+        assert_eq!(row.snoozed_until, Some(until));
+    }
+}

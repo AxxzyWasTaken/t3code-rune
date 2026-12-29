@@ -79,6 +79,7 @@ pub struct Store {
     sending: HashMap<ThreadRef, Vec<SendingMessage>>,
     streams: HashMap<EnvironmentId, live::Stream>,
     lanes: lanes::Lanes,
+    triage: commands::triage::Outbox,
     saved: saved::Saved,
 }
 

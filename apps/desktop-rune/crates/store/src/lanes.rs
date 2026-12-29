@@ -27,6 +27,8 @@ pub(crate) struct Job {
     retries: u8,
     /// On its way. False while it waits its turn or for the environment to come back.
     started: bool,
+    /// Recheck a saved change when it reaches the front of its thread's lane.
+    pub(crate) replay: Option<Id>,
     done: Reply,
 }
 
@@ -40,7 +42,15 @@ impl Job {
         done: impl FnOnce(&mut App, &mut Tx, Result<Value, RpcError>) + 'static,
     ) -> Self {
         let done = Box::new(done);
-        Self { id: next_revision(), method, payload, retries: 0, started: false, done }
+        Self {
+            id: next_revision(),
+            method,
+            payload,
+            retries: 0,
+            started: false,
+            replay: None,
+            done,
+        }
     }
 
     /// Survives a dropped connection. For what the user would hate to do twice.
@@ -95,8 +105,14 @@ fn start(app: &mut App, tx: &mut Tx, lane: Lane) {
     let Some(job) = front.filter(|job| !job.started) else { return };
     job.started = true;
     let (id, method, payload) = (job.id, job.method, job.payload.clone());
+    let replay = job.replay.clone();
     if app.handle.is_none() || !app.environments.contains_key(&lane.0) {
         return finish(app, tx, lane, id, Err(not_connected()));
+    }
+    if let Some(command) = replay
+        && !crate::commands::triage::still_applies(app, &command)
+    {
+        return finish(app, tx, lane, id, Err(RpcError::Failed(Value::Null)));
     }
     let environment = lane.0.clone();
     app.call(&environment, method, payload, move |app, tx, result| {
