@@ -72,6 +72,24 @@ pub fn server_version() -> &'static str {
     &manifest::SERVER.version
 }
 
+/// Run the bundled CLI against the same home the app uses.
+pub fn run_cli(args: &[std::ffi::OsString]) -> Result<i32, String> {
+    let bundle = paths::Bundle::find();
+    let home = paths::Home::find()?;
+    let mut command = std::process::Command::new(paths::find_node(&bundle)?);
+    command.arg(bundle.entry).args(args).env("T3CODE_HOME", home.base);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        Err(command.exec().to_string())
+    }
+    #[cfg(not(unix))]
+    {
+        let status = command.status().map_err(|error| error.to_string())?;
+        Ok(status.code().unwrap_or(1))
+    }
+}
+
 /// The server this app runs on this computer.
 pub const LOCAL: &str = "local";
 /// The server this app runs inside WSL on Windows.

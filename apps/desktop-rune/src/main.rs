@@ -11,6 +11,7 @@ use t3_prefs::t;
 use t3_ui::motion;
 
 fn main() {
+    t3_native::cli::run();
     let (width, height) = t3_desktop::initial_size();
     let spec = AppSpec {
         min_size: Some((width.min(840.0), height.min(620.0))),
