@@ -40,7 +40,7 @@ pub fn follow(app: &mut App, tx: &mut Tx, look: &Look, href: &str) {
         Target::File(file) | Target::NamedFile(file) => {
             let Some(thread) = thread else { return };
             let root = root(app, Some(thread));
-            let path = paths::relative_to(&file.path, root.as_deref()).to_owned();
+            let path = paths::in_panel(&file.path, root.as_deref());
             show(app, tx, thread, Panel::File { path, line: file.line });
         }
         Target::Thread(thread) => app.emit(tx, Navigate(Route::Thread(thread))),

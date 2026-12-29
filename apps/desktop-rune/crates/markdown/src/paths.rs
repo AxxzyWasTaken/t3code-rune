@@ -436,11 +436,21 @@ pub fn names_file(label: &str, file: &FileLink) -> bool {
         || real.strip_suffix(&*named).is_some_and(|r| r.ends_with('/'))
 }
 
+/// How the panel names a file: the same for a link written either way on Windows, so a file has
+/// one tab.
+pub fn in_panel(path: &str, root: Option<&str>) -> String {
+    let relative = relative_to(path, root);
+    if root.is_some_and(is_windows_absolute) && !is_absolute(relative) {
+        return relative.replace('\\', "/");
+    }
+    relative.to_owned()
+}
+
 /// `path` under `root`, or the path as it is when it is elsewhere.
 pub fn relative_to<'a>(path: &'a str, root: Option<&str>) -> &'a str {
     let path = path.strip_prefix("./").unwrap_or(path);
-    root.and_then(|root| path.strip_prefix(root.trim_end_matches('/')))
-        .and_then(|rest| rest.strip_prefix('/'))
+    root.and_then(|root| path.strip_prefix(root.trim_end_matches(['/', '\\'])))
+        .and_then(|rest| rest.strip_prefix(['/', '\\']))
         .filter(|rest| !rest.is_empty())
         .unwrap_or(path)
 }
@@ -479,6 +489,17 @@ mod tests {
         from_code(text).map(|file| {
             file.position().map_or(file.path.clone(), |place| format!("{} {place}", file.path))
         })
+    }
+
+    #[test]
+    fn a_windows_file_has_one_name_in_the_panel() {
+        let root = Some("C:\\work\\demo");
+        for path in ["src/app.ts", "src\\app.ts", "C:\\work\\demo\\src\\app.ts"] {
+            assert_eq!(in_panel(path, root), "src/app.ts", "{path}");
+        }
+        assert_eq!(in_panel("D:\\else\\app.ts", root), "D:\\else\\app.ts");
+        // Elsewhere a backslash can be part of the name.
+        assert_eq!(in_panel("odd\\name", Some("/work")), "odd\\name");
     }
 
     #[test]
