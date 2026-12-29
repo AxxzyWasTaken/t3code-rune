@@ -342,8 +342,14 @@ fn editor(app: &App, thread: &ThreadRef, edit: &TextEdit) -> El {
             input::paste(app, tx, &on_paste, content)
         })
         .on_pill_press(move |app: &mut App, source: &str, _: PointerPress, tx: &mut Tx| {
-            crate::chips::open(app, tx, &on_chip, source)
+            crate::chips::show(app, tx, &on_chip, source, false)
         });
+    let field = if edit.pills().any(|(_, source)| source.contains("](t3-context://v1/thread/")) {
+        let own = thread.clone();
+        field.on_hover_offset(move |app: &mut App, at, tx| crate::chips::hover(app, tx, &own, at))
+    } else {
+        field
+    };
     let field = auto_grow(field, MIN_LINES, MAX_LINES);
     el().w_full().child(field.key(field_key(thread))).children(suggested)
 }

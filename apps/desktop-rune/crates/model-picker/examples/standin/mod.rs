@@ -56,7 +56,8 @@ fn answer(socket: &mut WebSocket<TcpStream>, request: &Value) {
         }
         tag if tag.starts_with("subscribe") || tag.contains(".subscribe") => {}
         tag => {
-            eprintln!("{tag} {}", request["payload"]);
+            // A message can contain pasted text and private chip records.
+            eprintln!("{tag}");
             send(ok(json!({})));
         }
     }

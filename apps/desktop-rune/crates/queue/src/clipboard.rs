@@ -32,13 +32,17 @@ fn portable(record: &Value) -> bool {
 }
 
 /// Only copy what the selection names. Attachment IDs belong to the source thread.
-pub fn copy(thread: &ThreadRef, text: &str, records: &[Value]) -> Option<ClipboardContent> {
+pub fn copy<'a>(
+    thread: &ThreadRef,
+    text: &str,
+    records: impl IntoIterator<Item = &'a Value>,
+) -> Option<ClipboardContent> {
     let ids: Vec<_> = chips(text).into_iter().filter_map(|chip| chip.context).collect();
     if ids.is_empty() {
         return None;
     }
     let records: Vec<_> = records
-        .iter()
+        .into_iter()
         .filter(|record| {
             portable(record)
                 && record["contextId"].as_str().is_some_and(|id| ids.iter().any(|name| name == id))

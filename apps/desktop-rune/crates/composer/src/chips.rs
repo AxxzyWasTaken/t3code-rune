@@ -14,6 +14,8 @@ pub(crate) struct Preview {
     title: String,
     body: String,
     target: Option<ThreadRef>,
+    hovered: bool,
+    read: Option<t3_store::Id>,
 }
 
 pub(crate) fn copy(app: &App, thread: &ThreadRef) -> Option<ClipboardContent> {
@@ -21,8 +23,19 @@ pub(crate) fn copy(app: &App, thread: &ThreadRef) -> Option<ClipboardContent> {
     if draft.contexts.is_empty() {
         return None;
     }
-    let text = draft.edit.selected_with_pills(|source| Some(source.to_owned()));
-    t3_queue::clipboard::copy(thread, &text, &draft.contexts)
+    // A literal link in a code block must not copy an unselected chip's private record.
+    let mut selected = std::collections::HashSet::new();
+    let text = draft.edit.selected_with_pills(|source| {
+        if let Some(id) = tokens::context_id(source) {
+            selected.insert(id.to_owned());
+        }
+        Some(source.to_owned())
+    });
+    let records = draft
+        .contexts
+        .iter()
+        .filter(|record| record["contextId"].as_str().is_some_and(|id| selected.contains(id)));
+    t3_queue::clipboard::copy(thread, &text, records)
 }
 
 fn details(record: &Value) -> String {
@@ -42,15 +55,45 @@ fn details(record: &Value) -> String {
         .join("\n\n")
 }
 
-pub(crate) fn open(app: &mut App, tx: &mut Tx, thread: &ThreadRef, source: &str) -> bool {
+/// Hover only looks at the thread row on the machine named by this draft's record.
+pub(crate) fn hover(app: &mut App, tx: &mut Tx, thread: &ThreadRef, offset: Option<usize>) {
+    let Some(draft) = app.get::<Composer>().drafts.get(thread) else { return };
+    let current = draft.preview.as_ref();
+    if current.is_some_and(|preview| !preview.hovered) {
+        return;
+    }
+    let source = offset.and_then(|at| {
+        let (_, source) = draft.edit.pills().find(|(range, _)| range.contains(&at))?;
+        source.contains("](t3-context://v1/thread/").then_some(source)
+    });
+    if current.map(|p| p.source.as_str()) == source {
+        return;
+    }
+    if let Some(source) = source.map(str::to_owned) {
+        show(app, tx, thread, &source, true);
+    } else {
+        close(app, tx, thread);
+    }
+}
+
+pub(crate) fn show(
+    app: &mut App,
+    tx: &mut Tx,
+    thread: &ThreadRef,
+    source: &str,
+    hovered: bool,
+) -> bool {
     let Some(token) = tokens::describe(source) else { return false };
     let draft = app.get::<Composer>().drafts.get(thread);
-    if draft.and_then(|d| d.preview.as_ref()).is_some_and(|p| p.source == source) {
+    if draft.and_then(|d| d.preview.as_ref()).is_some_and(|p| !p.hovered && p.source == source) {
         return close(app, tx, thread);
     }
     let record = tokens::context_id(source)
         .and_then(|id| draft?.contexts.iter().find(|r| r["contextId"] == id));
     let kind = record.and_then(|r| r["kind"].as_str());
+    if hovered && kind != Some("thread") {
+        return close(app, tx, thread);
+    }
     if token.kind == tokens::Kind::File || kind == Some("mention") {
         let Some(path) = record
             .and_then(|r| r["path"].as_str().map(str::to_owned))
@@ -67,6 +110,8 @@ pub(crate) fn open(app: &mut App, tx: &mut Tx, thread: &ThreadRef, source: &str)
         title: token.label,
         body: String::new(),
         target: None,
+        hovered,
+        read: None,
     };
     let mut read = None;
     if token.kind == tokens::Kind::Skill || kind == Some("skill") {
@@ -82,7 +127,9 @@ pub(crate) fn open(app: &mut App, tx: &mut Tx, thread: &ThreadRef, source: &str)
                 && !skill.path.contains("://")
                 && app.environments.contains_key(&thread.environment)
             {
-                read = Some(json!({"cwd":cwd,"relativePath":skill.path}));
+                let id = t3_store::new_id();
+                preview.read = Some(id.clone());
+                read = Some((id, json!({"cwd":cwd,"relativePath":skill.path})));
             }
         }
         if preview.body.is_empty() {
@@ -90,11 +137,12 @@ pub(crate) fn open(app: &mut App, tx: &mut Tx, thread: &ThreadRef, source: &str)
         }
     } else if let Some(record) = record {
         if kind == Some("thread") {
-            let Some(id) = record["threadId"].as_str() else { return false };
-            let target = ThreadRef {
-                environment: record["environmentId"].as_str().unwrap_or(&thread.environment).into(),
-                thread: id.into(),
+            let (Some(environment), Some(id)) =
+                (record["environmentId"].as_str(), record["threadId"].as_str())
+            else {
+                return close(app, tx, thread);
             };
+            let target = ThreadRef { environment: environment.into(), thread: id.into() };
             let store = app.get::<Store>();
             if let Some(row) = store.thread(&target) {
                 preview.title = row.title.to_string();
@@ -120,15 +168,15 @@ pub(crate) fn open(app: &mut App, tx: &mut Tx, thread: &ThreadRef, source: &str)
     }
     app.get_mut::<Composer>().draft_mut(thread).preview = Some(preview);
     tx.animated();
-    if let Some(payload) = read {
+    if let Some((id, payload)) = read {
         let place = thread.clone();
-        let source = source.to_owned();
         app.call(&thread.environment, "projects.readFile", payload, move |app, tx, result| {
             let Ok(file) = result else { return };
             let preview =
                 app.get_mut::<Composer>().drafts.get_mut(&place).and_then(|d| d.preview.as_mut());
             if let Some(preview) = preview
-                && preview.source == source
+                && preview.read.as_ref() == Some(&id)
+                && file["exists"] != false
                 && file["truncated"] != true
                 && let Some(body) =
                     file["contents"].as_str().and_then(t3_composer_menus::skill_instructions)
@@ -154,6 +202,17 @@ pub(crate) fn banner(app: &App, thread: &ThreadRef) -> Option<El> {
     let preview = app.get::<Composer>().drafts.get(thread)?.preview.as_ref()?;
     let c = &app.colors;
     let title = text(preview.title.clone()).font(font::ROW).color(c.text).truncate().shrink();
+    if preview.hovered {
+        return Some(
+            col()
+                .w_full()
+                .px(16.0)
+                .py(8.0)
+                .gap(4.0)
+                .child(title)
+                .child(text(preview.body.clone()).font(font::SMALL).color(c.text_muted).wrap()),
+        );
+    }
     let open = preview.target.clone().map(|target| {
         Button::new(t(app, "Open thread", &[]))
             .kind(ButtonKind::Ghost)
@@ -190,6 +249,70 @@ mod tests {
     use super::*;
     use crate::draft::Draft;
     use serde_json::json;
+
+    #[test]
+    fn hover_uses_only_the_named_machine_and_draft_and_leaves_clicks_open() {
+        let mut app = App::default();
+        t3_prefs::register_in(&mut app, &std::env::temp_dir().join(t3_store::new_id().as_ref()));
+        t3_store::register(&mut app);
+        let target = t3_store::fixtures::fill(&mut app).long;
+        let own = ThreadRef { thread: "draft".into(), ..target.clone() };
+        let other = ThreadRef { environment: "remote".into(), ..own.clone() };
+        let mut composer = Composer::default();
+        let link = "[Earlier](t3-context://v1/thread/a)";
+        let remote = "[Elsewhere](t3-context://v1/thread/b)";
+        let prompt = format!("Å {link} {remote} $example ");
+        let records = vec![
+            json!({"contextId":"a","kind":"thread","environmentId":target.environment,"threadId":target.thread}),
+            json!({"contextId":"b","kind":"thread","environmentId":"remote","threadId":target.thread}),
+        ];
+        let draft = Draft::new(&prompt, records, true);
+        let second = draft.edit.text.find("Elsewhere").unwrap();
+        let skill = draft.edit.text.find("example").unwrap();
+        composer.drafts.insert(own.clone(), draft);
+        composer.drafts.insert(other.clone(), Draft::new(link, Vec::new(), true));
+        app.insert(composer);
+        let mut tx = Tx::default();
+        let at = "Å ".len();
+        hover(&mut app, &mut tx, &own, Some(at));
+        hover(&mut app, &mut tx, &own, Some(at + 1));
+        let preview = app.get::<Composer>().drafts[&own].preview.as_ref().unwrap();
+        assert_eq!(preview.target.as_ref(), Some(&target));
+        assert_eq!(preview.title, app.get::<Store>().thread(&target).unwrap().title);
+        hover(&mut app, &mut tx, &other, Some(0));
+        assert!(app.get::<Composer>().drafts[&other].preview.is_none());
+        hover(&mut app, &mut tx, &own, Some(second));
+        let preview = app.get::<Composer>().drafts[&own].preview.as_ref().unwrap();
+        assert!(preview.target.is_none());
+        assert_eq!(preview.title, "Elsewhere");
+        hover(&mut app, &mut tx, &own, Some(skill));
+        assert!(app.get::<Composer>().drafts[&own].preview.is_none());
+        hover(&mut app, &mut tx, &own, Some(at));
+        hover(&mut app, &mut tx, &own, None);
+        assert!(app.get::<Composer>().drafts[&own].preview.is_none());
+        assert!(show(&mut app, &mut tx, &own, link, false));
+        hover(&mut app, &mut tx, &own, None);
+        assert_eq!(
+            app.get::<Composer>().drafts[&own].preview.as_ref().unwrap().target.as_ref(),
+            Some(&target)
+        );
+    }
+
+    #[test]
+    fn literal_links_do_not_copy_chip_records() {
+        let mut app = App::default();
+        let mut composer = Composer::default();
+        let thread = ThreadRef { environment: "local".into(), thread: "a".into() };
+        let records = vec![
+            json!({"version":1,"kind":"note","contextId":"a","label":"Note","payload":{"text":"private"}}),
+        ];
+        let mut draft = Draft::new("", records, true);
+        draft.edit.insert("[Note](t3-context://v1/note/a)");
+        draft.edit.set_selection(0, draft.edit.text.len());
+        composer.drafts.insert(thread.clone(), draft);
+        app.insert(composer);
+        assert!(copy(&app, &thread).is_none());
+    }
 
     #[test]
     fn selected_chips_keep_their_records_across_drafts() {
