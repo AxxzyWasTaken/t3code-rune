@@ -124,7 +124,8 @@ pub(super) fn footer(app: &App, slide: &Slide) -> Option<El> {
     if !slide.hidden && slide.notes.is_empty() {
         return None;
     }
-    let line = |value| text(value).font(font::SMALL).color(app.colors.text_muted).wrap().w_full();
+    let line =
+        |value| text(value).font(font::SMALL).color(app.colors.text_muted).wrap_anywhere().w_full();
     let mut footer = col().w_full().pt(8.0).gap(4.0);
     if slide.hidden {
         footer = footer.child(line(t(app, "Hidden slide", &[])));
