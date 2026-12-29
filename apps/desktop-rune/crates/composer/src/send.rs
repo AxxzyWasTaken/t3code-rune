@@ -599,13 +599,7 @@ fn run_command(app: &mut App, tx: &mut Tx, thread: &ThreadRef, prompt: &str) -> 
             crate::set_text(app, tx, thread, "");
             app.emit(tx, intent::Navigate(Route::Page("usage")));
         }
-        ("/side" | "/btw", rest) => match side_chat_blocked(app, thread) {
-            None => side_chat(app, tx, thread, rest),
-            Some(reason) => {
-                let title = t(app, "Side chat not started", &[]);
-                toast(app, tx, Toast::error(title).description(reason));
-            }
-        },
+        ("/side" | "/btw", rest) => start_side_chat(app, tx, thread, Some(rest)),
         _ => return false,
     }
     true
@@ -652,7 +646,7 @@ pub(crate) fn fork(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     _ = target.set(fork);
 }
 
-pub(crate) fn side_chat_blocked(app: &App, thread: &ThreadRef) -> Option<String> {
+pub fn side_chat_blocked(app: &App, thread: &ThreadRef) -> Option<String> {
     let it = app.get::<Store>().thread(thread);
     let reason = match it {
         None => "Side chats start after the first message.",
@@ -667,13 +661,17 @@ pub(crate) fn side_chat_blocked(app: &App, thread: &ThreadRef) -> Option<String>
     Some(t(app, reason, &[]))
 }
 
-fn side_chat(app: &mut App, tx: &mut Tx, thread: &ThreadRef, prompt: &str) {
-    let written = Sent::take(app, tx, thread, Vec::new());
-    let choice = t3_model_picker::choice(app, thread);
-    let first = (!prompt.is_empty()).then(|| NewMessage {
-        model_selection: Some(choice.model),
+/// Only a slash command owns the draft. Opening a blank side chat from the panel leaves it alone.
+pub fn start_side_chat(app: &mut App, tx: &mut Tx, thread: &ThreadRef, command: Option<&str>) {
+    if let Some(reason) = side_chat_blocked(app, thread) {
+        let title = t(app, "Side chat not started", &[]);
+        return toast(app, tx, Toast::error(title).description(reason));
+    }
+    let written = command.map(|_| Sent::take(app, tx, thread, Vec::new()));
+    let first = command.filter(|prompt| !prompt.is_empty()).map(|prompt| NewMessage {
+        model_selection: Some(t3_model_picker::choice(app, thread).model),
         title_seed: Some(truncated(&plain(prompt))),
-        context: written.context.clone(),
+        context: written.as_ref().and_then(|it| it.context.clone()),
         ..NewMessage::text(prompt)
     });
     let parent = thread.clone();
@@ -681,11 +679,15 @@ fn side_chat(app: &mut App, tx: &mut Tx, thread: &ThreadRef, prompt: &str) {
     let made = target.clone();
     let title = Some("Side chat");
     let side = t3_store::fork(app, tx, thread, None, true, title, move |app, tx, result| {
-        let Some(side) = made.get().cloned() else { return };
         if let Err(error) = result {
-            return written.give_back(app, tx, &parent, words(&error));
+            if let Some(written) = written {
+                return written.give_back(app, tx, &parent, words(&error));
+            }
+            let title = t(app, "Side chat not started", &[]);
+            return toast(app, tx, Toast::error(title).description(words(&error)));
         }
-        if let Some(first) = first {
+        let Some(side) = made.get().cloned() else { return };
+        if let (Some(first), Some(written)) = (first, written) {
             let parent = parent.clone();
             t3_store::send_message(app, tx, &side, first, move |app, tx, result| {
                 if let Err(error) = result {
