@@ -1,7 +1,10 @@
 //! Installing and signing in: what the server says about each followed instance, and the calls that
 //! change it.
 
+mod callback;
+
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use rune::{TextEdit, Tx};
 use serde::Deserialize;
@@ -167,6 +170,7 @@ pub struct Account {
     then_sign_in: Option<(String, String)>,
     /// Open the sign-in page of this flow as soon as it has one.
     opening: Option<String>,
+    listener: Option<Arc<()>>,
     subscriptions: Vec<Subscription>,
 }
 
@@ -227,6 +231,7 @@ fn subscribe(
                 }
                 StreamEvent::End(Err(error)) if !matches!(error, RpcError::Interrupted) => {
                     let account = account_mut(app, &to);
+                    account.listener = None;
                     account.lost = true;
                     account.subscriptions.clear();
                 }
@@ -241,6 +246,7 @@ fn on_auth(app: &mut App, tx: &mut Tx, target: &Target, value: Value) {
         let error =
             t!(app, "Could not read the sign-in request. Update T3 Code Rune and try again.");
         let account = account_mut(app, target);
+        account.listener = None;
         account.auth = None;
         account.error = Some(error);
         return;
@@ -248,6 +254,15 @@ fn on_auth(app: &mut App, tx: &mut Tx, target: &Target, value: Value) {
     let account = account_mut(app, target);
     let finished = auth.phase == "succeeded"
         && account.auth.as_ref().is_some_and(|before| before.phase != "succeeded");
+    if auth.phase != "waiting"
+        || !auth.takes_callback()
+        || account
+            .auth
+            .as_ref()
+            .is_none_or(|before| before.flow_id != auth.flow_id || before.url() != auth.url())
+    {
+        account.listener = None;
+    }
     if account.auth.as_ref().is_some_and(|before| before.flow_id != auth.flow_id) {
         account.callback = TextEdit::default();
         account.credentials.clear();
@@ -352,14 +367,19 @@ pub fn sign_in(app: &mut App, _: &mut Tx, target: &Target, method: Option<&str>,
 }
 
 fn is_local(app: &App, env: &str) -> bool {
+    // An SSH tunnel also has a loopback address, but the provider runs at the far end.
+    if let Some(connection) = t3_backend::connection(app, env) {
+        return connection.kind == t3_backend::ConnectionKind::Local;
+    }
     let base = app.environments.get(env).map_or("", |environment| &environment.http_base);
-    let host = base.split("://").nth(1).unwrap_or_default();
-    ["127.0.0.1", "localhost", "[::1]"].iter().any(|local| host.starts_with(local))
+    url::Url::parse(base)
+        .is_ok_and(|url| matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")))
 }
 
 pub fn cancel_sign_in(app: &mut App, target: &Target) {
     let account = account_mut(app, target);
     account.opening = None;
+    account.listener = None;
     if let Some(flow) = account.auth.as_ref().and_then(|auth| auth.flow_id.clone()) {
         call(app, target, "provider.auth.cancel", json!({ "flowId": flow }), done);
     }
@@ -460,6 +480,11 @@ pub fn send_callback(app: &mut App, target: &Target) {
     if url.is_empty() {
         return;
     }
+    account.listener = None;
+    complete(app, target, flow, url);
+}
+
+fn complete(app: &mut App, target: &Target, flow: String, url: String) {
     let payload = json!({ "flowId": flow, "callbackUrl": url });
     call(app, target, "provider.auth.complete", payload, |app, _, target, _| {
         account_mut(app, target).callback = TextEdit::default();
@@ -487,7 +512,57 @@ pub fn copy_link(app: &mut App, tx: &mut Tx, target: &Target) {
     }
 }
 
+/// Bind before opening the browser. Leave manual paste available if the port is busy.
+fn listen(app: &mut App, target: &Target, url: &str) -> Result<(), &'static str> {
+    let Some(row) = account(app, target) else {
+        return Ok(());
+    };
+    let Some(auth) = &row.auth else {
+        return Ok(());
+    };
+    if row.listener.is_some()
+        || auth.phase != "waiting"
+        || auth.url() != Some(url)
+        || !auth.takes_callback()
+        || is_local(app, &target.env)
+        || crate::instances::row(app, target).is_none_or(|row| row.driver() != "codex")
+    {
+        return Ok(());
+    }
+    const FAILED: &str =
+        "Could not receive ChatGPT sign-in on this computer. Try again or paste the redirect URL.";
+    let (Some(flow), Some(handle)) = (auth.flow_id.clone(), app.handle.clone()) else {
+        return Err(FAILED);
+    };
+    let to = target.clone();
+    let listener = callback::listen(url, move |live, answer| {
+        handle.update(move |app: &mut App, _: &mut Tx| {
+            let Some(row) = app.get_mut::<Accounts>().0.get_mut(&to) else {
+                return;
+            };
+            // A cancelled listener can have a response already waiting on the UI thread.
+            if row.listener.as_ref().is_none_or(|current| !live.ptr_eq(&Arc::downgrade(current))) {
+                return;
+            }
+            row.listener = None;
+            if let Some(url) = answer {
+                complete(app, &to, flow, url);
+            } else {
+                let error = t!(app, "Could not finish sign-in on this computer. Try again.");
+                account_mut(app, &to).error = Some(error);
+            }
+        });
+    });
+    account_mut(app, target).listener = Some(listener.ok_or(FAILED)?);
+    Ok(())
+}
+
 fn open_page(app: &mut App, tx: &mut Tx, target: &Target, url: &str) {
+    if let Err(reason) = listen(app, target, url) {
+        let reason = t!(app, reason);
+        account_mut(app, target).error = Some(reason);
+        return;
+    }
     let is_web = url.starts_with("https://") || url.starts_with("http://");
     let error = if !is_web {
         Some("This sign-in link is not a web address, so it was not opened.")
@@ -496,6 +571,9 @@ fn open_page(app: &mut App, tx: &mut Tx, target: &Target, url: &str) {
     } else {
         None
     };
+    if error.is_some() {
+        account_mut(app, target).listener = None;
+    }
     let error = error.map(|error| t!(app, error));
     account_mut(app, target).error = error;
 }
