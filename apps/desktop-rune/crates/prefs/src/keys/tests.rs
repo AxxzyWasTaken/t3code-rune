@@ -119,3 +119,19 @@ fn a_recorded_key_is_the_shortcut_that_matches_it() {
     assert_eq!(wire_text(&chord).as_deref(), Some("mod+shift+k"));
     assert!(chord.matches_tx(&event, &tx));
 }
+
+#[test]
+fn assigned_recent_shortcuts_take_precedence_over_window_tabs() {
+    let platform = KeyPlatform::current();
+    let normal = with_window_shortcuts(&defaults());
+    let recent = parsed(&[
+        ("ctrl+tab", "thread.recent.next", ""),
+        ("ctrl+shift+tab", "thread.recent.previous", ""),
+    ]);
+    let assigned = with_window_shortcuts(&recent);
+    for (rule, tab) in recent.iter().zip(["tabs.next", "tabs.previous"]) {
+        assert_eq!(chord_in(&normal, tab, platform), Some(rule.chord));
+        assert_eq!(chord_in(&assigned, &rule.command, platform), Some(rule.chord));
+        assert_eq!(chord_in(&assigned, tab, platform), None);
+    }
+}
