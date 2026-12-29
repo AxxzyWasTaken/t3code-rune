@@ -285,8 +285,12 @@ impl Files {
         if let Some(file) = self.open.get(key) {
             file.used.set(self.clock.get());
         }
-        let due =
-            self.open.get(key).is_none_or(|file| file.stale && !file.loading && !file.has_draft());
+        let due = self.open.get(key).is_none_or(|file| {
+            file.stale
+                && !file.loading
+                && !file.has_draft()
+                && (!file.writing_comment() || self.may_read(key).is_none())
+        });
         due && self.asked.borrow_mut().insert(key.clone())
     }
 
@@ -312,6 +316,7 @@ impl Files {
             .filter(|(key, file)| {
                 !self.mounted.contains_key(*key)
                     && !file.has_draft()
+                    && !file.writing_comment()
                     && !file.loading
                     && !file.saving_copy
             })
@@ -350,6 +355,7 @@ impl Content {
             Self::Text(file) => {
                 file.loaded.capacity()
                     + file.edit.text.len()
+                    + file.comments.cache_bytes()
                     + file.table.as_ref().map_or(0, |table| table.len())
             }
             _ => 0,
@@ -392,6 +398,10 @@ impl OpenFile {
     pub fn outdate(&mut self, key: &FileKey) {
         self.stale |= key.attachment.is_none()
             || matches!(self.content, Content::Loading | Content::Failed(_));
+    }
+
+    pub fn writing_comment(&self) -> bool {
+        matches!(&self.content, Content::Text(text) if text.commenting.as_ref().is_some_and(|form| form.draft.is_some()))
     }
 
     pub fn has_draft(&self) -> bool {

@@ -350,7 +350,13 @@ impl Sent {
         } else {
             format!("{}\n\n{since}", self.prompt)
         };
-        crate::set_text(app, tx, thread, whole.trim_start());
+        // Restore a whole prompt even if the new draft starts with a code block.
+        let mut restored = Draft::new(whole.trim_start(), Vec::new(), draft.is_rich());
+        restored.edit.focused = draft.edit.focused;
+        draft.edit = restored.edit;
+        input::changed(app, tx, thread);
+        tx.animated();
+        app.emit(tx, crate::notes::Restored(thread.clone()));
         if !self.attachments.is_empty() {
             t3_attachments::put_back(app, tx, thread, self.attachments);
         }
@@ -693,21 +699,29 @@ mod tests {
         app.insert(Composer::default());
         let thread = super::ThreadRef { environment: "local".into(), thread: "main".into() };
         let other = super::ThreadRef { thread: "side".into(), ..thread.clone() };
+        app.get_mut::<Composer>().rich = true;
         crate::insert(app, tx, &thread, "Look here");
-        let id = notes::add(app, tx, &thread, "a.rs L1", "old");
-        notes::update(app, &thread, &id, "a.rs L10", "new");
+        app.get_mut::<Composer>().draft_mut(&thread).edit.set_selection(0, 9);
+        let id = notes::add(app, tx, &thread, "[id].rs L1", "old");
+        assert!(notes::contains(app, &thread, &id));
+        notes::update(app, &thread, &id, "[id].rs L10", "new");
         assert!(notes::contains(app, &thread, &id));
         assert!(!notes::contains(app, &other, &id));
 
         let sent = super::Sent::take(app, tx, &thread, Vec::new());
-        assert!(sent.prompt.starts_with("Look here [a.rs L10]"));
+        assert!(sent.prompt.starts_with("Look here [&#91;id&#93;.rs L10]"));
         assert_eq!(sent.context.as_ref().unwrap()["records"][0]["payload"]["text"], "new");
         assert!(!notes::contains(app, &thread, &id));
+        crate::insert(app, tx, &thread, "```\ncode\n```");
         sent.give_back(app, tx, &thread, "offline".into());
         assert!(notes::contains(app, &thread, &id));
         notes::remove(app, tx, &thread, &id);
         notes::update(app, &thread, &id, "a.rs L11", "gone");
-        assert_eq!(crate::text(app, &thread).trim(), "Look here");
+        let restored = crate::text(app, &thread);
+        assert!(restored.starts_with("Look here") && restored.ends_with("```\ncode\n```"));
+        let second = notes::add(app, tx, &thread, "b.rs L1", "another");
+        assert!(notes::contains(app, &thread, &second));
+        notes::remove(app, tx, &thread, &second);
         assert!(app.get::<Composer>().drafts[&thread].context().is_none());
         t3_prefs::flush(app);
         let _ = std::fs::remove_dir_all(folder);

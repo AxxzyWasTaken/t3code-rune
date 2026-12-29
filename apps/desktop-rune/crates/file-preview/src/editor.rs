@@ -87,7 +87,11 @@ pub fn view(
         }
         editor = editor.width(Some(available)).height(height);
     }
-    if let Some((start, end)) = file.marked_lines() {
+    if let Some((start, end)) = file.marked_lines()
+        && text.commenting.as_ref().is_none_or(|form| {
+            form.detached.is_none() && form.owner.as_ref().is_none_or(|owner| owner == thread)
+        })
+    {
         let bytes = text::line_bytes(&text.edit.text, start, end);
         let fill = LineFill::new(bytes.start, bytes.end).bg(c.row_selected).radius(0.0);
         editor = editor.line_fill(fill).line_fills_include_gutter(true);
@@ -97,7 +101,7 @@ pub fn view(
         let fill = LineFill::new(bytes.start, bytes.end).bg(c.row_selected).radius(0.0);
         editor = editor.line_fill(fill).line_fills_include_gutter(true);
     }
-    let editor = wire(editor, key).build(&app.kit);
+    let editor = wire(editor, thread, key).build(&app.kit);
     let of = key.clone();
     el().key(body_key(key))
         .w_full()
@@ -118,7 +122,8 @@ pub fn body_key(key: &FileKey) -> String {
     format!("{}:body", key.id())
 }
 
-fn wire(editor: CodeEditor, key: &FileKey) -> CodeEditor {
+fn wire(editor: CodeEditor, thread: &ThreadRef, key: &FileKey) -> CodeEditor {
+    let owner = thread.clone();
     let lens = key.clone();
     let changed = key.clone();
     let selected = key.clone();
@@ -134,11 +139,14 @@ fn wire(editor: CodeEditor, key: &FileKey) -> CodeEditor {
         .on_key(move |app: &mut App, event, tx| on_key(app, tx, &keys, event))
         .on_blur(move |app: &mut App, _| write::flush(app, &left))
         .on_gutter_press(move |app: &mut App, event: GutterEvent, tx| {
+            if app.get::<Files>().file(&gutter).is_some_and(OpenFile::writing_comment) {
+                return true;
+            }
             match event.phase {
                 GutterPhase::Down | GutterPhase::Move => {
                     selection::select_lines(app, &gutter, event.anchor_line, event.line);
                 }
-                GutterPhase::Up => selection::comment(app, tx, &gutter),
+                GutterPhase::Up => selection::comment(app, tx, &owner, &gutter),
                 GutterPhase::Cancel => {
                     selection::dismiss(app, tx, &gutter);
                 }
@@ -153,7 +161,10 @@ pub fn on_key(app: &mut App, tx: &mut Tx, key: &FileKey, event: &KeyEvent) -> bo
         Key::Command('f') if !event.mods.shift && !event.mods.alt => find::open(app, tx, key),
         // Saving is automatic; the shortcut only skips the wait.
         Key::Command('s') if !event.mods.shift && !event.mods.alt => write::flush(app, key),
-        Key::Escape => return selection::dismiss(app, tx, key),
+        // The focused form handles Escape itself. Another thread can show this file too.
+        Key::Escape if !app.get::<Files>().file(key).is_some_and(OpenFile::writing_comment) => {
+            return selection::dismiss(app, tx, key);
+        }
         _ => return false,
     }
     true

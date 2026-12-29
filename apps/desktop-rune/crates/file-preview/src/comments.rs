@@ -1,4 +1,4 @@
-//! The draft owns the comment. Keep its position here only while its chip is present.
+//! The draft owns the comment. Track its position even while a send is in flight.
 
 use std::ops::Range;
 
@@ -29,7 +29,11 @@ fn remap(bytes: &Range<usize>, at: usize, removed: usize, inserted: usize) -> Op
     let after = at + removed;
     // Removing complete rows leaves the original quote in the prompt. Never
     // attach it to the unrelated line that took their place.
-    if inserted == 0 && at <= bytes.start && after >= bytes.end && removed > bytes.len() {
+    if at <= bytes.start
+        && after >= bytes.end
+        && removed > bytes.len()
+        && (inserted == 0 || at < bytes.start || after > bytes.end + 1)
+    {
         return None;
     }
     let start =
@@ -58,11 +62,17 @@ pub struct Comments {
 }
 
 impl Comments {
+    pub fn cache_bytes(&self) -> usize {
+        self.previous.capacity() + self.entries.iter().map(|it| it.body.capacity()).sum::<usize>()
+    }
+
+    pub fn track(&mut self, edit: &TextEdit) {
+        self.previous.clone_from(&edit.text);
+        self.revision = edit.content_revision();
+    }
+
     pub fn add(&mut self, edit: &TextEdit, comment: Comment) {
-        if self.entries.is_empty() {
-            self.previous.clone_from(&edit.text);
-            self.revision = edit.content_revision();
-        }
+        self.track(edit);
         self.entries.push(comment);
     }
 
@@ -83,50 +93,69 @@ impl Comments {
     }
 }
 
+fn quote(key: &FileKey, edit: &TextEdit, comment: &Comment) -> (String, String) {
+    let lines = lines(edit, comment.bytes.clone());
+    let label = format!("{} {}", key.name(), source::range_label(lines));
+    let language = editor::language(key).unwrap_or_default();
+    let code = &edit.text[comment.bytes.clone()];
+    (label, source::review_comment(&key.path, lines, language, code, &comment.body))
+}
+
+pub fn restored(app: &mut App, thread: &ThreadRef) {
+    let mut updates = Vec::new();
+    for (key, file) in &app.get::<Files>().open {
+        let crate::Content::Text(text) = &file.content else { continue };
+        for comment in &text.comments.entries {
+            if comment.shown(app, thread) {
+                updates.push((comment.id.clone(), quote(key, &text.edit, comment)));
+            }
+        }
+    }
+    for (id, (label, body)) in updates {
+        notes::update(app, thread, &id, &label, &body);
+    }
+}
+
 pub fn edited(app: &mut App, key: &FileKey) {
     let Some(text) = app.get_mut::<Files>().text_mut(key) else { return };
-    if text.comments.entries.is_empty() {
+    let comments = &mut text.comments;
+    let form = text.commenting.as_mut().filter(|it| it.draft.is_some() && it.detached.is_none());
+    if comments.entries.is_empty() && form.is_none() {
         return;
     }
-    let mut comments = std::mem::take(&mut text.comments);
-    comments.entries.retain(|it| notes::contains(app, &it.thread, &it.id));
-    if comments.entries.is_empty() {
-        return;
-    }
-    let Some(text) = app.get_mut::<Files>().text_mut(key) else { return };
     let edit = &text.edit;
     let (at, removed, inserted) = comments.change(edit);
-    let mut updates = Vec::new();
-    comments.entries.retain_mut(|comment| {
-        if at > comment.bytes.end {
-            return true;
-        }
-        let Some(mut mapped) = remap(&comment.bytes, at, removed, inserted) else {
-            return false;
-        };
-        if at + removed > comment.bytes.end
+    let map = |bytes: &Range<usize>| {
+        let mut mapped = remap(bytes, at, removed, inserted)?;
+        if at + removed > bytes.end
             && mapped.end > mapped.start
             && edit.text.as_bytes()[mapped.end - 1] == b'\n'
         {
             mapped.end -= 1;
         }
-        let lines = lines(edit, mapped);
-        let bytes = source::line_bytes(&edit.text, lines.0, lines.1);
-        let code = &edit.text[bytes.clone()];
-        comment.bytes = bytes;
-        let label = format!("{} {}", key.name(), source::range_label(lines));
-        let language = editor::language(key).unwrap_or_default();
-        let body = source::review_comment(&key.path, lines, language, code, &comment.body);
-        updates.push((comment.thread.clone(), comment.id.clone(), label, body));
+        Some(lines(edit, mapped))
+    };
+    if let Some(form) = form {
+        let bytes = source::line_bytes(&comments.previous, form.lines.0, form.lines.1);
+        if let Some(lines) = map(&bytes) {
+            form.lines = lines;
+        } else {
+            form.detached = Some(comments.previous[bytes].into());
+        }
+    }
+    let mut updates = Vec::new();
+    // A chip may be absent while sending. Keep tracking its position without adding it back.
+    comments.entries.retain_mut(|comment| {
+        if at > comment.bytes.end {
+            return true;
+        }
+        let Some(lines) = map(&comment.bytes) else { return false };
+        comment.bytes = source::line_bytes(&edit.text, lines.0, lines.1);
+        updates.push((comment.thread.clone(), comment.id.clone(), quote(key, edit, comment)));
         true
     });
-    if comments.entries.is_empty() {
-        return;
-    }
-    comments.previous.clone_from(&edit.text);
-    comments.revision = edit.content_revision();
-    text.comments = comments;
-    for (thread, id, label, body) in updates {
+    comments.track(edit);
+    for (thread, id, (label, body)) in updates {
         notes::update(app, &thread, &id, &label, &body);
     }
 }
@@ -228,6 +257,7 @@ mod tests {
         assert_eq!(remap(&(4..7), 4, 4, 0), None);
         assert_eq!(remap(&(4..7), 3, 4, 0), None);
         assert_eq!(remap(&(4..7), 4, 3, 0), Some(4..4));
+        assert_eq!(remap(&(4..7), 0, 12, 6), None);
     }
 
     #[test]
@@ -245,5 +275,44 @@ mod tests {
         let bytes = remap(&(4..7), at, removed, inserted).unwrap();
         assert_eq!(lines(&edit, bytes.clone()), (3, 3));
         assert_eq!(&edit.text[bytes], "two");
+    }
+
+    #[test]
+    fn an_open_draft_survives_gutter_presses_and_tracks_edits_until_deletion() {
+        use crate::{Content, Kind, OpenFile, selection};
+        let mut app = App::default();
+        let tx = &mut Tx::default();
+        let thread = ThreadRef { environment: "local".into(), thread: "one".into() };
+        let key = FileKey {
+            environment: thread.environment.clone(),
+            cwd: "/work".into(),
+            path: "notes".into(),
+            attachment: None,
+        };
+        let mut file = OpenFile::new(thread.clone(), Kind::Text);
+        file.content = Content::Text(Box::new(TextFile::new("one\ntwo".into(), 7)));
+        let mut files = Files::default();
+        files.open.insert(key.clone(), file);
+        app.insert(files);
+        selection::select_lines(&mut app, &key, 1, 1);
+        selection::comment(&mut app, tx, &thread, &key);
+        let text = app.get_mut::<Files>().text_mut(&key).unwrap();
+        text.commenting.as_mut().unwrap().draft.as_mut().unwrap().insert("Keep this");
+        selection::select_lines(&mut app, &key, 0, 0);
+        selection::comment(&mut app, tx, &thread, &key);
+        let form = app.get::<Files>().text(&key).unwrap().commenting.as_ref().unwrap();
+        assert_eq!(form.draft.as_ref().unwrap().text, "Keep this");
+        assert_eq!(form.lines, (2, 2));
+        let edit = &mut app.get_mut::<Files>().text_mut(&key).unwrap().edit;
+        edit.set_caret(0);
+        edit.insert("above\n");
+        edited(&mut app, &key);
+        let text = app.get_mut::<Files>().text_mut(&key).unwrap();
+        assert_eq!(text.commenting.as_ref().unwrap().lines, (3, 3));
+        text.edit.set_selection(9, 13);
+        text.edit.insert("");
+        edited(&mut app, &key);
+        let form = app.get::<Files>().text(&key).unwrap().commenting.as_ref().unwrap();
+        assert_eq!(form.detached.as_deref(), Some("two"));
     }
 }

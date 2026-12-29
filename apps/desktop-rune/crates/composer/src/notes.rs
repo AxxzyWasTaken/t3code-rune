@@ -5,6 +5,9 @@ use t3_core::{App, ThreadRef};
 
 use crate::{Composer, Draft, input, saved, tokens};
 
+/// A failed send put the original chips back. Their source may have moved meanwhile.
+pub struct Restored(pub ThreadRef);
+
 pub fn add(app: &mut App, tx: &mut Tx, thread: &ThreadRef, label: &str, body: &str) -> String {
     let id = input::add_context(app, tx, thread, label, body);
     crate::focus(app, tx, thread);

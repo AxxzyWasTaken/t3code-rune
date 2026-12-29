@@ -65,6 +65,9 @@ pub(crate) fn context_id(source: &str) -> Option<&str> {
 }
 
 pub(crate) fn context_link(label: &str, kind: &str, id: &str) -> String {
+    // The chip parser accepts escaped brackets, including route names like [id].tsx.
+    let label = label.replace('[', "&#91;").replace(']', "&#93;").replace(['\r', '\n'], " ");
+    let label = if label.len() < MAX_LABEL { &label } else { kind };
     format!("[{label}]({CONTEXT_HREF}{kind}/{id})")
 }
 

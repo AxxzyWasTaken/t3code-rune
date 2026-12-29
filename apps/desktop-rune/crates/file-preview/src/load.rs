@@ -52,6 +52,13 @@ pub fn load(app: &mut App, tx: &mut Tx, key: &FileKey, thread: &ThreadRef) {
         .open
         .entry(key.clone())
         .or_insert_with(|| OpenFile::new(thread.clone(), Kind::of(&key.path)));
+    if file.writing_comment() {
+        file.stale = true;
+        if files.may_read(key).is_none() {
+            check_access(app, tx, key);
+        }
+        return;
+    }
     file.thread = thread.clone();
     file.stale = false;
     file.seen = seen;

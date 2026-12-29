@@ -17,7 +17,11 @@ const REST: Duration = Duration::from_millis(180);
 const TOOLBAR: [f32; 2] = [186.0, 38.0];
 const FORM: [f32; 2] = [340.0, 128.0];
 
+#[derive(Default)]
 pub struct Commenting {
+    pub owner: Option<ThreadRef>,
+    /// If the lines disappear while typing, keep the original quote with the draft.
+    pub detached: Option<String>,
     /// First and last line, counted from 1.
     pub lines: (u32, u32),
     /// The comment being written. None while only the buttons show.
@@ -49,7 +53,7 @@ fn quiet(app: &mut App, key: &FileKey) {
         let (anchor, focus) = text.edit.range();
         let selection = anchor.min(focus)..anchor.max(focus);
         let lines = text::selected_lines(&text.edit.text, selection);
-        text.commenting = lines.map(|lines| Commenting { lines, draft: None });
+        text.commenting = lines.map(|lines| Commenting { lines, ..Default::default() });
         tx.animated();
     });
 }
@@ -71,20 +75,35 @@ pub fn scrolled(app: &mut App, key: &FileKey) {
 /// Selects whole lines, counted from 0, as the pointer moves along their numbers.
 pub fn select_lines(app: &mut App, key: &FileKey, anchor: usize, line: usize) {
     let Some(text) = app.get_mut::<Files>().text_mut(key) else { return };
+    if text.commenting.as_ref().is_some_and(|it| it.draft.is_some()) {
+        return;
+    }
     let lines = (anchor.min(line) as u32 + 1, anchor.max(line) as u32 + 1);
     let bytes = text::line_bytes(&text.edit.text, lines.0, lines.1);
     text.edit.set_selection(bytes.start, bytes.end);
     text.moves += 1;
-    text.commenting = can_quote(key).then_some(Commenting { lines, draft: None });
+    text.commenting = can_quote(key).then_some(Commenting { lines, ..Default::default() });
 }
 
 fn form_key(key: &FileKey) -> String {
     format!("{}:comment", key.id())
 }
 
-pub fn comment(app: &mut App, tx: &mut Tx, key: &FileKey) {
-    let Some(text) = app.get_mut::<Files>().text_mut(key) else { return };
+pub fn comment(app: &mut App, tx: &mut Tx, thread: &ThreadRef, key: &FileKey) {
+    let Some(file) = app.get_mut::<Files>().file_mut(key) else { return };
+    let crate::Content::Text(text) = &mut file.content else { return };
     if let Some(commenting) = &mut text.commenting {
+        if commenting.draft.is_some() {
+            return;
+        }
+        // A read started before this form opened must not discard what the person types.
+        if file.loading {
+            file.request += 1;
+            file.loading = false;
+            file.stale = true;
+        }
+        text.comments.track(&text.edit);
+        commenting.owner = Some(thread.clone());
         commenting.draft = Some(TextEdit::new(""));
         tx.focus_when_shown(form_key(key), false);
         tx.animated();
@@ -108,10 +127,14 @@ fn send(app: &mut App, tx: &mut Tx, thread: &ThreadRef, key: &FileKey) {
     let files = app.get::<Files>();
     let Some(text) = files.text(key) else { return };
     let Some(commenting) = &text.commenting else { return };
+    if commenting.owner.as_ref().is_some_and(|owner| owner != thread) {
+        return;
+    }
     let comment = commenting.draft.as_ref().map_or("", |draft| draft.text.as_str());
     let lines = commenting.lines;
     let bytes = text::line_bytes(&text.edit.text, lines.0, lines.1);
-    let code = &text.edit.text[bytes.clone()];
+    let detached = commenting.detached.is_some();
+    let code = commenting.detached.as_deref().unwrap_or(&text.edit.text[bytes.clone()]);
     let language = editor::language(key).unwrap_or_default();
     let context = AddContext {
         thread: thread.clone(),
@@ -125,7 +148,7 @@ fn send(app: &mut App, tx: &mut Tx, thread: &ThreadRef, key: &FileKey) {
         return;
     }
     let id = t3_composer::notes::add(app, tx, thread, &context.label, &context.body);
-    if let Some(text) = app.get_mut::<Files>().text_mut(key) {
+    if !detached && let Some(text) = app.get_mut::<Files>().text_mut(key) {
         text.edit.set_caret(bytes.end);
         text.comments
             .add(&text.edit, crate::comments::Comment { thread: thread.clone(), id, bytes, body });
@@ -140,6 +163,9 @@ pub fn overlay(
     text: &TextFile,
 ) -> Option<El> {
     let commenting = text.commenting.as_ref()?;
+    if commenting.owner.as_ref().is_some_and(|owner| owner != thread) {
+        return None;
+    }
     let [left, top, width, height] = cx.layout(&editor::body_key(key))?;
     let size = if commenting.draft.is_some() { FORM } else { TOOLBAR };
     let bytes = text::line_bytes(&text.edit.text, commenting.lines.0, commenting.lines.1);
@@ -170,7 +196,7 @@ fn surface(app: &App, content: El) -> El {
 }
 
 fn toolbar(app: &App, thread: &ThreadRef, key: &FileKey) -> El {
-    let thread = thread.clone();
+    let (thread, owner) = (thread.clone(), thread.clone());
     let (quote, comment_on) = (key.clone(), key.clone());
     let button = |icon, label: String| {
         Button::new(label).lead(icon).kind(ButtonKind::Ghost).size(ButtonSize::Sm)
@@ -184,7 +210,7 @@ fn toolbar(app: &App, thread: &ThreadRef, key: &FileKey) -> El {
         t_in(app, "verb, adds a comment on selected code", "Comment", &[]),
     )
     .key("comment")
-    .on_press(move |app, tx| comment(app, tx, &comment_on));
+    .on_press(move |app, tx| comment(app, tx, &owner, &comment_on));
     let quote = quote.build(app).label(t(app, "Quote selection in composer", &[]));
     let comment = comment.build(app).label(t(app, "Comment on selection", &[]));
     let buttons = row().gap(2.0).padding(4.0).child(quote).child(comment);
