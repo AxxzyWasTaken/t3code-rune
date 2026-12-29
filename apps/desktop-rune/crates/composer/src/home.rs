@@ -272,6 +272,70 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_project_handoff_leaves_the_old_draft_and_skips_the_default_worktree() {
+        let mut app = App::default();
+        let mut tx = Tx::default();
+        let dir = std::env::temp_dir().join(&*new_id());
+        t3_prefs::register_in(&mut app, &dir);
+        t3_store::register(&mut app);
+        t3_branch::register(&mut app);
+        t3_model_picker::register(&mut app);
+        t3_composer_menus::register(&mut app);
+        t3_attachments::register(&mut app);
+        t3_queue::register(&mut app);
+        t3_requests::register(&mut app);
+        crate::register(&mut app);
+        let environment: EnvironmentId = "here".into();
+        let project: Id = "atlas".into();
+        let projects = serde_json::json!([{
+            "id": "atlas", "title": "Atlas", "workspaceRoot": "/atlas",
+            "defaultThreadEnvMode": "worktree"
+        }]);
+        t3_store::fixtures::fill_machine(&mut app, &environment, projects);
+        let old = crate::new_thread(&mut app, &mut tx, &environment, &project);
+        assert_eq!(t3_branch::draft(&app, &old).unwrap().mode, t3_branch::Mode::Worktree);
+        crate::set_text(&mut app, &mut tx, &old, "Keep this");
+        app.emit(
+            &mut tx,
+            t3_core::intent::ComposeTask {
+                target: t3_core::intent::DraftTarget::Project {
+                    environment: environment.clone(),
+                    project: project.clone(),
+                },
+                context: vec![("PR #42".into(), "Review".into())],
+                prompt: "Explain this pull request.".into(),
+            },
+        );
+        let thread = crate::current(&app).unwrap();
+        assert_eq!(crate::text(&app, &old), "Keep this");
+        assert_eq!(thread.environment, environment);
+        assert_eq!(crate::unsent_project(&app, &thread), Some(&project));
+        assert!(app.get::<Store>().thread(&thread).is_none());
+        let draft = t3_branch::draft(&app, &thread).unwrap();
+        assert_eq!(draft.mode, t3_branch::Mode::Local);
+        assert_eq!(draft.machine, t3_branch::Machine::Picked);
+        assert!(draft.explicit && draft.branch.is_none() && draft.worktree_path.is_none());
+        let text = crate::text(&app, &thread);
+        assert!(text.contains("PR #42") && text.ends_with("Explain this pull request."));
+        let edit = &mut app.get_mut::<Composer>().draft_mut(&old).edit;
+        edit.set_selection(0, edit.text.len());
+        app.emit(
+            &mut tx,
+            t3_core::intent::ComposeTask {
+                target: t3_core::intent::DraftTarget::Thread(old.clone()),
+                context: vec![("PR #42".into(), "Review".into())],
+                prompt: "Why?".into(),
+            },
+        );
+        let appended = crate::text(&app, &old);
+        assert!(appended.starts_with("Keep this ") && appended.ends_with("Why?"));
+        assert!(appended.contains("PR #42"));
+        assert_eq!(crate::text(&app, &thread), text);
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn moving_within_a_machine_cancels_the_pending_send() {
         let mut app = App::default();
         let mut tx = Tx::default();

@@ -122,11 +122,13 @@ pub struct ShowGuide {
 /// Work for an agent: what to ask it, and labelled text to attach.
 #[derive(Clone, Debug, Default)]
 pub struct Task {
+    /// Only fixes need the pull request branch checked out.
+    pub checkout: bool,
     pub prompt: String,
     pub context: Vec<(String, String)>,
 }
 
-/// Opens a thread on the pull request at this address and hands it the task.
+/// Opens a draft or a checkout for the pull request at this address.
 pub type HandOff = fn(&mut App, &mut Tx, &EnvironmentId, &str, Task);
 
 /// Says how to start a thread on a pull request when none is open beside it. Until this is

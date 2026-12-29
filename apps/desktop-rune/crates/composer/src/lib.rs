@@ -148,6 +148,30 @@ pub fn register(app: &mut App) {
     offline::register(app);
     stop::register(app);
     suggestion::register(app);
+    app.on::<intent::ComposeTask>(|app, tx, draft| {
+        let thread = match &draft.target {
+            intent::DraftTarget::Project { environment, project } => {
+                let thread = home::start_in_tab(app, tx, environment, project);
+                t3_branch::start_in_project(app, &thread);
+                thread
+            }
+            intent::DraftTarget::Thread(thread) => {
+                let edit = &mut app.get_mut::<Composer>().draft_mut(thread).edit;
+                edit.set_caret(edit.text.len());
+                thread.clone()
+            }
+        };
+        for (label, body) in &draft.context {
+            input::add_context(app, tx, &thread, label, body);
+        }
+        if !draft.prompt.is_empty() {
+            insert(app, tx, &thread, &draft.prompt);
+        }
+        match draft.target {
+            intent::DraftTarget::Project { .. } => show_draft(app, tx, &thread),
+            intent::DraftTarget::Thread(_) => focus(app, tx, &thread),
+        }
+    });
     app.on::<intent::InsertText>(|app, tx, it| {
         insert(app, tx, &it.thread, &it.text);
         focus(app, tx, &it.thread);

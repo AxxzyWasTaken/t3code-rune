@@ -33,7 +33,7 @@ pub use draft::{
     Balancing, Draft, DraftMoved, Machine, Mode, PullRequestCheckout, balance_draft,
     balanced_machines, begin_draft, draft, end_draft, is_finding_base, is_same_repository,
     keep_machine_while, launches, move_draft, move_draft_to_clone, show_balancing, start_beside,
-    start_like, workspace,
+    start_in_project, start_like, workspace,
 };
 pub use place::{machines_to_add, project_folder};
 pub use pull_request::open_pull_request_checkout;

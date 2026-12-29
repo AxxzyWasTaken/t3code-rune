@@ -51,7 +51,7 @@ pub fn register(app: &mut App) {
     });
     t3_pr_code::on_hand_off(app, |app, tx, environment, url, task| {
         let key = Key::new(environment, url);
-        handoff::check_out(app, tx, &key, handoff::Checkout::Worktree, Some(task));
+        handoff::start_task(app, tx, &key, task);
     });
 }
 
