@@ -3,6 +3,7 @@
 mod add;
 mod address;
 mod balance;
+mod diagnosis;
 mod link_dialog;
 pub use link_dialog::dialog as link_dialog;
 pub mod linked;
@@ -32,6 +33,7 @@ struct Connections {
     unfolded: HashSet<String>,
     /// Rows whose routes are unfolded.
     routes: HashSet<String>,
+    diagnostics: HashSet<String>,
     dragging: Option<routes::Held>,
 }
 
