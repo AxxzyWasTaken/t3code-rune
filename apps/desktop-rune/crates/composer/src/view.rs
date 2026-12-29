@@ -64,6 +64,7 @@ fn for_thread(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, embedded: bool) -
     if let Some(it) = crate::provider_agent(app, thread) {
         return base_frame(thread).child(limited(width).child(read_only(app, cx, thread, it)));
     }
+    t3_requests::pasted::dialog(app, secrets::Message(thread.clone()));
     let is_home = if embedded { crate::is_unsent(app, thread) } else { app.route == Route::Home };
     // The list hangs over the page, so opening it moves nothing. On the home page the room is
     // under the box and the heading over it.
@@ -97,6 +98,7 @@ fn base_frame(thread: &ThreadRef) -> El {
         .px(16.0)
         .pb(12.0)
         .on_unmount(move |app: &mut App, tx: &mut Tx| {
+            t3_requests::pasted::dismiss(app, tx, &left);
             let motion = app.get_mut::<EditorMotion>();
             motion.places.get_mut().remove(&left);
             motion.rooms.get_mut().remove(&left);
@@ -386,7 +388,11 @@ fn footer(app: &App, cx: &mut Cx<App>, thread: &ThreadRef) -> El {
         .w_full()
         .gap(2.0)
         .items_center()
-        .child(t3_attachments::attach_button(app, thread))
+        .child(t3_attachments::attach_button(
+            app,
+            thread,
+            t3_requests::pasted::available(app, thread).then_some(secrets::open),
+        ))
         .child(row().grow(1.0).shrink().min_w(0.0).clip_x().children(branch));
     let base = if narrow {
         base.child(col().w_full().child(picker))
@@ -648,7 +654,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn closing_one_composer_releases_only_its_motion() {
+    fn closing_one_composer_releases_its_dialog_and_only_its_motion() {
         let size = (800.0, 600.0);
         let scene = rune::App::new(rune::AppSpec::new(
             "Two composers",
@@ -668,11 +674,16 @@ mod tests {
                 EditorPlace { height: Live::new(50.0), left: 0.0, away: false, back: None },
             );
         }
+        t3_requests::register(&mut rt.state);
+        t3_ui::register(&mut rt.state);
         rt.state.insert(motion);
         rt.state.insert(threads);
         rt.frame(0.016);
+        rt.update(|app, tx| t3_requests::pasted::open(app, tx, &side));
+        assert!(t3_ui::is_open(&rt.state, "add-secret"));
         rt.update(|app, _| app.insert(vec![main.clone()]));
         rt.frame(0.016);
+        assert!(!t3_ui::is_open(&rt.state, "add-secret"));
         let motion = rt.state.get::<EditorMotion>();
         assert!(motion.rooms.borrow().contains_key(&main));
         assert!(motion.places.borrow().contains_key(&main));
