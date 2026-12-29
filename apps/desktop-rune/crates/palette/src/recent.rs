@@ -309,6 +309,16 @@ mod tests {
         app.get_mut::<Recent>().open = Some(open);
         let tab = KeyEvent { key: Key::Tab, mods: Mods { ctrl: true, ..Mods::default() } };
         assert!(on_key(&mut app, &tab, &mut tx));
+        let reverse = KeyEvent { key: Key::Tab, mods: Mods { shift: true, ..tab.mods } };
+        assert!(on_key(&mut app, &reverse, &mut tx));
+        assert_eq!(app.get::<Recent>().open.as_ref().unwrap().at, 1);
+        let escape = KeyEvent { key: Key::Escape, mods: tab.mods };
+        assert!(on_key(&mut app, &escape, &mut tx));
+        app.emit(&mut tx, t3_desktop::ModifiersChanged(Mods::default()));
+        assert_eq!(app.route, Route::Thread(fixtures.long.clone()));
+
+        app.get_mut::<Recent>().open = Switcher::new(&app, false);
+        assert!(on_key(&mut app, &tab, &mut tx));
         assert_eq!(app.get::<Recent>().visits.len(), 3);
         app.emit(&mut tx, t3_desktop::ModifiersChanged(Mods::default()));
         assert_eq!(app.route, Route::Thread(third.clone()));

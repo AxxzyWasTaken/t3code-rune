@@ -192,9 +192,22 @@ fn active_environment(app: &App) -> Option<EnvironmentId> {
 
 /// Every rule in effect, lowest priority first.
 pub fn bindings(app: &App) -> Arc<[Binding]> {
+    with_window_shortcuts(&server_bindings(app))
+}
+
+fn with_window_shortcuts(server: &[Binding]) -> Arc<[Binding]> {
     static RUNE: LazyLock<Vec<Binding>> = LazyLock::new(|| parsed(defaults::RUNE));
     static TABS: LazyLock<Vec<Binding>> = LazyLock::new(|| parsed(defaults::TABS));
-    RUNE.iter().chain(&*server_bindings(app)).chain(&*TABS).cloned().collect()
+    // Recent-thread shortcuts have no defaults. An explicit assignment such as
+    // Ctrl+Tab must win over the window's built-in tab navigation.
+    let recent =
+        |rule: &&Binding| matches!(&*rule.command, "thread.recent.next" | "thread.recent.previous");
+    RUNE.iter()
+        .chain(server.iter().filter(|rule| !recent(rule)))
+        .chain(&*TABS)
+        .chain(server.iter().filter(recent))
+        .cloned()
+        .collect()
 }
 
 fn server_bindings(app: &App) -> Arc<[Binding]> {
