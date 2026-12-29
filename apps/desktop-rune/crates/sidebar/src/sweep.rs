@@ -1,6 +1,6 @@
 //! A drag on a row action previews a range. The rows stay put until release.
 
-use rune::{Drag, Phase, Picked, Tx};
+use rune::{Drag, Phase, Tx};
 use t3_core::{App, ThreadRef};
 
 use crate::drag::RowTag;
@@ -44,21 +44,20 @@ pub fn drag(app: &mut App, tx: &mut Tx, thread: &ThreadRef, drag: &mut Drag) {
             let released = drag.phase == Phase::Up;
             let [x, y] = drag.window;
             tx.elements_at_in(LIST, x, y, move |app: &mut App, hits, tx| {
-                aim(app, tx, hits, released)
+                aim(app, tx, hits.iter().find_map(|hit| hit.data::<RowTag>()), released)
             });
         }
     }
 }
 
-fn aim(app: &mut App, tx: &mut Tx, hits: Vec<Picked>, released: bool) {
+fn aim(app: &mut App, tx: &mut Tx, hit: Option<&RowTag>, released: bool) {
     let Some(sweep) = &app.get::<Sidebar>().sweep else { return };
     let list = state::list(app);
-    let hit = hits.iter().find_map(|hit| hit.data::<RowTag>());
     let mut threads = match hit {
         Some(RowTag(key)) => range(&list, &sweep.origin, sweep.section, key),
         None => Vec::new(),
     };
-    threads.retain(|thread| app.environments.contains_key(&thread.environment));
+    // Let the same store actions as a click handle saved rows and offline undo.
     if !released {
         if sweep.threads == threads {
             return tx.live_only();
@@ -96,4 +95,25 @@ pub fn range(list: &List, origin: &ThreadRef, section: Section, target: &str) ->
             _ => None,
         })
         .collect()
+}
+
+#[test]
+fn a_saved_thread_can_be_swept_without_a_live_connection() {
+    let dir = std::env::temp_dir().join(format!("sweep-{}", t3_store::new_id()));
+    let (mut app, mut tx) = (App::default(), Tx::default());
+    t3_prefs::register_in(&mut app, &dir);
+    t3_store::register(&mut app);
+    t3_sidebar_chrome::register(&mut app);
+    t3_bots::register(&mut app);
+    app.insert(Sidebar::load(&app));
+    let fixtures = t3_store::fixtures::fill(&mut app);
+    let origin = ThreadRef { environment: fixtures.long.environment, thread: "issue".into() };
+    let hit = RowTag(crate::list::thread_key(&origin, false));
+    app.get_mut::<Sidebar>().sweep =
+        Some(Sweep { origin: origin.clone(), section: Section::Active, threads: vec![] });
+    assert!(app.environments.is_empty());
+    aim(&mut app, &mut tx, Some(&hit), false);
+    assert_eq!(app.get::<Sidebar>().sweep.as_ref().unwrap().threads, [origin]);
+    drop(app);
+    let _ = std::fs::remove_dir_all(dir);
 }
