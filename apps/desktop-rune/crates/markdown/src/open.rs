@@ -188,13 +188,15 @@ pub fn link_menu(
     app: &mut App,
     tx: &mut Tx,
     thread: Option<&ThreadRef>,
+    key: &str,
     href: &str,
     point: [f32; 2],
 ) {
     if matches!(links::target(href), Target::Fragment(_) | Target::Image(_) | Target::Thread(_)) {
         return;
     }
-    app.get_mut::<State>().menu = Some(LinkMenu { href: href.to_owned(), thread: thread.cloned() });
+    app.get_mut::<State>().menu =
+        Some(LinkMenu { key: key.into(), href: href.to_owned(), thread: thread.cloned() });
     t3_ui::open_menu_at(app, tx, LINK_MENU, point);
 }
 
@@ -202,7 +204,7 @@ fn fill(app: &App, open: &LinkMenu, menu: Menu) -> Menu {
     let thread = open.thread.clone();
     match links::target(&open.href) {
         Target::File(file) | Target::NamedFile(file) => file_items(app, thread, file, menu),
-        Target::Web(url) => web_items(app, thread, url, menu),
+        Target::Web(url) => web_items(app, thread, &open.key, url, menu),
         _ => menu,
     }
 }
@@ -243,7 +245,11 @@ fn reveal_file(app: &App, thread: &ThreadRef, path: &str) {
     });
 }
 
-fn web_items(app: &App, thread: Option<ThreadRef>, url: String, menu: Menu) -> Menu {
+fn web_items(app: &App, thread: Option<ThreadRef>, key: &str, url: String, menu: Menu) -> Menu {
+    let menu = menu.maybe(thread.as_ref().and_then(|thread| {
+        let item = app.try_get::<crate::PullRequestMenuItem>()?;
+        (item.0)(app, thread, key, &url)
+    }));
     let environment = thread.as_ref().map(|thread| thread.environment.clone());
     let menu = match thread.filter(|_| in_app(&url)) {
         Some(thread) => {

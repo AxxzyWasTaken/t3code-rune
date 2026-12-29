@@ -429,7 +429,7 @@ impl Painter<'_> {
             })
             .on_link_key(version)
             .on_link_secondary(move |app: &mut App, href, at: PointerPress, tx: &mut Tx| {
-                open::link_menu(app, tx, menu.thread.as_ref(), href, [at.x, at.y]);
+                open::link_menu(app, tx, menu.thread.as_ref(), &menu.key, href, [at.x, at.y]);
             })
             .on_link_secondary_key(version)
             .images(move |source| pictures.media.get(&pictures.picture_key(source)))

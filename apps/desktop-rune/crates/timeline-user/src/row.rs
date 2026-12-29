@@ -110,6 +110,7 @@ fn draw_words(note: &Note, files: &Files, marks: Option<Marks>) -> El {
         let markdown = markdown.trim();
         let dialect = Dialect::new().hard_breaks(true).html_as_text(true);
         let marks = marks.map(|marks| marks.markdown(markdown, dialect));
+        let (owner, key) = (note.thread.clone(), note.key.to_owned());
         Markdown::new(markdown)
             .key(format!("markdown-{}", note.key))
             .dialect(dialect)
@@ -120,6 +121,12 @@ fn draw_words(note: &Note, files: &Files, marks: Option<Marks>) -> El {
             .on_link_tx(move |app: &mut App, url: &str, tx: &mut Tx| {
                 if !url.starts_with(SCHEME) {
                     follow(app, tx, &opened, url);
+                }
+            })
+            .link_menu(false)
+            .on_link_secondary(move |app: &mut App, href, at: rune::PointerPress, tx: &mut Tx| {
+                if !href.starts_with(SCHEME) {
+                    t3_markdown::link_menu(app, tx, Some(&owner), &key, href, [at.x, at.y]);
                 }
             })
             .on_inline_text(move |ctx, _| decorate(&chips, &thread, ctx))

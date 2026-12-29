@@ -54,13 +54,13 @@ pub fn decorate(look: &Look, ctx: &InlineTextCtx<'_>, text: &str) -> InlineDecor
 // The inline box sits outside the clickable text. Keep one accessible link for both.
 fn change_icon(icon: El, look: &Look, href: &str) -> El {
     let (thread, url) = (look.thread.clone(), href.to_owned());
-    let (menu_thread, menu_url) = (thread.clone(), url.clone());
+    let (menu_thread, menu_url, key) = (thread.clone(), url.clone(), look.key.clone());
     icon.a11y_hidden()
         .cursor(Cursor::Pointer)
         .help(href)
         .on_press(move |app: &mut App, tx: &mut Tx| open::web(app, tx, thread.as_ref(), &url))
         .on_secondary_press(move |app: &mut App, at: PointerPress, tx: &mut Tx| {
-            open::link_menu(app, tx, menu_thread.as_ref(), &menu_url, [at.x, at.y]);
+            open::link_menu(app, tx, menu_thread.as_ref(), &key, &menu_url, [at.x, at.y]);
         })
 }
 
