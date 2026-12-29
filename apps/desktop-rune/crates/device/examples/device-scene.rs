@@ -53,7 +53,12 @@ fn setup(app: &mut App) {
 }
 
 fn view(app: &App, cx: &mut Cx<App>) -> El {
-    el().w_full().h_full().on_mount(connect).child(t3_device::panel(app, cx, &thread()))
+    el().w_full().h_full().on_mount(connect).child(t3_device::panel(
+        app,
+        cx,
+        &thread(),
+        t3_device::active_key(app, &thread()).as_ref(),
+    ))
 }
 
 fn connect(app: &mut App, _: &mut Tx) {

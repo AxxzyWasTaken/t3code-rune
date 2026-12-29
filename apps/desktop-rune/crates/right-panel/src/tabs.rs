@@ -111,10 +111,10 @@ fn strip(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, shown: &Tabs) -> El {
     let widths = |id: &String| cx.layout_size(&tab_key(id)).map_or(0.0, |[width, _]| width);
     let widths: Vec<f32> = ids.iter().map(widths).collect();
     let tabs = shown.surfaces.iter().enumerate().map(|(index, surface)| {
-        if *surface == Surface::Device
-            && let Some(edit) = &app.get::<Shown>().rename
+        if let Some((id, edit)) = &app.get::<Shown>().rename
+            && *id == ids[index]
         {
-            return name_field(app, edit);
+            return name_field(app, id, edit);
         }
         let tab = tab(app, thread, shown, surface, &ids[index]);
         draggable(app, thread, tab, &ids[index], index, &widths)
@@ -190,8 +190,9 @@ fn tab(app: &App, owner: &ThreadRef, shown: &Tabs, surface: &Surface, id: &str) 
         tab.on_double_press(move |app: &mut App, tx: &mut Tx| {
             update(app, tx, &owner, |tabs| tabs.keep(&id));
         })
-    } else if *surface == Surface::Device {
-        tab.on_double_press(rename)
+    } else if *surface == Surface::Device || surface.device().is_some() {
+        let id = id.to_owned();
+        tab.on_double_press(move |app: &mut App, tx: &mut Tx| rename(app, tx, &id))
     } else {
         tab
     };
@@ -208,49 +209,58 @@ fn tab(app: &App, owner: &ThreadRef, shown: &Tabs, surface: &Surface, id: &str) 
     };
     let tab = if picked { tab.border(1.0, c.focus) } else { tab };
     let dot = titles::dot(app, owner, surface);
+    let tab = if let Some(device) = surface.device() {
+        let source = surface.source();
+        let thread = source.as_ref().unwrap_or(owner);
+        tab.help(format!("{title}\n{}", device.description(app, thread)))
+    } else {
+        tab
+    };
+    let name = text(title.clone())
+        .key("title")
+        .font(if preview { font::SMALL.italic() } else { font::SMALL })
+        .color(ink)
+        .truncate()
+        .shrink()
+        .min_w(0.0);
+    let name = if surface.device().is_some() { name } else { name.help_when_truncated(title) };
     let tab = tab_strip::contents(
         tab,
         active,
         mark,
         close_button,
-        text(title.clone())
-            .key("title")
-            .font(if preview { font::SMALL.italic() } else { font::SMALL })
-            .color(ink)
-            .truncate()
-            .shrink()
-            .min_w(0.0)
-            .help_when_truncated(title),
+        name,
         dot.map(|color| t3_ui::status_dot(color, 6.0).key("dot")),
     );
     let menu_key = format!("panel-tab-menu-{id}");
     t3_ui::context_menu(app, &menu_key, tab, |menu| tab_menu(app, owner, shown, surface, id, menu))
 }
 
-fn rename(app: &mut App, tx: &mut Tx) {
+fn rename(app: &mut App, tx: &mut Tx, id: &str) {
     if tx.mods().shift {
         return;
     }
     let Some(owner) = crate::current(app) else { return };
-    let mut edit = rune::TextEdit::new(titles::title(app, &owner, &Surface::Device));
+    let Some(surface) = crate::tabs(app, &owner).and_then(|tabs| tabs.surface(id)) else { return };
+    let mut edit = rune::TextEdit::new(titles::title(app, &owner, surface));
     edit.set_selection(0, edit.text.len());
-    app.get_mut::<Shown>().rename = Some(edit);
-    tx.scroll_into_view_in(STRIP, tab_key("device"));
+    app.get_mut::<Shown>().rename = Some((id.to_owned(), edit));
+    tx.scroll_into_view_in(STRIP, tab_key(id));
     tx.focus_when_shown("panel-device-name", true);
 }
 
 fn finish_rename(app: &mut App, tx: &mut Tx) {
-    let Some(edit) = app.get_mut::<Shown>().rename.take() else { return };
+    let Some((id, edit)) = app.get_mut::<Shown>().rename.take() else { return };
     let Some(owner) = crate::current(app) else { return };
     let title = edit.text.trim();
     update(app, tx, &owner, |tabs| {
-        tabs.device_title = (!title.is_empty()).then(|| title.to_owned());
+        tabs.rename_device(&id, (!title.is_empty()).then(|| title.to_owned()));
     });
 }
 
-fn name_field(app: &App, edit: &rune::TextEdit) -> El {
+fn name_field(app: &App, id: &str, edit: &rune::TextEdit) -> El {
     let field = input(edit, t(app, "Rename", &[]), FieldSize::Compact)
-        .on_edit_opt(|app: &mut App| app.get_mut::<Shown>().rename.as_mut())
+        .on_edit_opt(|app: &mut App| app.get_mut::<Shown>().rename.as_mut().map(|(_, edit)| edit))
         .on_submit(finish_rename)
         .on_blur(finish_rename)
         .on_key_preview(|app: &mut App, event: &KeyEvent, _: &mut Tx| {
@@ -262,7 +272,7 @@ fn name_field(app: &App, edit: &rune::TextEdit) -> El {
         })
         .build(&app.kit)
         .key("panel-device-name");
-    row().key(tab_key("device")).w(144.0).h(28.0).child(field)
+    row().key(tab_key(id)).w(144.0).h(28.0).child(field)
 }
 
 fn t_close(app: &App, title: &str) -> String {
@@ -302,10 +312,10 @@ fn tab_menu(
     };
     let last = shown.surfaces.last().is_some_and(|last| last.id() == id);
     menu.maybe(main_view)
-        .maybe(
-            (*surface == Surface::Device)
-                .then(|| MenuItem::new(t(app, "Rename", &[])).on_select(rename)),
-        )
+        .maybe((*surface == Surface::Device || surface.device().is_some()).then(|| {
+            let id = id.to_owned();
+            MenuItem::new(t(app, "Rename", &[])).on_select(move |app, tx| rename(app, tx, &id))
+        }))
         .maybe(
             (shown.preview.as_deref() == Some(id))
                 .then(|| act(t(app, "Keep open", &[]), Tabs::keep)),

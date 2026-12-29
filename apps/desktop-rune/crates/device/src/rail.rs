@@ -227,7 +227,7 @@ impl Rail<'_> {
                 .item(
                     MenuItem::new(t(app, "Close device panel", &[]))
                         .icon(Icon::X)
-                        .on_select(self.on(|app, _, thread| state::close(app, thread))),
+                        .on_select(self.on(state::close)),
                 )
                 .separator()
                 .item(

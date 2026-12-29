@@ -32,6 +32,8 @@ const SPLIT_WIDTH: &str = "rightPanel.splitWidth";
 struct RightPanel {
     /// By `environment:thread`. Includes closed panels with previous automatic offers.
     threads: HashMap<String, Tabs>,
+    /// The owner and tab where a device was picked, until it starts or the tab closes.
+    picking: HashMap<ThreadRef, (ThreadRef, String)>,
 }
 
 /// The panel as one window has it on screen.
@@ -42,7 +44,7 @@ struct Shown {
     /// Tabs picked with a shift click, to close or move together.
     selected: Vec<String>,
     dragging: Option<t3_ui::tab_strip::Dragging>,
-    rename: Option<rune::TextEdit>,
+    rename: Option<(String, rune::TextEdit)>,
     strip: tabs::Strip,
     widths: frame::Widths,
     resizing: Option<(String, f32)>,
@@ -58,7 +60,7 @@ pub fn register(app: &mut App) {
         Some((key[THREADS.len()..].to_owned(), tabs))
     });
     let threads = threads.collect();
-    app.insert(RightPanel { threads });
+    app.insert(RightPanel { threads, picking: HashMap::new() });
     app.insert_per_window::<Shown>();
     reopen::register(app);
     page_notes::register(app);
@@ -69,24 +71,52 @@ pub fn register(app: &mut App) {
         let (owner, surface) = destination(app, &open.thread, (&open.panel).into());
         show(app, tx, &owner, surface);
     });
-    app.on::<t3_preview::DockDevice>(|app, tx, dock| {
-        // The side chat may have left the screen when its device started floating.
-        let mut surface = Surface::Device;
-        if dock.host != dock.thread {
-            surface = surface.in_chat(&dock.thread);
+    app.on::<t3_device::Picking>(|app, _, picking| {
+        let owner = panel_owner(app, &picking.0);
+        let Some(id) = tabs(app, &owner).and_then(|tabs| tabs.active.clone()) else { return };
+        app.get_mut::<RightPanel>().picking.insert(picking.0.clone(), (owner, id));
+    });
+    app.on::<t3_device::Picked>(|app, tx, picked| {
+        let Some((owner, picker)) = app.get_mut::<RightPanel>().picking.remove(&picked.0) else {
+            return;
+        };
+        let surface = device_tab(&owner, &picked.0, picked.1.clone());
+        update(app, tx, &owner, |tabs| tabs.picked(&picker, surface));
+    });
+    app.on::<t3_device::Closed>(|app, tx, closed| {
+        let owner = panel_owner(app, &closed.0);
+        let id = tabs(app, &owner)
+            .and_then(|tabs| {
+                tabs.surfaces.iter().find(|surface| {
+                    surface.source().as_ref().unwrap_or(&owner) == &closed.0
+                        && surface.device().is_some_and(|target| target.key == closed.1)
+                })
+            })
+            .map(Surface::id);
+        if let Some(id) = id {
+            reopen::closing(app, tx, &owner, |tabs| tabs.close(|other| other == id));
         }
+    });
+    app.on::<t3_preview::DockDevice>(|app, tx, dock| {
+        let surface = device_tab(&dock.host, &dock.thread, dock.target.clone());
         show(app, tx, &dock.host, surface);
     });
     app.on::<t3_device::Revealed>(|app, tx, opened| {
         if app.get::<Shown>().sheet_layout.get() {
             return;
         }
-        let (owner, surface) = destination(app, &opened.thread, Surface::Device);
-        t3_device::select(app, &opened.thread, opened.device.clone());
+        let Some(target) = t3_device::Target::find(app, &opened.thread, &opened.device) else {
+            return;
+        };
+        let owner = panel_owner(app, &opened.thread);
+        let surface = device_tab(&owner, &opened.thread, target);
         if tabs(app, &owner).is_some_and(|tabs| tabs.is_showing(&surface)) {
             return;
         }
-        if t3_prefs::client::settings(app).browser_auto_show_floating_preview {
+        let showing_device = tabs(app, &owner)
+            .is_some_and(|tabs| tabs.open && tabs.active().and_then(Surface::device).is_some());
+        if !showing_device && t3_prefs::client::settings(app).browser_auto_show_floating_preview {
+            t3_device::select(app, &opened.thread, opened.device.clone());
             t3_preview::float_device(app, tx, &owner, &opened.thread);
         } else {
             show(app, tx, &owner, surface);
@@ -349,6 +379,11 @@ fn panel_owner(app: &App, source: &ThreadRef) -> ThreadRef {
     }
 }
 
+fn device_tab(owner: &ThreadRef, source: &ThreadRef, target: t3_device::Target) -> Surface {
+    let tab = Surface::DeviceTab { target, title: None };
+    if owner == source { tab } else { tab.in_chat(source) }
+}
+
 fn destination(app: &App, source: &ThreadRef, surface: Surface) -> (ThreadRef, Surface) {
     if matches!(surface, Surface::WorkflowRun { .. })
         && let Some(owner) = current(app)
@@ -413,7 +448,7 @@ fn apply(app: &mut App, tx: &mut Tx, thread: &ThreadRef, change: impl FnOnce(&mu
         } else {
             shown.selected.retain(|id| after.surface(id).is_some());
         }
-        if !after.open || !after.surfaces.contains(&Surface::Device) {
+        if !after.open || shown.rename.as_ref().is_some_and(|(id, _)| after.surface(id).is_none()) {
             shown.rename = None;
         }
     }
@@ -427,7 +462,7 @@ fn apply(app: &mut App, tx: &mut Tx, thread: &ThreadRef, change: impl FnOnce(&mu
         .active()
         .filter(|active| before.open && !after.open && after.surfaces.contains(active));
     if after.open
-        && let Some(surface) = after.active().filter(|surface| surface.shows(&Surface::Device))
+        && let Some(surface) = after.active().filter(|surface| surface.device().is_some())
     {
         t3_preview::hide_device(app, tx, surface.source().as_ref().unwrap_or(thread), None);
     }
@@ -438,6 +473,9 @@ fn apply(app: &mut App, tx: &mut Tx, thread: &ThreadRef, change: impl FnOnce(&mu
             t3_file_preview::flush(app, closed.source().as_ref().unwrap_or(thread), path);
         }
     }
+    app.get_mut::<RightPanel>()
+        .picking
+        .retain(|_, (owner, id)| owner != thread || after.surface(id).is_some());
     if after.is_blank() {
         app.get_mut::<RightPanel>().threads.remove(&key);
         ui_state::remove(app, &saved);
@@ -449,8 +487,9 @@ fn apply(app: &mut App, tx: &mut Tx, thread: &ThreadRef, change: impl FnOnce(&mu
         let source = surface.source().unwrap_or_else(|| thread.clone());
         if surface.is_browser() {
             t3_preview::panel_closed(app, tx, thread, &source);
-        } else if surface.shows(&Surface::Device)
+        } else if let Some(target) = surface.device()
             && t3_prefs::client::settings(app).browser_auto_show_floating_preview
+            && t3_device::active_key(app, &source).as_ref() == Some(&target.key)
         {
             t3_preview::float_device(app, tx, thread, &source);
         }

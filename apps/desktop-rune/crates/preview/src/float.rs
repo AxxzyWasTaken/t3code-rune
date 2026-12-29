@@ -34,6 +34,7 @@ pub struct FloatRequested(pub ThreadRef);
 pub struct DockDevice {
     pub host: ThreadRef,
     pub thread: ThreadRef,
+    pub target: t3_device::Target,
 }
 
 pub struct Float {
@@ -167,8 +168,9 @@ pub fn dock(app: &mut App, tx: &mut Tx, host: &ThreadRef) {
         }
         Content::Device(key) => {
             t3_device::set_floating(app, &thread, false);
-            t3_device::select(app, &thread, key);
-            app.emit(tx, DockDevice { host: host.clone(), thread });
+            if let Some(target) = t3_device::Target::find(app, &thread, &key) {
+                app.emit(tx, DockDevice { host: host.clone(), thread, target });
+            }
             return;
         }
     };
