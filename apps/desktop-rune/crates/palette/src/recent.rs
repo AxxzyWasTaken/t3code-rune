@@ -287,6 +287,9 @@ mod tests {
         t3_prefs::register_in(&mut app, &dir);
         t3_store::register(&mut app);
         t3_branch::register(&mut app);
+        t3_composer_menus::register(&mut app);
+        t3_model_picker::register(&mut app);
+        t3_queue::register(&mut app);
         t3_requests::register(&mut app);
         t3_attachments::register(&mut app);
         t3_composer::register(&mut app);
