@@ -2,7 +2,7 @@
 //! new thread where the pull request page knows how to open one. Nothing is sent from here.
 
 use rune::Tx;
-use t3_core::intent::{AddContext, InsertText};
+use t3_core::intent::{ComposeTask, DraftTarget};
 use t3_core::{App, Route, ThreadRef};
 use t3_prefs::t;
 use t3_ui::{Toast, toast};
@@ -43,15 +43,22 @@ pub fn hand_off(app: &mut App, tx: &mut Tx, key: &Key, task: impl FnOnce(&Detail
         }
         return;
     };
-    let task = task(&detail, true);
-    for (label, body) in task.context {
-        app.emit(tx, AddContext { thread: thread.clone(), label, body });
-    }
-    if !task.prompt.is_empty() {
-        app.emit(tx, InsertText { thread, text: task.prompt });
-    }
+    task(&detail, true).append_to(app, tx, thread);
     let title = t(app, "Added to the composer", &[]);
     toast(app, tx, Toast::success(title));
+}
+
+impl Task {
+    pub fn append_to(self, app: &mut App, tx: &mut Tx, thread: ThreadRef) {
+        app.emit(
+            tx,
+            ComposeTask {
+                target: DraftTarget::Thread(thread),
+                context: self.context,
+                prompt: self.prompt,
+            },
+        );
+    }
 }
 
 fn cut(text: &str) -> String {

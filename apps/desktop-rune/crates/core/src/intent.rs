@@ -16,10 +16,16 @@ pub struct NewTab {
     pub project: Arc<str>,
 }
 
-/// Opens a fresh, unsent message in the project folder on this machine.
-pub struct ProjectDraft {
-    pub environment: EnvironmentId,
-    pub project: Arc<str>,
+pub enum DraftTarget {
+    /// Open a fresh draft in this project folder on this machine.
+    Project { environment: EnvironmentId, project: Arc<str> },
+    /// Append to the open composer without replacing any selected text.
+    Thread(ThreadRef),
+}
+
+/// Prepare a task for the user to review and send.
+pub struct ComposeTask {
+    pub target: DraftTarget,
     pub context: Vec<(String, String)>,
     pub prompt: String,
 }

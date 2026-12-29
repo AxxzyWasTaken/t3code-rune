@@ -294,9 +294,11 @@ mod tests {
         crate::set_text(&mut app, &mut tx, &old, "Keep this");
         app.emit(
             &mut tx,
-            t3_core::intent::ProjectDraft {
-                environment: environment.clone(),
-                project: project.clone(),
+            t3_core::intent::ComposeTask {
+                target: t3_core::intent::DraftTarget::Project {
+                    environment: environment.clone(),
+                    project: project.clone(),
+                },
                 context: vec![("PR #42".into(), "Review".into())],
                 prompt: "Explain this pull request.".into(),
             },
@@ -312,6 +314,20 @@ mod tests {
         assert!(draft.explicit && draft.branch.is_none() && draft.worktree_path.is_none());
         let text = crate::text(&app, &thread);
         assert!(text.contains("PR #42") && text.ends_with("Explain this pull request."));
+        let edit = &mut app.get_mut::<Composer>().draft_mut(&old).edit;
+        edit.set_selection(0, edit.text.len());
+        app.emit(
+            &mut tx,
+            t3_core::intent::ComposeTask {
+                target: t3_core::intent::DraftTarget::Thread(old.clone()),
+                context: vec![("PR #42".into(), "Review".into())],
+                prompt: "Why?".into(),
+            },
+        );
+        let appended = crate::text(&app, &old);
+        assert!(appended.starts_with("Keep this ") && appended.ends_with("Why?"));
+        assert!(appended.contains("PR #42"));
+        assert_eq!(crate::text(&app, &thread), text);
         drop(app);
         let _ = std::fs::remove_dir_all(dir);
     }
