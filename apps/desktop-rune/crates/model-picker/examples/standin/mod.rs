@@ -163,7 +163,10 @@ fn providers() -> Value {
     };
     let signed_out = json!({ "status": "error", "auth": { "status": "unauthenticated" },
         "setup": { "canAuthenticate": true } });
-    let claude_state = if state() == "signed-out" { signed_out.clone() } else { json!({}) };
+    let window = |id: &str, kind: &str, label: &str, used: u8| json!({ "id": id, "kind": kind, "label": label, "usedPercent": used });
+    let claude_limits = json!({ "usageLimits": { "windows": [
+        window("five_hour", "session", "5h", 36), window("seven_day", "weekly", "Weekly", 71)] } });
+    let claude_state = if state() == "signed-out" { signed_out.clone() } else { claude_limits };
     let many = (1..=60).map(|at| {
         let service = if at % 2 == 0 { "OpenRouter" } else { "OpenCode Zen" };
         let name = match at {
@@ -194,7 +197,7 @@ fn providers() -> Value {
                 ),
                 model("gpt-5.2", "GPT-5.2", &codex, json!({ "isLegacy": true })),
             ]),
-            json!({})
+            json!({ "usageLimits": { "windows": [window("secondary", "weekly", "Weekly", 88)] } })
         ),
         ready(
             "codex_work",
