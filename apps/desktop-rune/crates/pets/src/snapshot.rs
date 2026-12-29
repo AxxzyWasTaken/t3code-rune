@@ -22,6 +22,7 @@ pub struct Snapshot {
     pub flourish: bool,
     pub celebrating: bool,
     pub unread: usize,
+    pub watching: bool,
     pub chat: Chat,
     /// The bot it talks to, whose pet comes over.
     pub visitor: Option<Visitor>,
@@ -117,6 +118,14 @@ pub struct Call {
     pub text: String,
 }
 
+/// The pet, chat and display the person chose from the overlay.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScreenRequest {
+    pub key: String,
+    pub thread: Id,
+    pub display: [i32; 4],
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Hide,
@@ -135,6 +144,10 @@ pub enum Action {
         card: Id,
         approve: bool,
     },
+    Look(ScreenRequest),
+    Watch(ScreenRequest),
+    StopWatching,
+    ScreenSettings,
     DismissCall(String),
     BriefSeen,
     Click,

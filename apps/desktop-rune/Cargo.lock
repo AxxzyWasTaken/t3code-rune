@@ -5091,6 +5091,7 @@ dependencies = [
 name = "t3-pets"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "jiff 0.2.46",
  "rune",
  "rune-kit",
@@ -5105,6 +5106,7 @@ dependencies = [
  "t3-store",
  "t3-ui",
  "ureq",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

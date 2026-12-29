@@ -416,7 +416,7 @@ impl Mind {
     }
 
     fn can_roam(&self) -> bool {
-        self.resting() && !self.hovered() && self.walk.is_none()
+        self.resting() && !self.shown.watching && !self.hovered() && self.walk.is_none()
     }
 
     /// Waiting on another bot holds still, with one calling motion every ten seconds.

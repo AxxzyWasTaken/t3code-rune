@@ -67,6 +67,20 @@ struct Line {
     read: bool,
 }
 
+pub fn can_watch(app: &App) -> bool {
+    app.get::<Publisher>().overlay.as_ref().is_some_and(overlay::Handle::can_watch)
+}
+
+pub fn shows_watch(app: &App, key: &str) -> bool {
+    app.get::<Publisher>().shown.as_ref().is_some_and(|shown| shown.key == key && shown.watching)
+}
+
+pub fn follow_window(app: &App, center: [i32; 2], right: i32) {
+    if let Some(overlay) = &app.get::<Publisher>().overlay {
+        overlay.follow_window(center, right);
+    }
+}
+
 /// The bot the desktop shows: the chosen one, else the first on this computer's server.
 pub fn master(app: &App, bots: &[Entry]) -> Option<Entry> {
     let chosen = client::settings(app).desktop_pet_key.as_deref();
@@ -101,6 +115,7 @@ pub fn refresh(app: &mut App, tx: &mut Tx) {
     // The app's own window shows none of this; whoever changed something it shows says so.
     let bots = bots::entries(app);
     let master = client::settings(app).desktop_pets_enabled.then(|| master(app, &bots)).flatten();
+    crate::screen::sync(app, master.as_ref());
     let Some(master) = master else {
         stop_speaking(app);
         talk::reset(app);
@@ -475,6 +490,7 @@ fn snapshot(
         flourish: over.is_none() && own.presence.flourish,
         celebrating: over.is_none() && own.presence.celebrating,
         unread: own.presence.unread,
+        watching: crate::screen::watching(app),
         chat: Chat {
             text: question.and_then(|notice| notice.detail.clone()).or_else(|| own.said.clone()),
             card: card.map(|card| Card {
