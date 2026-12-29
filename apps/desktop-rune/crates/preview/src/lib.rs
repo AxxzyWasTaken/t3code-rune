@@ -41,6 +41,14 @@ pub use state::{select_tab, start_tab};
 
 #[cfg(any(target_os = "macos", windows))]
 pub use web_tabs::clear_profile;
+#[cfg(any(target_os = "macos", windows))]
+pub use web_tabs::import_cookies;
+pub use web_tabs::{ImportSummary, import_sources};
+
+/// The browsers installed on this computer that can be imported from, with their profiles.
+pub use t3_browser_import::{
+    ImportError, Source as ImportSource, SourceProfile as ImportSourceProfile,
+};
 
 pub fn register(app: &mut App) {
     app.insert(Browser::default());

@@ -215,6 +215,80 @@ pub fn clear_profile(
     t3_web_view::clear_profile(&profile, remove, done);
 }
 
+/// The browsers installed on this computer that can be imported from, with their profiles.
+pub fn import_sources() -> Vec<t3_browser_import::Source> {
+    t3_browser_import::installed_sources()
+}
+
+/// What an import wrote into a profile.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ImportSummary {
+    pub imported: usize,
+    pub skipped: usize,
+}
+
+/// Reads a source browser's cookies on a background thread (the Keychain prompt and SQLite read can
+/// block), then writes them into the profile's jar on the UI thread. `done` hears the outcome.
+#[cfg(any(target_os = "macos", windows))]
+pub fn import_cookies(
+    app: &mut App,
+    profile_id: &str,
+    source_id: &str,
+    source_profile_dir: &str,
+    done: impl Fn(&mut App, &mut Tx, Result<ImportSummary, t3_browser_import::ImportError>)
+    + Send
+    + Sync
+    + 'static,
+) {
+    let Some(handle) = app.handle.clone() else { return };
+    let profile = profile(app, Some(profile_id));
+    let source_id = source_id.to_owned();
+    let source_dir = source_profile_dir.to_owned();
+    let done = std::sync::Arc::new(done);
+    std::thread::spawn(move || {
+        let outcome = t3_browser_import::import(&source_id, &source_dir);
+        let inject_handle = handle.clone();
+        handle.update(move |app: &mut App, tx: &mut Tx| {
+            let read = match outcome {
+                Ok(read) => read,
+                Err(error) => return (*done)(app, tx, Err(error)),
+            };
+            let skipped = read.undecryptable;
+            let cookies: Vec<t3_web_view::Cookie> =
+                read.cookies.into_iter().map(to_web_cookie).collect();
+            let done = std::sync::Arc::clone(&done);
+            t3_web_view::set_cookies(&profile, cookies, move |imported| {
+                let done = std::sync::Arc::clone(&done);
+                inject_handle.update(move |app: &mut App, tx: &mut Tx| {
+                    (*done)(app, tx, Ok(ImportSummary { imported, skipped }));
+                });
+            });
+        });
+    });
+}
+
+#[cfg(any(target_os = "macos", windows))]
+fn to_web_cookie(cookie: t3_browser_import::ImportedCookie) -> t3_web_view::Cookie {
+    use t3_browser_import::SameSite;
+    use t3_web_view::CookieSameSite;
+    t3_web_view::Cookie {
+        url: cookie.url,
+        name: cookie.name,
+        value: cookie.value,
+        domain: cookie.domain,
+        path: cookie.path,
+        secure: cookie.secure,
+        http_only: cookie.http_only,
+        expiration: cookie.expiration,
+        same_site: match cookie.same_site {
+            SameSite::Unspecified => CookieSameSite::Unspecified,
+            SameSite::NoRestriction => CookieSameSite::NoRestriction,
+            SameSite::Lax => CookieSameSite::Lax,
+            SameSite::Strict => CookieSameSite::Strict,
+        },
+    }
+}
+
 #[cfg(any(target_os = "macos", windows, test))]
 fn close_profile(browser: &mut state::Browser, id: &str) {
     for thread in browser.threads.values_mut() {

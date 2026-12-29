@@ -39,7 +39,7 @@ use windows::Win32::UI::WindowsAndMessaging::HWND_MESSAGE;
 use windows::core::{HSTRING, IUnknown, Interface, PCWSTR, PWSTR, Result};
 
 use crate::framed::{FramedPage, browser_arguments};
-use crate::{Content, Emit, Event, Profile, Stored, WantsKey};
+use crate::{Content, Cookie, CookieSameSite, Emit, Event, Profile, Stored, WantsKey};
 pub use popup::forget_popup;
 
 /// The first runtime with everything asked of it here. It updates itself, so older ones are rare.
@@ -850,6 +850,65 @@ pub fn clear_profile(profile: &Profile, remove: bool, done: impl Fn(bool) + 'sta
             done(cleared);
         });
     });
+}
+
+/// Writes imported cookies into a profile's jar. Like [`clear_profile`], this makes a web view that
+/// never shows, because only a web view leads to a profile's cookie manager. `done` is told how many
+/// cookies were written.
+pub fn set_cookies(profile: &Profile, cookies: Vec<Cookie>, done: impl Fn(usize) + 'static) {
+    if !supported() {
+        return done(0);
+    }
+    start_com();
+    let (name, private) = profile_name(profile);
+    make(false, Home { window: HWND_MESSAGE, profile: name, private }, move |view| {
+        let Ok(view) = view else { return done(0) };
+        let written = write_cookies(&view, &cookies);
+        let _ = unsafe { view.controller.Close() };
+        done(written);
+    });
+}
+
+fn write_cookies(view: &View, cookies: &[Cookie]) -> usize {
+    let manager = unsafe { view.web.cast::<ICoreWebView2_2>().and_then(|web| web.CookieManager()) };
+    let Ok(manager) = manager else { return 0 };
+    cookies.iter().filter(|cookie| add_cookie(&manager, cookie).is_ok()).count()
+}
+
+fn add_cookie(manager: &ICoreWebView2CookieManager, cookie: &Cookie) -> Result<()> {
+    // A host-only cookie takes the bare host as its domain, so it is not widened to subdomains.
+    let domain = cookie.domain.clone().unwrap_or_else(|| host_of(&cookie.url).to_owned());
+    let path = if cookie.path.is_empty() { "/" } else { &cookie.path };
+    unsafe {
+        let made = manager.CreateCookie(
+            &HSTRING::from(&cookie.name),
+            &HSTRING::from(&cookie.value),
+            &HSTRING::from(&domain),
+            &HSTRING::from(path),
+        )?;
+        made.SetIsSecure(cookie.secure)?;
+        made.SetIsHttpOnly(cookie.http_only)?;
+        if let Some(secs) = cookie.expiration {
+            made.SetExpires(secs as f64)?;
+        }
+        made.SetSameSite(same_site_kind(cookie.same_site))?;
+        manager.AddOrUpdateCookie(&made)
+    }
+}
+
+fn same_site_kind(same_site: CookieSameSite) -> COREWEBVIEW2_COOKIE_SAME_SITE_KIND {
+    match same_site {
+        CookieSameSite::NoRestriction => COREWEBVIEW2_COOKIE_SAME_SITE_KIND_NONE,
+        CookieSameSite::Strict => COREWEBVIEW2_COOKIE_SAME_SITE_KIND_STRICT,
+        // Chromium defaults an unspecified cookie to Lax.
+        CookieSameSite::Lax | CookieSameSite::Unspecified => COREWEBVIEW2_COOKIE_SAME_SITE_KIND_LAX,
+    }
+}
+
+/// The bare host of a cookie's URL, used as a host-only cookie's domain.
+fn host_of(url: &str) -> &str {
+    let after = url.split_once("://").map_or(url, |(_, rest)| rest);
+    after.split(['/', '?', '#']).next().unwrap_or(after)
 }
 
 fn devtools(view: &View, method: &str, params: &Value) {

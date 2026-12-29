@@ -148,6 +148,8 @@ fn options(app: &App, profile: &BrowserProfile, is_default: bool) -> El {
                 .disabled(offline)
                 .on_select(move |app, tx| ask_to_remove(app, tx, &own))
         }));
+        #[cfg(any(target_os = "macos", windows))]
+        let menu = import_menu(app, menu, &profile.id);
         if !offline {
             return menu;
         }
@@ -255,4 +257,119 @@ fn ask_to_remove(app: &mut App, tx: &mut Tx, profile: &BrowserProfile) {
             });
         });
     confirm(app, tx, question);
+}
+
+/// Adds "Import sign-ins" to a profile's menu, with a submenu of the browsers found on this computer.
+/// Hidden when none is installed. Shown only where a profile keeps a cookie jar (macOS and Windows).
+#[cfg(any(target_os = "macos", windows))]
+fn import_menu(app: &App, menu: t3_ui::Menu, profile_id: &str) -> t3_ui::Menu {
+    let sources = t3_preview::import_sources();
+    if sources.is_empty() {
+        return menu;
+    }
+    let profile_id = profile_id.to_owned();
+    menu.separator().item(MenuItem::new(t(app, "Import sign-ins", &[])).submenu(move |sub| {
+        sources.into_iter().fold(sub, |sub, source| import_source(app, sub, &profile_id, source))
+    }))
+}
+
+/// One browser in the import submenu. A browser with several profiles opens a submenu of its own.
+#[cfg(any(target_os = "macos", windows))]
+fn import_source(
+    app: &App,
+    sub: t3_ui::Menu,
+    profile_id: &str,
+    source: t3_preview::ImportSource,
+) -> t3_ui::Menu {
+    let t3_preview::ImportSource { id, name, mut profiles } = source;
+    if profiles.len() <= 1 {
+        let Some(first) = profiles.pop() else { return sub };
+        let action = import_action(profile_id, &id, &name, &first.directory);
+        return sub.item(MenuItem::new(name).on_select(action));
+    }
+    let _ = app;
+    let profile_id = profile_id.to_owned();
+    sub.item(MenuItem::new(name.clone()).submenu(move |inner| {
+        profiles.into_iter().fold(inner, |inner, from| {
+            let action = import_action(&profile_id, &id, &name, &from.directory);
+            inner.item(MenuItem::new(from.name).on_select(action))
+        })
+    }))
+}
+
+#[cfg(any(target_os = "macos", windows))]
+fn import_action(
+    profile_id: &str,
+    source_id: &str,
+    source_name: &str,
+    source_dir: &str,
+) -> impl Fn(&mut App, &mut Tx) + 'static {
+    let profile_id = profile_id.to_owned();
+    let source_id = source_id.to_owned();
+    let source_name = source_name.to_owned();
+    let source_dir = source_dir.to_owned();
+    move |app: &mut App, _tx: &mut Tx| {
+        let (profile_id, source_id, source_dir) =
+            (profile_id.clone(), source_id.clone(), source_dir.clone());
+        let source_name = source_name.clone();
+        t3_preview::import_cookies(
+            app,
+            &profile_id,
+            &source_id,
+            &source_dir,
+            move |app, tx, result| {
+                toast(app, tx, import_toast(app, &source_name, result));
+            },
+        );
+    }
+}
+
+#[cfg(any(target_os = "macos", windows))]
+fn import_toast(
+    app: &App,
+    source_name: &str,
+    result: Result<t3_preview::ImportSummary, t3_preview::ImportError>,
+) -> Toast {
+    match result {
+        Ok(summary) if summary.imported > 0 => Toast::success(t3_prefs::t!(
+            app,
+            "Imported sign-ins from {name}",
+            name = source_name.to_owned()
+        )),
+        Ok(_) => Toast::error(t3_prefs::t!(
+            app,
+            "No sign-ins to import from {name}",
+            name = source_name.to_owned()
+        )),
+        Err(error) => Toast::error(import_error(app, source_name, error)),
+    }
+}
+
+#[cfg(any(target_os = "macos", windows))]
+fn import_error(app: &App, source_name: &str, error: t3_preview::ImportError) -> String {
+    use t3_preview::ImportError;
+    match error {
+        ImportError::NeedsFullDiskAccess => t(
+            app,
+            "Give T3 Code Full Disk Access in System Settings → Privacy & Security, then retry.",
+            &[],
+        ),
+        ImportError::NeedsKeychainApproval | ImportError::KeychainUnavailable => {
+            t(app, "Needs Keychain access to read its cookies.", &[])
+        }
+        ImportError::KeychainItemMissing => t(
+            app,
+            "No encryption key in your Keychain. Sign in to that browser once, then retry.",
+            &[],
+        ),
+        ImportError::UnsupportedPlatform => {
+            t(app, "Importing from this browser isn’t possible on this platform.", &[])
+        }
+        ImportError::NotInstalled | ImportError::UnknownSourceProfile => {
+            t(app, "That browser is no longer available to import from.", &[])
+        }
+        ImportError::ReadFailed => {
+            t3_prefs::t!(app, "Could not read {name}’s cookies.", name = source_name.to_owned())
+        }
+    }
 }

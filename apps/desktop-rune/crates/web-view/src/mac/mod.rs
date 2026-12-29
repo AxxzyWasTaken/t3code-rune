@@ -18,7 +18,9 @@ use objc2_app_kit::{
     NSBitmapImageFileType, NSBitmapImageRep, NSImage, NSView,
 };
 use objc2_foundation::{
-    NSArray, NSDate, NSDictionary, NSError, NSKeyValueObservingOptions,
+    NSArray, NSDate, NSDictionary, NSError, NSHTTPCookie, NSHTTPCookieDomain, NSHTTPCookieExpires,
+    NSHTTPCookieName, NSHTTPCookiePath, NSHTTPCookieSameSiteLax, NSHTTPCookieSameSitePolicy,
+    NSHTTPCookieSameSiteStrict, NSHTTPCookieSecure, NSHTTPCookieValue, NSKeyValueObservingOptions,
     NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSRect, NSSet, NSString, NSURL,
     NSURLRequest, NSUUID, ns_string,
 };
@@ -34,7 +36,8 @@ use rune::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use rune::{El, NativeView};
 
 use crate::{
-    Browser, Content, Emit, Event, Framed, Popup, Profile, Stored, WantsKey, origin, picked, rules,
+    Browser, Content, Cookie, CookieSameSite, Emit, Event, Framed, Popup, Profile, Stored,
+    WantsKey, origin, picked, rules,
 };
 use delegate::Delegate;
 use view::PageView;
@@ -532,6 +535,82 @@ pub fn clear_profile(profile: &Profile, remove: bool, done: impl Fn(bool) + 'sta
     } else {
         clear(&data_store(mtm, profile), None, move || done(true));
     }
+}
+
+/// Writes imported cookies into a profile's jar. `done` is told how many were written, on the main
+/// thread. A profile that is only ever imported into gets its store made here, which the next page
+/// in that profile then shares.
+pub fn set_cookies(profile: &Profile, cookies: Vec<Cookie>, done: impl Fn(usize) + 'static) {
+    let Some(mtm) = MainThreadMarker::new() else { return done(0) };
+    let store = data_store(mtm, profile);
+    // SAFETY: plain call on a live data store, on the main thread.
+    let jar = unsafe { store.httpCookieStore() };
+
+    let built: Vec<Retained<NSHTTPCookie>> = cookies.iter().filter_map(make_cookie).collect();
+    let count = built.len();
+    if count == 0 {
+        return done(0);
+    }
+    let refs: Vec<&NSHTTPCookie> = built.iter().map(|cookie| &**cookie).collect();
+    let array = NSArray::from_slice(&refs);
+    let finished = RcBlock::new(move || done(count));
+    // SAFETY: a live cookie store and a live array, on the main thread.
+    unsafe { jar.setCookies_completionHandler(&array, Some(&finished)) };
+}
+
+/// Builds an `NSHTTPCookie` from an imported one. `None` when the system rejects the properties.
+fn make_cookie(cookie: &Cookie) -> Option<Retained<NSHTTPCookie>> {
+    let name = NSString::from_str(&cookie.name);
+    let value = NSString::from_str(&cookie.value);
+    let path = NSString::from_str(if cookie.path.is_empty() { "/" } else { &cookie.path });
+    // A host-only cookie takes the bare host as its domain, so it is not widened to subdomains.
+    let domain =
+        NSString::from_str(cookie.domain.as_deref().unwrap_or_else(|| host_of(&cookie.url)));
+    let truth = NSString::from_str("TRUE");
+    let expires = cookie.expiration.map(|secs| NSDate::dateWithTimeIntervalSince1970(secs as f64));
+
+    let mut keys: Vec<&NSString> = Vec::new();
+    let mut values: Vec<&AnyObject> = Vec::new();
+    // SAFETY: the property-key names are constants of the system's; the values live to the call.
+    unsafe {
+        keys.push(NSHTTPCookieName);
+        values.push(&*name);
+        keys.push(NSHTTPCookieValue);
+        values.push(&*value);
+        keys.push(NSHTTPCookiePath);
+        values.push(&*path);
+        keys.push(NSHTTPCookieDomain);
+        values.push(&*domain);
+        if cookie.secure {
+            keys.push(NSHTTPCookieSecure);
+            values.push(&*truth);
+        }
+        if let Some(expires) = &expires {
+            keys.push(NSHTTPCookieExpires);
+            values.push(&**expires);
+        }
+        match cookie.same_site {
+            CookieSameSite::Lax => {
+                keys.push(NSHTTPCookieSameSitePolicy);
+                values.push(NSHTTPCookieSameSiteLax);
+            }
+            CookieSameSite::Strict => {
+                keys.push(NSHTTPCookieSameSitePolicy);
+                values.push(NSHTTPCookieSameSiteStrict);
+            }
+            _ => {}
+        }
+    }
+    let properties: Retained<NSDictionary<NSString, AnyObject>> =
+        NSDictionary::from_slices(&keys, &values);
+    // SAFETY: the dictionary holds only the property types the system expects.
+    unsafe { NSHTTPCookie::cookieWithProperties(&properties) }
+}
+
+/// The bare host of a cookie's URL, used as a host-only cookie's domain.
+fn host_of(url: &str) -> &str {
+    let after = url.split_once("://").map_or(url, |(_, rest)| rest);
+    after.split(['/', '?', '#']).next().unwrap_or(after)
 }
 
 /// A profile's id is a UUID already, or a word that always gives the same one.
