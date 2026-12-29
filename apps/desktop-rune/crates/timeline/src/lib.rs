@@ -61,11 +61,31 @@ pub fn register(app: &mut App) {
         }
     });
     app.on::<RevealItem>(|app, tx, it| place::reveal(app, tx, &it.thread, &it.item, None));
+    // Navigation from a pop-out is asynchronous. Do both steps in the destination
+    // window so the reveal cannot run against the outgoing timeline.
+    struct Jump(Option<std::sync::Arc<str>>, t3_core::citation::Citation);
     app.on::<t3_core::citation::Reveal>(|app, tx, t3_core::citation::Reveal(quote)| {
-        if showing(app, &quote.thread).is_none() {
+        let route = t3_core::Route::Thread(quote.thread.clone());
+        let window = if let Some(window) = app.window_of(&route) {
+            Some(window.clone())
+        } else if showing(app, &quote.thread).is_some() {
+            app.window().cloned()
+        } else {
             if app.get::<t3_store::Store>().thread(&quote.thread).is_none() {
                 return;
             }
+            None
+        };
+        if window.as_ref() != app.window() {
+            tx.focus_window(window.as_deref().unwrap_or("main"));
+        }
+        app.emit(tx, Jump(window, quote.clone()));
+    });
+    app.on_per_window::<Jump>(|app, tx, Jump(window, quote)| {
+        if window.as_ref() != app.window() {
+            return;
+        }
+        if showing(app, &quote.thread).is_none() {
             app.emit(tx, Navigate(t3_core::Route::Thread(quote.thread.clone())));
         }
         place::reveal(app, tx, &quote.thread, &quote.message, Some(quote.clone()));
