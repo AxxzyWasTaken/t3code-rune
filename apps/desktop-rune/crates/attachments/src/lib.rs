@@ -49,6 +49,11 @@ use model::{Attachments, State};
 pub fn register(app: &mut App) {
     app.insert(Attachments::default());
     app.fill(Slot::Overlay("attachments"), viewer::overlay);
+    app.on(|app, tx, shot: &intent::AttachSnapshot| {
+        let mut file = intake::Incoming::path(shot.path.clone());
+        file.origin = Some(shot.source.clone());
+        intake::add(app, tx, &shot.thread, vec![file]);
+    });
     app.on(|app, tx, attach: &intent::AttachFiles| {
         attach_files(app, tx, &attach.thread, attach.paths.clone());
     });

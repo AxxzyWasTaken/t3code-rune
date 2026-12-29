@@ -118,6 +118,13 @@ pub struct AttachFiles {
     pub paths: Vec<std::path::PathBuf>,
 }
 
+/// A captured window and the context that belongs to this picture only.
+pub struct AttachSnapshot {
+    pub thread: ThreadRef,
+    pub path: std::path::PathBuf,
+    pub source: serde_json::Value,
+}
+
 /// The person sent a picture, which its server keeps under `id`. These are its bytes.
 pub struct PictureSent {
     pub environment: EnvironmentId,
