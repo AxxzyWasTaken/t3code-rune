@@ -15,6 +15,13 @@ use t3_core::App;
 
 use crate::file::{Change, JsonFile};
 
+pub const RESIZE_IMAGES: &str = "t3code.resizeImageAttachments";
+
+/// The chat switch and image uploads share this device preference.
+pub fn resizes_images(app: &App) -> bool {
+    get(app, RESIZE_IMAGES).unwrap_or(true)
+}
+
 struct UiState {
     values: Map<String, Value>,
     file: JsonFile,

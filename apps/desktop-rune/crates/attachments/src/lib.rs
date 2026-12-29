@@ -43,6 +43,7 @@ pub use drop::{drop_target, is_dropping};
 pub use folder::{FolderAdded, attach_button};
 pub use kind::MAX_FILES;
 pub use paste::{Paste, paste};
+pub use ui_state::resizes_images;
 
 use model::{Attachments, State};
 
@@ -191,13 +192,6 @@ pub fn discard(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     tx.animated();
 }
 
-const RESIZE: &str = "attachments.resizeImages";
-
-/// Whether large PNG and JPEG images are made smaller before uploading. On unless turned off.
-pub fn resizes_images(app: &App) -> bool {
-    ui_state::get(app, RESIZE).unwrap_or(true)
-}
-
 pub fn set_resizes_images(app: &mut App, on: bool) {
-    ui_state::set(app, RESIZE, &on);
+    ui_state::set(app, ui_state::RESIZE_IMAGES, &on);
 }
