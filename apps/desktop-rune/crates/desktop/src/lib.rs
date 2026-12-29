@@ -36,6 +36,11 @@ pub use window::{
     NAME, initial_size, is_focused, reset_zoom, scale, set_taskbar, zoom_in, zoom_out,
 };
 
+/// The executable that will still exist when this AppImage is unmounted.
+pub fn launcher_path() -> std::io::Result<std::path::PathBuf> {
+    updates::app_image().map_or_else(std::env::current_exe, Ok)
+}
+
 /// One of the app's windows came to the front.
 pub struct WindowFocused;
 

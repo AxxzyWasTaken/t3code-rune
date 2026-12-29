@@ -17,6 +17,7 @@ const IOS: &str = "https://apps.apple.com/us/app/t3-code-remote-claude-more/id67
 const ANDROID: &str = "https://play.google.com/store/apps/details?id=com.t3tools.t3code";
 
 pub fn register(app: &mut App) {
+    app.insert(Cli::default());
     // A press on the version row's button says when a check fails; background checks stay quiet.
     app.on::<desktop::UpdateChanged>(|app, tx, _| {
         let Some(updates) = app.try_get::<Updates>() else { return };
@@ -45,6 +46,7 @@ fn this_app(app: &App) -> Vec<El> {
     if let Some(updates) = app.try_get::<Updates>() {
         rows.push(version(app, updates));
     }
+    rows.push(cli_row(app));
     let phones = row()
         .gap(8.0)
         .child(
@@ -178,4 +180,78 @@ fn legal(app: &App) -> [El; 2] {
             .control(licenses.build(app))
             .build(app),
     ]
+}
+
+#[derive(Default)]
+struct Cli {
+    launcher: Option<Result<t3_native::cli::Launcher, String>>,
+    busy: bool,
+}
+
+fn load_cli(app: &mut App, change: bool) {
+    let Some(handle) = app.handle.clone() else { return };
+    let state = app.get_mut::<Cli>();
+    if state.busy {
+        return;
+    }
+    state.busy = true;
+    let action = if change { state.launcher.take().and_then(Result::ok) } else { None };
+    let _ = rune::task::spawn("cli-command", move || {
+        let error = action.and_then(|launcher| {
+            let title =
+                if launcher.installed { "Could not remove t3" } else { "Could not install t3" };
+            launcher.change().err().map(|error| (title, error.to_string()))
+        });
+        let launcher = t3_native::cli::launcher().map_err(|error| error.to_string());
+        handle.update(move |app: &mut App, tx| {
+            app.insert(Cli { launcher: Some(launcher), busy: false });
+            if let Some((title, reason)) = error {
+                toast(app, tx, Toast::error(t(app, title, &[])).description(reason));
+            }
+        });
+    });
+}
+
+fn cli_row(app: &App) -> El {
+    let state = app.get::<Cli>();
+    let row = named(app, "cli-command");
+    let row = match &state.launcher {
+        Some(Ok(launcher)) => {
+            let name = launcher.name;
+            let description = if launcher.installed {
+                let path = launcher.path.display().to_string();
+                let words = if launcher.on_path {
+                    "Installed at {path}. Open a new terminal to use it."
+                } else {
+                    "Installed at {path}, which is not on your PATH yet. Add its folder to your PATH to use it."
+                };
+                t(app, words, &[("path", path.into())])
+            } else if name == "t3" {
+                t(app, "Run T3 Code's CLI as t3 from any terminal.", &[])
+            } else {
+                t(app, "Another t3 is installed. Use t3-rune to run this app’s CLI.", &[])
+            };
+            let action = if launcher.installed { "Remove" } else { "Install" };
+            let change = button("cli-action", t(app, action, &[]))
+                .disabled(state.busy)
+                .on_press(|app, _| load_cli(app, true));
+            let path = (launcher.installed && !launcher.on_path).then(|| {
+                let local = launcher.path.parent().is_some_and(|dir| dir.ends_with(".local/bin"));
+                let dir = if local { ".local/bin" } else { "bin" };
+                let command = if cfg!(windows) {
+                    format!(r#"$env:Path += ";$HOME/{dir}""#)
+                } else {
+                    format!(r#"export PATH="$PATH:$HOME/{dir}""#)
+                };
+                button("copy-path-command", t(app, "Copy PATH command", &[]))
+                    .on_press(move |_, tx| t3_ui::copy(tx, command.clone()))
+                    .build(app)
+            });
+            let controls = rune::row().gap(8.0).flex_wrap().children(path).child(change.build(app));
+            row.description(description).control(controls)
+        }
+        Some(Err(error)) => row.description(error.clone()),
+        None => row,
+    };
+    row.build(app).on_mount(|app: &mut App, _| load_cli(app, false))
 }
