@@ -34,16 +34,20 @@ fn reply<'a>(app: &'a App, thread: &ThreadRef, item: &str) -> Option<&'a str> {
     (!item.is_streaming() && !message.text.trim().is_empty()).then_some(&message.text)
 }
 
+fn row_id(key: &str) -> Option<Id> {
+    let key = rune::runtime::element_path::decode_key_segment(key)?;
+    key.strip_prefix("row:").or_else(|| key.strip_prefix("side-row:")).map(Id::from)
+}
+
 /// The first selected words identify where to read or jump back to.
 fn start(app: &App, thread: &ThreadRef, selection: &TextSelection) -> Option<Start> {
     let part = selection.texts().iter().find(|part| part.is_selected())?;
-    let row = |key: &str| key.strip_prefix("row:").or(key.strip_prefix("side-row:")).map(Id::from);
-    let item = part.path().split('/').find_map(row)?;
+    let item = part.path().split('/').find_map(row_id)?;
     let single_reply = selection
         .texts()
         .iter()
         .filter(|part| part.is_selected())
-        .all(|part| part.path().split('/').find_map(row).as_ref() == Some(&item));
+        .all(|part| part.path().split('/').find_map(row_id).as_ref() == Some(&item));
     reply(app, thread, &item)?;
     let passage =
         Passage { words: part.text().to_owned(), at: part.range().start, len: part.len() };
@@ -319,4 +323,17 @@ fn ask_in_side_chat(
         }
     });
     _ = target.set(chat);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selection_preserves_escaped_message_ids() {
+        for row in ["row:", "side-row:"] {
+            let key = rune::path_segment(&format!("{row}a/🦀%2F"));
+            assert_eq!(row_id(&key).as_deref(), Some("a/🦀%2F"));
+        }
+    }
 }
