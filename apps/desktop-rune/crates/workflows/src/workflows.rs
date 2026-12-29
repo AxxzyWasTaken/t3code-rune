@@ -726,12 +726,6 @@ mod tests {
     use t3_core::intent::{OpenPanel, Panel};
 
     #[test]
-    fn a_link_can_show_an_older_run_before_any_rows_arrive() {
-        let list = Workflows { other_run: Some("older".into()), ..Workflows::default() };
-        assert_eq!(list.shown_run().as_deref(), Some("older"));
-    }
-
-    #[test]
     fn a_run_from_chat_keeps_the_thread_and_targets_the_originating_server() {
         let mut app = App::default();
         let thread = ThreadRef { environment: "laptop".into(), thread: "thread".into() };
@@ -743,5 +737,11 @@ mod tests {
         assert_eq!(app.route, Route::Thread(thread.clone()));
         let panel = Panel::WorkflowRun { environment: "studio".into(), run: "run".into() };
         assert_eq!(app.get::<(ThreadRef, Panel)>(), &(thread, panel));
+    }
+
+    #[test]
+    fn a_link_can_show_an_older_run_before_any_rows_arrive() {
+        let list = Workflows { other_run: Some("older".into()), ..Workflows::default() };
+        assert_eq!(list.shown_run().as_deref(), Some("older"));
     }
 }
