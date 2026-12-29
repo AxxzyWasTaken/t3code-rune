@@ -142,7 +142,7 @@ fn jumps(app: &App, chat: &Chat) -> Option<El> {
     }
     let approval = card.map(|card| {
         let label = format!("{} · {}", t(app, "Needs your OK", &[]), card.title);
-        let key = format!("card-{}", card.id);
+        let key = format!("card-{}/card/answers", card.id);
         Button::new(label)
             .key("jump-to-card")
             .kind(ButtonKind::Outline)

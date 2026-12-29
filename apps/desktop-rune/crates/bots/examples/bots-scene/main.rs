@@ -20,14 +20,15 @@ const GRANTS: &[&str] =
 const HOME: &str = t3_store::fixtures::ENVIRONMENT;
 
 fn main() {
-    t3_core::demo::run("Bots", (1280.0, 860.0), setup, view);
+    let init = |app: &mut App| setup(app, if scene() == "tall" { "tall" } else { HOME });
+    t3_core::demo::run("Bots", (1280.0, 860.0), init, view);
 }
 
 fn scene() -> String {
     std::env::var("SCENE").unwrap_or_default()
 }
 
-fn setup(app: &mut App) {
+fn setup(app: &mut App, server: &'static str) {
     t3_ui::register(app);
     t3_sidebar_chrome::register(app);
     let folder = format!("bots-scene-{}-{:?}", std::process::id(), std::thread::current().id());
@@ -70,7 +71,7 @@ fn setup(app: &mut App) {
         label: "studio".into(),
         http_base: "http://127.0.0.1:4100".into(),
         access_token: String::new(),
-        client: server::start(HOME),
+        client: server::start(server),
     };
     app.environments.insert(HOME.into(), environment);
 }
@@ -119,6 +120,13 @@ fn act(app: &mut App, tx: &mut Tx) {
 /// What the server answers, or None for a method it does not have.
 fn answer(environment: &str, method: &str, payload: &Value) -> Option<Value> {
     match method {
+        // Centering this card instead of its buttons would leave both answers off screen.
+        "bots.subscribeOkCards" if environment == "tall" && payload["threadId"] == "bolt-chat" => {
+            let mut result = lists::answer(method, payload)?;
+            let jobs = (1..=22).map(|n| format!("- Check job {n}")).collect::<Vec<_>>();
+            result["cards"][1]["detail"] = jobs.join("\n").into();
+            Some(result)
+        }
         "subscribeServerConfig" if environment == "upstream" => {
             Some(json!({ "type": "snapshot", "config": {
                 "environment": { "capabilities": {} }, "settings": {}
@@ -166,7 +174,7 @@ fn config() -> Value {
 }
 
 #[cfg(test)]
-fn chat_runtime(size: (f32, f32)) -> rune::Runtime<App> {
+fn chat_runtime(size: (f32, f32), server: &'static str) -> rune::Runtime<App> {
     use rune::{AppSpec, Env};
 
     let app = rune::App::new(AppSpec::new("Bots", size, App::default, |app: &App, cx| {
@@ -176,7 +184,7 @@ fn chat_runtime(size: (f32, f32)) -> rune::Runtime<App> {
     let handle = app.handle();
     let mut rt = app.headless_runtime(size, Env::default());
     rt.state.handle = Some(handle);
-    setup(&mut rt.state);
+    setup(&mut rt.state, server);
     rt.state.route = t3_core::Route::Page("bots");
     rt
 }
@@ -191,7 +199,7 @@ fn jump_buttons_follow_the_end_and_the_waiting_card() {
         }
     };
     for jump in ["jump-to-card", "scroll-to-end"] {
-        let mut rt = chat_runtime((390.0, 680.0));
+        let mut rt = chat_runtime((390.0, 680.0), "tall");
         let start = Instant::now();
         while rt.find_all_by_role("button", "Do it").is_empty() {
             assert!(start.elapsed() < Duration::from_secs(20), "waiting for the card");
@@ -223,7 +231,7 @@ fn a_draft_stays_with_its_bot_and_a_reply_names_its_message() {
     use std::time::{Duration, Instant};
     use t3_store::Store;
 
-    let mut rt = chat_runtime((1280.0, 860.0));
+    let mut rt = chat_runtime((1280.0, 860.0), HOME);
     let handle = rt.state.handle.clone().unwrap();
     let frames = |rt: &mut rune::Runtime<App>, count: usize| {
         for _ in 0..count {
