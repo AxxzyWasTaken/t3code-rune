@@ -52,14 +52,21 @@ pub fn load(app: &mut App, tx: &mut Tx, key: &FileKey, thread: &ThreadRef) {
         .open
         .entry(key.clone())
         .or_insert_with(|| OpenFile::new(thread.clone(), Kind::of(&key.path)));
+    if file.writing_comment() {
+        file.stale = true;
+        if files.may_read(key).is_none() {
+            check_access(app, tx, key);
+        }
+        return;
+    }
     file.thread = thread.clone();
     file.stale = false;
     file.seen = seen;
     file.loading = true;
     file.request += 1;
     let (request, kind) = (file.request, file.kind);
-    files.make_room();
-    let Some(may_read) = files.may_read(key) else {
+    Files::make_room(app);
+    let Some(may_read) = app.get::<Files>().may_read(key) else {
         return check_access(app, tx, key);
     };
     if !may_read {
@@ -107,7 +114,7 @@ fn show(app: &mut App, key: &FileKey, request: u64, content: Content) {
     if let Some(file) = current(app, key, request) {
         file.loading = false;
         file.content = content;
-        app.get_mut::<Files>().make_room();
+        Files::make_room(app);
     }
 }
 
@@ -274,6 +281,7 @@ impl TextFile {
             timer: false,
             layout: Default::default(),
             commenting: None,
+            comments: Default::default(),
             moves: 0,
             table: None,
             page: None,
@@ -283,7 +291,7 @@ impl TextFile {
     /// Takes a new text from disk. Undo would only lead back to a text that is gone.
     fn replace(&mut self, loaded: String) {
         let caret = self.edit.range().1;
-        self.edit.replace_text(text::uniform(&loaded));
+        self.comments.reload(&mut self.edit, text::uniform(&loaded));
         let mut caret = caret.min(self.edit.text.len());
         while !self.edit.text.is_char_boundary(caret) {
             caret -= 1;
@@ -570,4 +578,31 @@ pub fn size_label(app: &App, lines: usize, bytes: u64) -> String {
         formatted = count
     );
     format!("{lines} · {}", format.bytes(bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::comments::Comment;
+
+    #[test]
+    fn reload_preserves_only_notes_whose_lines_still_match() {
+        let mut file = TextFile::new("a\nkeep\nchange\n".into(), 14);
+        for (id, bytes) in [("keep", 2..6), ("change", 7..13), ("empty", 14..14)] {
+            file.comments.add(
+                &file.edit,
+                Comment {
+                    id: id.into(),
+                    thread: ThreadRef { environment: "local".into(), thread: "one".into() },
+                    bytes,
+                    body: "note".into(),
+                },
+            );
+        }
+        file.replace("longer\nkeep\nother".into());
+        assert_eq!(file.comments.entries.len(), 1);
+        let comment = &file.comments.entries[0];
+        assert_eq!(comment.id, "keep");
+        assert_eq!(&file.edit.text[comment.bytes.clone()], "keep");
+    }
 }

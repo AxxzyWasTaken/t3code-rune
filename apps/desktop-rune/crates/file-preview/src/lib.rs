@@ -15,6 +15,7 @@ mod actions;
 mod archive;
 mod asset;
 mod attachment;
+mod comments;
 mod database;
 mod editor;
 mod explorer;
@@ -46,6 +47,7 @@ pub struct Editing(pub ThreadRef);
 pub fn register(app: &mut App) {
     app.insert(Files::default());
     app.insert(html::Pages::default());
+    app.on::<t3_composer::notes::Restored>(|app, _, restored| comments::restored(app, &restored.0));
     app.get_mut::<Files>().explorer = explorer::Explorer::saved(app);
     app.on::<Connected>(|app, tx, Connected(environment)| {
         let files = app.get_mut::<Files>();
@@ -183,7 +185,7 @@ fn page(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: FileKey) -> El {
                 t3_files::follow(app, tx, &of, &shown.path);
             }
         })
-        .on_unmount(move |app: &mut App, _| app.get_mut::<Files>().unmount(&hidden))
+        .on_unmount(move |app: &mut App, _| Files::unmount(app, &hidden))
         .child(content);
     if is_folder {
         return page.child(content.w_full().min_h(0.0));
@@ -219,7 +221,7 @@ fn body(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, key: &FileKey, file: &O
         Content::Text(text) if actions::is_rendered(app, key, file) => {
             rendered(app, cx, key, file, text)
         }
-        Content::Text(text) => editor::view(app, cx, key, file, text),
+        Content::Text(text) => editor::view(app, cx, thread, key, file, text),
         Content::Large(large) => large::page(app, key, large),
         Content::Document(bytes) => {
             let viewer = t3_documents::viewer(app, cx, &key.path, bytes);

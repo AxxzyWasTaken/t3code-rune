@@ -4,6 +4,7 @@ mod apart;
 pub(crate) mod approval;
 mod tag;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use rune::Tx;
@@ -319,7 +320,7 @@ fn wait(app: &App, thread: ThreadRef) {
 struct Sent {
     prompt: String,
     keys: t3_requests::pasted::Keys,
-    context: Option<Value>,
+    context: Option<Arc<Value>>,
     reply: Option<Value>,
     attachments: Vec<Attachment>,
     fresh: bool,
@@ -337,16 +338,23 @@ impl Sent {
         input::changed(app, tx, thread);
         t3_composer_menus::reset(app, thread);
         tx.animated();
-        let (prompt, context) = (draft.prompt().trim().to_owned(), draft.context());
+        let prompt = draft.prompt().trim().to_owned();
+        let context = draft.context().map(Arc::new);
+        if let Some(context) = &context {
+            let sending = &mut app.get_mut::<Composer>().sending;
+            sending.retain(|it| it.strong_count() > 0);
+            sending.push(Arc::downgrade(context));
+        }
         let (reply, fresh, keys) = (draft.reply, draft.fresh, draft.keys);
         Self { prompt, context, reply, attachments, fresh, keys, keep_history: draft.keep_history }
     }
 
     fn message(&self) -> NewMessage {
         let text = if self.prompt.is_empty() { ATTACHMENTS_ONLY } else { &self.prompt };
+        let context = self.context.as_deref().cloned();
         let (text, context) = match &self.reply {
-            Some(to) => (reply::lead(to, text), Some(reply::with_record(self.context.clone(), to))),
-            None => (text.to_owned(), self.context.clone()),
+            Some(to) => (reply::lead(to, text), Some(reply::with_record(context, to))),
+            None => (text.to_owned(), context),
         };
         NewMessage {
             attachments: self.attachments.clone(),
@@ -378,7 +386,13 @@ impl Sent {
         } else {
             format!("{}\n\n{since}", self.prompt)
         };
-        crate::set_text(app, tx, thread, whole.trim_start());
+        // Restore a whole prompt even if the new draft starts with a code block.
+        let mut restored = Draft::new(whole.trim_start(), Vec::new(), draft.is_rich());
+        restored.edit.focused = draft.edit.focused;
+        draft.edit = restored.edit;
+        input::changed(app, tx, thread);
+        tx.animated();
+        app.emit(tx, crate::notes::Restored(thread.clone()));
         if !self.attachments.is_empty() {
             t3_attachments::put_back(app, tx, thread, self.attachments);
         }
@@ -680,7 +694,7 @@ pub fn start_side_chat(app: &mut App, tx: &mut Tx, thread: &ThreadRef, command: 
     let first = command.filter(|prompt| !prompt.is_empty()).map(|prompt| NewMessage {
         model_selection: Some(t3_model_picker::choice(app, thread).model),
         title_seed: Some(truncated(&plain(prompt))),
-        context: written.as_ref().and_then(|it| it.context.clone()),
+        context: written.as_ref().and_then(|it| it.context.as_deref().cloned()),
         ..NewMessage::text(prompt)
     });
     let parent = thread.clone();
@@ -713,6 +727,51 @@ pub fn start_side_chat(app: &mut App, tx: &mut Tx, thread: &ThreadRef, command: 
 #[cfg(test)]
 mod tests {
     use super::{App, Composer, Tx, home, launch_place, plain, truncated};
+
+    #[test]
+    fn file_notes_follow_the_draft_through_sending_and_failure() {
+        use crate::notes;
+
+        let app = &mut App::default();
+        let tx = &mut Tx::default();
+        let folder = std::env::temp_dir().join(&*t3_store::new_id());
+        t3_prefs::register_in(app, &folder);
+        t3_store::register(app);
+        t3_branch::register(app);
+        t3_model_picker::register(app);
+        t3_composer_menus::register(app);
+        app.insert(Composer::default());
+        let thread = super::ThreadRef { environment: "local".into(), thread: "main".into() };
+        let other = super::ThreadRef { thread: "side".into(), ..thread.clone() };
+        app.get_mut::<Composer>().rich = true;
+        crate::insert(app, tx, &thread, "Look here");
+        app.get_mut::<Composer>().draft_mut(&thread).edit.set_selection(0, 9);
+        let id = notes::add(app, tx, &thread, "[id].rs L1", "old");
+        assert!(notes::contains(app, &thread, &id));
+        notes::update(app, &thread, &id, "[id].rs L10", "new");
+        assert!(notes::contains(app, &thread, &id));
+        assert!(!notes::contains(app, &other, &id));
+
+        let sent = super::Sent::take(app, tx, &thread, Vec::new());
+        assert!(sent.prompt.starts_with("Look here [&#91;id&#93;.rs L10]"));
+        assert_eq!(sent.context.as_ref().unwrap()["records"][0]["payload"]["text"], "new");
+        assert!(!notes::contains(app, &thread, &id));
+        assert!(notes::pending(app, &thread, &id));
+        crate::insert(app, tx, &thread, "```\ncode\n```");
+        sent.give_back(app, tx, &thread, "offline".into());
+        assert!(notes::contains(app, &thread, &id));
+        notes::remove(app, tx, &thread, &id);
+        assert!(!notes::pending(app, &thread, &id));
+        notes::update(app, &thread, &id, "a.rs L11", "gone");
+        let restored = crate::text(app, &thread);
+        assert!(restored.starts_with("Look here") && restored.ends_with("```\ncode\n```"));
+        let second = notes::add(app, tx, &thread, "b.rs L1", "another");
+        assert!(notes::contains(app, &thread, &second));
+        notes::remove(app, tx, &thread, &second);
+        assert!(app.get::<Composer>().drafts[&thread].context().is_none());
+        t3_prefs::flush(app);
+        let _ = std::fs::remove_dir_all(folder);
+    }
 
     #[test]
     fn a_failed_group_launch_keeps_the_groups_draft_separate() {

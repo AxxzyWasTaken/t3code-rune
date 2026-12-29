@@ -45,7 +45,13 @@ pub(crate) fn replace(
     tx.animated();
 }
 
-pub(crate) fn add_context(app: &mut App, tx: &mut Tx, thread: &ThreadRef, label: &str, body: &str) {
+pub(crate) fn add_context(
+    app: &mut App,
+    tx: &mut Tx,
+    thread: &ThreadRef,
+    label: &str,
+    body: &str,
+) -> String {
     let id = format!("note_{}", new_id());
     let record = json!({
         "version": 1,
@@ -57,10 +63,21 @@ pub(crate) fn add_context(app: &mut App, tx: &mut Tx, thread: &ThreadRef, label:
     let link = tokens::context_link(label, "note", &id);
     let draft = app.get_mut::<Composer>().draft_mut(thread);
     draft.add_context(record);
-    let (start, end) = draft.edit.range();
+    // Adding a note from another pane must not overwrite selected text or an earlier chip.
+    let (_, start) = draft.edit.range();
+    if crate::draft::block_at(&draft.edit, start) == Block::Code {
+        // A link in a code block is literal text and its context would never be sent.
+        let end = draft.edit.text.len();
+        let doc = crate::markdown::parse(&format!("\n{link} "), draft.is_rich());
+        splice(&mut draft.edit, end..end, doc);
+        changed(app, tx, thread);
+        tx.animated();
+        return id;
+    }
     let joined = start > 0 && !draft.edit.text[..start].ends_with(char::is_whitespace);
     let space = if joined { " " } else { "" };
-    replace(app, tx, thread, start..end, &format!("{space}{link} "));
+    replace(app, tx, thread, start..start, &format!("{space}{link} "));
+    id
 }
 
 /// Runs after every change of the text, whoever made it.

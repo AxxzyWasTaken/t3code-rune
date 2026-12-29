@@ -21,6 +21,7 @@ mod home;
 mod input;
 mod limits;
 mod markdown;
+pub mod notes;
 mod offline;
 mod queued;
 mod reply;
@@ -58,6 +59,8 @@ pub use workspace::MissingWorkspace;
 #[derive(Default)]
 pub(crate) struct Composer {
     pub drafts: HashMap<ThreadRef, Draft>,
+    /// The sender owns these records until the message succeeds or goes back into a draft.
+    pub sending: Vec<std::sync::Weak<serde_json::Value>>,
     /// The drafts of threads whose queued message is being edited.
     pub aside: HashMap<ThreadRef, queued::Aside>,
     /// New threads being written, one per project and group. The home page shows the first.
@@ -180,8 +183,7 @@ pub fn register(app: &mut App) {
         focus(app, tx, &it.thread);
     });
     app.on::<intent::AddContext>(|app, tx, it| {
-        input::add_context(app, tx, &it.thread, &it.label, &it.body);
-        focus(app, tx, &it.thread);
+        notes::add(app, tx, &it.thread, &it.label, &it.body);
     });
     app.on::<intent::Navigate>(|app, tx, it| {
         saved::save_all(app);

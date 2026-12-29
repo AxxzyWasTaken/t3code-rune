@@ -2,7 +2,7 @@
 
 use rune::{Cx, El, Key, KeyEvent, LineFill, TextStyle, Tx, el};
 use rune_kit::{CodeEditor, GutterEvent, GutterPhase};
-use t3_core::App;
+use t3_core::{App, ThreadRef};
 use t3_prefs::{client, t};
 use t3_settings_appearance::library::syntax_theme;
 
@@ -63,8 +63,17 @@ fn set_task(edit: &mut rune::TextEdit, at: usize, checked: bool) -> bool {
     true
 }
 
-pub fn view(app: &App, cx: &mut Cx<App>, key: &FileKey, file: &OpenFile, text: &TextFile) -> El {
+pub fn view(
+    app: &App,
+    cx: &mut Cx<App>,
+    thread: &ThreadRef,
+    key: &FileKey,
+    file: &OpenFile,
+    text: &TextFile,
+) -> El {
     let c = &app.colors;
+    let mut shown: Vec<_> =
+        text.comments.entries.iter().filter(|it| it.shown(app, thread)).collect();
     let mut editor = CodeEditor::new(&text.edit)
         .key(editor_key(key))
         .label(t(app, "File contents", &[]))
@@ -88,15 +97,41 @@ pub fn view(app: &App, cx: &mut Cx<App>, key: &FileKey, file: &OpenFile, text: &
                 .into_iter()
                 .map(|(range, active)| find::highlight(app, range, active)),
         );
-    if let Some(size) = cx.layout(&body_key(key)) {
-        editor = editor.width(Some(size[2])).height(size[3]);
+    let mut cards = Vec::new();
+    if let Some([_, top, width, height]) = cx.layout(&body_key(key)) {
+        let mut available = width;
+        if !shown.is_empty() {
+            // Keep code and line numbers intact. The editor has no space between logical rows.
+            shown.sort_by_key(|it| it.bytes.end);
+            let margin = (width * 0.4).min(240.0);
+            available -= margin;
+            let input = format!("{}/body/code-pane/input", scroll_key(key));
+            if let Some([_, origin, ..]) = cx.window_layout(&input) {
+                cards = crate::comments::cards(
+                    app,
+                    text,
+                    &shown,
+                    [available, origin - top, margin, height],
+                );
+            }
+        }
+        editor = editor.width(Some(available)).height(height);
     }
-    if let Some((start, end)) = file.marked_lines() {
+    if let Some((start, end)) = file.marked_lines()
+        && text.commenting.as_ref().is_none_or(|form| {
+            form.detached.is_none() && form.owner.as_ref().is_none_or(|owner| owner == thread)
+        })
+    {
         let bytes = text::line_bytes(&text.edit.text, start, end);
         let fill = LineFill::new(bytes.start, bytes.end).bg(c.row_selected).radius(0.0);
         editor = editor.line_fill(fill).line_fills_include_gutter(true);
     }
-    let editor = wire(editor, key).build(&app.kit);
+    for comment in &shown {
+        let bytes = &comment.bytes;
+        let fill = LineFill::new(bytes.start, bytes.end).bg(c.row_selected).radius(0.0);
+        editor = editor.line_fill(fill).line_fills_include_gutter(true);
+    }
+    let editor = wire(editor, thread, key).build(&app.kit);
     let of = key.clone();
     el().key(body_key(key))
         .w_full()
@@ -107,8 +142,9 @@ pub fn view(app: &App, cx: &mut Cx<App>, key: &FileKey, file: &OpenFile, text: &
             false
         })
         .child(editor)
+        .children(cards)
         .children(find::bar(app, key))
-        .children(selection::overlay(app, cx, key, text))
+        .children(selection::overlay(app, cx, thread, key, text))
 }
 
 /// The box the editor fills.
@@ -116,7 +152,8 @@ pub fn body_key(key: &FileKey) -> String {
     format!("{}:body", key.id())
 }
 
-fn wire(editor: CodeEditor, key: &FileKey) -> CodeEditor {
+fn wire(editor: CodeEditor, thread: &ThreadRef, key: &FileKey) -> CodeEditor {
+    let owner = thread.clone();
     let lens = key.clone();
     let changed = key.clone();
     let selected = key.clone();
@@ -132,11 +169,14 @@ fn wire(editor: CodeEditor, key: &FileKey) -> CodeEditor {
         .on_key(move |app: &mut App, event, tx| on_key(app, tx, &keys, event))
         .on_blur(move |app: &mut App, _| write::flush(app, &left))
         .on_gutter_press(move |app: &mut App, event: GutterEvent, tx| {
+            if app.get::<Files>().file(&gutter).is_some_and(OpenFile::writing_comment) {
+                return true;
+            }
             match event.phase {
                 GutterPhase::Down | GutterPhase::Move => {
                     selection::select_lines(app, &gutter, event.anchor_line, event.line);
                 }
-                GutterPhase::Up => selection::comment(app, tx, &gutter),
+                GutterPhase::Up => selection::comment(app, tx, &owner, &gutter),
                 GutterPhase::Cancel => {
                     selection::dismiss(app, tx, &gutter);
                 }
@@ -151,7 +191,10 @@ pub fn on_key(app: &mut App, tx: &mut Tx, key: &FileKey, event: &KeyEvent) -> bo
         Key::Command('f') if !event.mods.shift && !event.mods.alt => find::open(app, tx, key),
         // Saving is automatic; the shortcut only skips the wait.
         Key::Command('s') if !event.mods.shift && !event.mods.alt => write::flush(app, key),
-        Key::Escape => return selection::dismiss(app, tx, key),
+        // The focused form handles Escape itself. Another thread can show this file too.
+        Key::Escape if !app.get::<Files>().file(key).is_some_and(OpenFile::writing_comment) => {
+            return selection::dismiss(app, tx, key);
+        }
         _ => return false,
     }
     true

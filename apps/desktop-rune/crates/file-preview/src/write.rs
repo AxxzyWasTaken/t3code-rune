@@ -19,6 +19,7 @@ fn toast_key(key: &FileKey) -> String {
 
 /// The person changed the text.
 pub fn edited(app: &mut App, tx: &mut Tx, key: &FileKey) {
+    crate::comments::edited(app, key);
     let files = app.get_mut::<Files>();
     if let Some(file) = files.file_mut(key) {
         file.marked = None;

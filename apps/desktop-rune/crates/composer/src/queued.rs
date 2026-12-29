@@ -52,6 +52,7 @@ fn bring_back(app: &mut App, tx: &mut Tx, thread: &ThreadRef, end: EndEdit) {
     let focused = draft.edit.focused;
     *draft = aside.draft;
     draft.edit.focused = focused;
+    app.emit(tx, crate::notes::Restored(thread.clone()));
     t3_attachments::close_edit(app, tx, thread, end);
     t3_composer_menus::reset(app, thread);
     tx.animated();
