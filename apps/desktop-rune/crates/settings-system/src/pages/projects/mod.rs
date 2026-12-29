@@ -6,7 +6,6 @@ mod checkouts;
 mod defaults;
 mod file_picker;
 mod folders;
-mod icon_data;
 mod icon_picker;
 mod layout;
 mod overview;

@@ -4086,6 +4086,7 @@ dependencies = [
  "t3-prefs",
  "t3-store",
  "t3-ui",
+ "unicode-segmentation",
  "ureq",
 ]
 
@@ -4632,7 +4633,6 @@ dependencies = [
  "t3-store",
  "t3-ui",
  "tungstenite",
- "unicode-segmentation",
  "ureq",
 ]
 

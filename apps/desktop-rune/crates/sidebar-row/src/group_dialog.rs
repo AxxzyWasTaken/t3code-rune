@@ -1,13 +1,15 @@
-//! Putting threads in groups: the dialogs that name, rename and dissolve one.
+//! Dialogs for creating, editing and dissolving thread groups.
 
 use std::sync::Arc;
 
 use rune::{El, TextEdit, Tx, col, row, text};
 use t3_core::{App, ThreadRef};
+use t3_images::icon_picker::{self, Draft};
 use t3_prefs::t;
-use t3_store::{Store, Thread, ThreadGroup};
+use t3_store::{ProjectIcon, Store, Thread, ThreadGroup};
 use t3_ui::{
-    Button, Confirm, Dialog, FieldSize, close, confirm, font, input, labelled, open, project_icon,
+    Button, ButtonKind, ButtonSize, Confirm, Dialog, FieldSize, close, confirm, font, input,
+    labelled, open, project_icon,
 };
 
 use crate::actions::or_toast;
@@ -26,7 +28,7 @@ pub struct GroupDialog {
 
 enum Task {
     Add(Vec<ThreadRef>),
-    Edit(ThreadGroup),
+    Edit(ThreadGroup, Box<Draft>),
 }
 
 /// The name as a server stores it, `None` when nothing is left of it.
@@ -60,10 +62,23 @@ pub fn add(app: &mut App, tx: &mut Tx, threads: Vec<ThreadRef>) {
     show(app, tx, GroupDialog { task: Task::Add(threads), name: TextEdit::default() });
 }
 
-/// Opens the dialog that renames a group.
+/// Opens the name and icon editor for a group.
 pub fn edit(app: &mut App, tx: &mut Tx, group: ThreadGroup) {
     let name = TextEdit::new(&group.name);
-    show(app, tx, GroupDialog { task: Task::Edit(group), name });
+    let icon = group
+        .icon
+        .clone()
+        .or_else(|| listed(app).into_iter().find(|it| it.id == group.id).and_then(|it| it.icon));
+    let draft = icon_picker::draft(&group.name, icon);
+    show(app, tx, GroupDialog { task: Task::Edit(group, Box::new(draft)), name });
+}
+
+fn edit_icon(app: &mut App) -> Option<&mut Draft> {
+    let state = app.get_mut::<Rows>().group_dialog.as_mut()?;
+    match &mut state.task {
+        Task::Edit(_, draft) => Some(draft),
+        Task::Add(_) => None,
+    }
 }
 
 fn show(app: &mut App, tx: &mut Tx, dialog: GroupDialog) {
@@ -117,11 +132,14 @@ fn submit(app: &mut App, tx: &mut Tx) {
             let new = || ThreadGroup { id: t3_store::new_id(), name, icon: None };
             set(app, tx, &threads, Some(known.unwrap_or_else(new)));
         }
-        Task::Edit(group) => {
+        Task::Edit(group, draft) => {
             let members = members(app, &group.id);
-            let icon = group.icon.clone().or_else(|| {
-                listed(app).into_iter().find(|it| it.id == group.id).and_then(|it| it.icon)
-            });
+            let icon = if draft.selected {
+                let Some(icon) = draft.result() else { return };
+                Some(icon)
+            } else {
+                None
+            };
             let group = ThreadGroup { id: group.id.clone(), name, icon };
             set(app, tx, &members, Some(group));
         }
@@ -138,11 +156,12 @@ pub fn dialog(app: &App) {
     let Some(state) = &rows(app).group_dialog else { return };
     let title = match state.task {
         Task::Add(_) => "Add to group",
-        Task::Edit(_) => "Edit group",
+        Task::Edit(..) => "Edit group",
     };
     Dialog::new(DIALOG, t(app, title, &[])).width(448.0).build(app, |dialog| {
         let name = clean_name(&state.name.text);
-        let label = t(app, "Group name", &[]);
+        let label =
+            t(app, if matches!(state.task, Task::Edit(..)) { "Name" } else { "Group name" }, &[]);
         let field = input(&state.name, label.clone(), FieldSize::Md)
             .on_edit_opt(|app: &mut App| {
                 app.get_mut::<Rows>().group_dialog.as_mut().map(|dialog| &mut dialog.name)
@@ -152,8 +171,17 @@ pub fn dialog(app: &App) {
             .build(&app.kit)
             .key("group-name");
         let mut dialog = dialog.child(labelled(app, label, field, None));
+        let mut valid = name.is_some();
         let action = match &state.task {
-            Task::Edit(_) => "Save",
+            Task::Edit(group, draft) => {
+                let icon = draft.result();
+                valid &= !draft.selected || icon.is_some();
+                let title = name.as_deref().unwrap_or(&group.name);
+                let count = members(app, &group.id).len();
+                dialog = dialog.child(preview(app, title, count, draft.selected, icon.as_ref()));
+                dialog = icon_picker::fields(app, dialog, draft, edit_icon, submit);
+                "Save"
+            }
             Task::Add(threads) => {
                 let groups = listed(app);
                 let matching = matching(app, &groups, &state.name.text, threads);
@@ -168,10 +196,54 @@ pub fn dialog(app: &App) {
             Button::new(t(app, action, &[]))
                 .key("group-submit")
                 .primary()
-                .disabled(name.is_none())
+                .disabled(!valid)
                 .on_press(submit),
         )
     });
+}
+
+fn preview(app: &App, title: &str, count: usize, selected: bool, icon: Option<&ProjectIcon>) -> El {
+    let c = &app.colors;
+    let remove = selected.then(|| {
+        Button::new(t(app, "Remove icon", &[]))
+            .key("group-remove-icon")
+            .size(ButtonSize::Xs)
+            .kind(ButtonKind::GhostDanger)
+            .on_press(|app, _| {
+                if let Some(draft) = edit_icon(app) {
+                    draft.selected = false;
+                }
+            })
+            .build(app)
+    });
+    let preview =
+        row()
+            .w_full()
+            .h(36.0)
+            .gap(8.0)
+            .px(8.0)
+            .radius(8.0)
+            .border(1.0, c.hairline)
+            .items_center()
+            .children(icon.filter(|_| selected).map(|icon| {
+                project_icon(app, title, mark(icon).as_ref(), 16.0).key("preview-icon")
+            }))
+            .child(
+                text(title.to_owned())
+                    .font(font::ROW_MEDIUM)
+                    .color(c.text)
+                    .truncate()
+                    .grow(1.0)
+                    .min_w(0.0),
+            )
+            .child(text(count.to_string()).font(font::SMALL).color(c.text_muted));
+    let header = row()
+        .h(24.0)
+        .w_full()
+        .items_center()
+        .child(text(t(app, "Preview", &[])).font(font::SMALL_MEDIUM).color(c.text).grow(1.0))
+        .children(remove);
+    col().w_full().gap(4.0).child(header).child(preview)
 }
 
 /// The groups the typed name could mean. Picking one puts the threads in it.
