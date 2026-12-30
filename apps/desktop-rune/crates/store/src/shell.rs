@@ -340,6 +340,11 @@ impl Shell {
         self.stale
     }
 
+    /// The current subscription has delivered its initial projects and caught up with changes.
+    pub fn is_synchronized(&self) -> bool {
+        self.synchronized
+    }
+
     /// Why the server refused to send its projects and threads.
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
