@@ -305,8 +305,10 @@ fn reads_own_size(app: &App, thread: &ThreadRef, laid: &Laid, index: usize) -> b
         }
         RowKind::Assistant { item, .. } => {
             detail.item(item).and_then(|it| it.text()).is_some_and(|text| {
-                (text.contains("```") || text.contains("~~~") || text.contains("<pre"))
-                    && text.as_bytes().windows(7).any(|w| w.eq_ignore_ascii_case(b"mermaid"))
+                let has = |word: &[u8]| {
+                    text.as_bytes().windows(word.len()).any(|w| w.eq_ignore_ascii_case(word))
+                };
+                (text.contains("```") || text.contains("~~~") || has(b"<pre")) && has(b"mermaid")
             })
         }
         _ => false,

@@ -131,7 +131,7 @@ pub fn estimate(app: &App, thread: &ThreadRef, row: &Row, next: Option<&Row>) ->
             let found = item(app, thread, id);
             let text_lines =
                 found.and_then(|it| it.text()).map_or(1.0, |text| lines(text, user_width));
-            let bubble = if text_lines > 20.0 {
+            let bubble = if text_lines * 22.0 >= t3_timeline_user::TALL {
                 // Folded user bubble: FOLDED (176) + padding (20) + fold button (28).
                 224.0
             } else {

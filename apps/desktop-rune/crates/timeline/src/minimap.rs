@@ -402,4 +402,16 @@ mod tests {
             SyncState::Synced([false, true])
         );
     }
+
+    #[test]
+    fn marks_already_drawn_still_follow_the_next_thread() {
+        let faint = App::default().colors.text_faint;
+        let lit = App::default().colors.text_muted;
+        let drawn = Live::new(faint);
+        let mut timeline = Timeline::default();
+        timeline.minimap_marks.borrow_mut().push(drawn.clone());
+        timeline.forget_rows();
+        timeline.minimap_marks.borrow()[0].set(lit);
+        assert_eq!(drawn.get(), lit);
+    }
 }
