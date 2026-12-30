@@ -152,26 +152,44 @@ pub fn follow_open_thread(app: &mut App, tx: &mut Tx, environment: &str) {
     }
 }
 
-/// The next or previous thread as the list shows them, going round at the ends.
+fn drafts(app: &App) -> Vec<t3_composer::Unsent> {
+    if !t3_sidebar_chrome::search_query(app).is_empty()
+        || t3_sidebar_chrome::recent_searches(app).is_some()
+    {
+        return Vec::new();
+    }
+    crate::drafts::listed(app)
+}
+
+/// The next or previous row as the list shows them, going round at the ends.
 pub fn move_by(app: &mut App, tx: &mut Tx, forward: bool) {
     let list = state::list(app);
-    let count = list.threads().count();
+    let drafts = drafts(app);
+    let mut rows = drafts.iter().map(|draft| &draft.thread).chain(list.threads());
+    let count = drafts.len() + list.threads().count();
     if count == 0 {
         return;
     }
-    let open = open_thread_of(app);
-    let current = list.threads().position(|thread| Some(thread) == open);
+    let open = t3_composer::current(app);
+    let current = rows.position(|thread| Some(thread) == open.as_ref());
     let next = match (current, forward) {
         (None, true) => 0,
         (None, false) => count - 1,
         (Some(at), true) => (at + 1) % count,
         (Some(at), false) => (at + count - 1) % count,
     };
-    jump(app, tx, next);
+    open_row(app, tx, &drafts, next);
 }
 
 pub fn jump(app: &mut App, tx: &mut Tx, index: usize) {
-    if let Some(thread) = state::list(app).threads().nth(index) {
+    open_row(app, tx, &drafts(app), index);
+}
+
+fn open_row(app: &mut App, tx: &mut Tx, drafts: &[t3_composer::Unsent], index: usize) {
+    if let Some(draft) = drafts.get(index) {
+        crate::select::clear(app);
+        t3_composer::resume_draft(app, tx, &draft.thread);
+    } else if let Some(thread) = state::list(app).threads().nth(index - drafts.len()) {
         app.emit(tx, Navigate(Route::Thread(thread.clone())));
     }
 }

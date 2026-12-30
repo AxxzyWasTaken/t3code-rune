@@ -1,26 +1,20 @@
 //! The bar of tabs: picking, closing, dragging, scrolling, and the panel's own buttons.
 
-use rune::{
-    Anim, Cx, Drag, DragAutoScroll, El, Key, KeyEvent, Phase, ScrollPos, Spring, SpringPair,
-    Transition, Tx, el, row, text,
-};
+use rune::{Cx, Drag, El, Key, KeyEvent, ScrollPos, Tx, row, text};
 use t3_core::intent::Navigate;
-use t3_core::{App, Route, Split, ThreadRef, motion};
+use t3_core::{App, Route, Split, ThreadRef};
 use t3_prefs::{keys, t};
-use t3_store::Store;
+use t3_ui::tab_strip::{self, GAP};
 use t3_ui::{Button, ButtonSize, FieldSize, Icon, Menu, MenuItem, font, input};
 
 use crate::reopen::closing;
 use crate::state::{Surface, Tabs};
-use crate::{Shown, add, drag, frame, storage_key, titles, update};
+use crate::{Shown, add, frame, storage_key, titles, update};
 
 pub const STRIP: &str = "panel-tab-strip";
-const GAP: f32 = 2.0;
 const HEIGHT: f32 = 52.0;
 /// Beside the bars of a split view, which are lower too.
 const SPLIT_HEIGHT: f32 = 40.0;
-/// Shorter travel is a click with an unsteady hand.
-const DRAG_START: f32 = 6.0;
 
 /// The scroll position of the row of tabs.
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -28,15 +22,6 @@ pub struct Strip {
     offset: f32,
     max: f32,
     viewport: f32,
-}
-
-pub struct Dragging {
-    id: String,
-    from: usize,
-    to: usize,
-    dx: f32,
-    /// Where the strip was scrolled to when the drag began.
-    scroll: f32,
 }
 
 pub fn tab_key(id: &str) -> String {
@@ -115,10 +100,11 @@ pub fn bar(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, shown: &Tabs) -> El 
         .children(has_tabs.then(|| add::menu_button(app, thread)));
     let controls =
         row().w_full().grow(1.0).gap(8.0).items_center().on_key(clear).child(tabs).child(tools);
-    // The right end meets the thread header's, whose button for this panel is in the same place.
-    let controls = t3_sidebar_chrome::fit_bar(app, cx, "panel-bar", [12.0, 20.0], controls);
     let height = if Split::thread(app).is_some() { SPLIT_HEIGHT } else { HEIGHT };
-    row().w_full().h(height).items_center().child(controls)
+    let bar = row().w_full().h(height).items_center().child(controls);
+    // The right end meets the thread header's, whose button for this panel is in the same place.
+    // The whole height counts: a sheet's bar is at the top of the window, beside its own buttons.
+    t3_sidebar_chrome::fit_bar(app, cx, "panel-bar", [12.0, 20.0], bar)
 }
 
 fn strip(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, shown: &Tabs) -> El {
@@ -126,10 +112,10 @@ fn strip(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, shown: &Tabs) -> El {
     let widths = |id: &String| cx.layout_size(&tab_key(id)).map_or(0.0, |[width, _]| width);
     let widths: Vec<f32> = ids.iter().map(widths).collect();
     let tabs = shown.surfaces.iter().enumerate().map(|(index, surface)| {
-        if *surface == Surface::Device
-            && let Some(edit) = &app.get::<Shown>().rename
+        if let Some((id, edit)) = &app.get::<Shown>().rename
+            && *id == ids[index]
         {
-            return name_field(app, edit);
+            return name_field(app, id, edit);
         }
         let tab = tab(app, thread, shown, surface, &ids[index]);
         draggable(app, thread, tab, &ids[index], index, &widths)
@@ -148,19 +134,7 @@ fn strip(app: &App, cx: &mut Cx<App>, thread: &ThreadRef, shown: &Tabs) -> El {
             tx.live_only();
         }
     };
-    row()
-        .key(STRIP)
-        .shrink()
-        .min_w(0.0)
-        .h(32.0)
-        .scroll_x()
-        .scroll_x_wheel(true)
-        .scroll_edge_fade(20.0)
-        .scroll_drag_auto_scroll(DragAutoScroll::new(48.0, 900.0).on_pointer_drag(true))
-        .on_scroll_offset_state(follow)
-        .role("tablist")
-        .label(t(app, "Right panel", &[]))
-        .child(row().gap(GAP).h_full().items_center().children(tabs))
+    tab_strip::strip(STRIP, t(app, "Right panel", &[]), tabs).on_scroll_offset_state(follow)
 }
 
 fn tab(app: &App, owner: &ThreadRef, shown: &Tabs, surface: &Surface, id: &str) -> El {
@@ -189,16 +163,6 @@ fn tab(app: &App, owner: &ThreadRef, shown: &Tabs, surface: &Surface, id: &str) 
         if focused { button.fill(c.text.alpha(0.1)) } else { button }
     };
     let mark = titles::mark(app, owner, surface, 14.0);
-    let lead = el().key("lead").size(14.0, 14.0).shrink_by(0.0);
-    let (lead, end) = if active {
-        (lead.child(mark), Some(close_button))
-    } else {
-        (
-            lead.child(mark.group_opacity(1.0, 0.0))
-                .child(close_button.absolute(-3.0, -3.0).group_opacity(0.0, 1.0)),
-            None,
-        )
-    };
     let on_press = {
         let (owner, id) = (owner.clone(), id.to_owned());
         move |app: &mut App, tx: &mut Tx| {
@@ -219,23 +183,7 @@ fn tab(app: &App, owner: &ThreadRef, shown: &Tabs, surface: &Surface, id: &str) 
         let (owner, id) = (owner.clone(), id.to_owned());
         move |app: &mut App, tx: &mut Tx| close(app, tx, &owner, &id)
     };
-    let tab = row()
-        .key(tab_key(id))
-        .h(28.0)
-        .max_w(168.0)
-        .pl(8.0)
-        .pr(if active { 4.0 } else { 10.0 })
-        .gap(6.0)
-        .items_center()
-        .radius(8.0)
-        .hover_group()
-        .role("tab")
-        .a11y_selected(active)
-        .label(title.clone())
-        .focusable(true)
-        .press_on_return()
-        .focus_ring(1.5, -1.5, c.focus)
-        .click_slop(DRAG_START)
+    let tab = tab_strip::tab(app, tab_key(id), title.clone(), active)
         .on_press(on_press)
         .on_middle_press(middle);
     let tab = if preview {
@@ -243,8 +191,9 @@ fn tab(app: &App, owner: &ThreadRef, shown: &Tabs, surface: &Surface, id: &str) 
         tab.on_double_press(move |app: &mut App, tx: &mut Tx| {
             update(app, tx, &owner, |tabs| tabs.keep(&id));
         })
-    } else if *surface == Surface::Device {
-        tab.on_double_press(rename)
+    } else if *surface == Surface::Device || surface.device().is_some() {
+        let id = id.to_owned();
+        tab.on_double_press(move |app: &mut App, tx: &mut Tx| rename(app, tx, &id))
     } else {
         tab
     };
@@ -261,48 +210,58 @@ fn tab(app: &App, owner: &ThreadRef, shown: &Tabs, surface: &Surface, id: &str) 
     };
     let tab = if picked { tab.border(1.0, c.focus) } else { tab };
     let dot = titles::dot(app, owner, surface);
-    let tab = tab
-        .child(lead)
-        .child(
-            text(title.clone())
-                .key("title")
-                .font(if preview { font::SMALL.italic() } else { font::SMALL })
-                .color(ink)
-                .truncate()
-                .shrink()
-                .min_w(0.0)
-                .help_when_truncated(title),
-        )
-        .children(dot.map(|color| t3_ui::status_dot(color, 6.0).key("dot")))
-        .children(end);
+    let tab = if let Some(device) = surface.device() {
+        let source = surface.source();
+        let thread = source.as_ref().unwrap_or(owner);
+        tab.help(format!("{title}\n{}", device.description(app, thread)))
+    } else {
+        tab
+    };
+    let name = text(title.clone())
+        .key("title")
+        .font(if preview { font::SMALL.italic() } else { font::SMALL })
+        .color(ink)
+        .truncate()
+        .shrink()
+        .min_w(0.0);
+    let name = if surface.device().is_some() { name } else { name.help_when_truncated(title) };
+    let tab = tab_strip::contents(
+        tab,
+        active,
+        mark,
+        close_button,
+        name,
+        dot.map(|color| t3_ui::status_dot(color, 6.0).key("dot")),
+    );
     let menu_key = format!("panel-tab-menu-{id}");
     t3_ui::context_menu(app, &menu_key, tab, |menu| tab_menu(app, owner, shown, surface, id, menu))
 }
 
-fn rename(app: &mut App, tx: &mut Tx) {
+fn rename(app: &mut App, tx: &mut Tx, id: &str) {
     if tx.mods().shift {
         return;
     }
     let Some(owner) = crate::current(app) else { return };
-    let mut edit = rune::TextEdit::new(titles::title(app, &owner, &Surface::Device));
+    let Some(surface) = crate::tabs(app, &owner).and_then(|tabs| tabs.surface(id)) else { return };
+    let mut edit = rune::TextEdit::new(titles::title(app, &owner, surface));
     edit.set_selection(0, edit.text.len());
-    app.get_mut::<Shown>().rename = Some(edit);
-    tx.scroll_into_view_in(STRIP, tab_key("device"));
+    app.get_mut::<Shown>().rename = Some((id.to_owned(), edit));
+    tx.scroll_into_view_in(STRIP, tab_key(id));
     tx.focus_when_shown("panel-device-name", true);
 }
 
 fn finish_rename(app: &mut App, tx: &mut Tx) {
-    let Some(edit) = app.get_mut::<Shown>().rename.take() else { return };
+    let Some((id, edit)) = app.get_mut::<Shown>().rename.take() else { return };
     let Some(owner) = crate::current(app) else { return };
     let title = edit.text.trim();
     update(app, tx, &owner, |tabs| {
-        tabs.device_title = (!title.is_empty()).then(|| title.to_owned());
+        tabs.rename_device(&id, (!title.is_empty()).then(|| title.to_owned()));
     });
 }
 
-fn name_field(app: &App, edit: &rune::TextEdit) -> El {
+fn name_field(app: &App, id: &str, edit: &rune::TextEdit) -> El {
     let field = input(edit, t(app, "Rename", &[]), FieldSize::Compact)
-        .on_edit_opt(|app: &mut App| app.get_mut::<Shown>().rename.as_mut())
+        .on_edit_opt(|app: &mut App| app.get_mut::<Shown>().rename.as_mut().map(|(_, edit)| edit))
         .on_submit(finish_rename)
         .on_blur(finish_rename)
         .on_key_preview(|app: &mut App, event: &KeyEvent, _: &mut Tx| {
@@ -314,7 +273,7 @@ fn name_field(app: &App, edit: &rune::TextEdit) -> El {
         })
         .build(&app.kit)
         .key("panel-device-name");
-    row().key(tab_key("device")).w(144.0).h(28.0).child(field)
+    row().key(tab_key(id)).w(144.0).h(28.0).child(field)
 }
 
 fn t_close(app: &App, title: &str) -> String {
@@ -354,10 +313,10 @@ fn tab_menu(
     };
     let last = shown.surfaces.last().is_some_and(|last| last.id() == id);
     menu.maybe(main_view)
-        .maybe(
-            (*surface == Surface::Device)
-                .then(|| MenuItem::new(t(app, "Rename", &[])).on_select(rename)),
-        )
+        .maybe((*surface == Surface::Device || surface.device().is_some()).then(|| {
+            let id = id.to_owned();
+            MenuItem::new(t(app, "Rename", &[])).on_select(move |app, tx| rename(app, tx, &id))
+        }))
         .maybe(
             (shown.preview.as_deref() == Some(id))
                 .then(|| act(t(app, "Keep open", &[]), Tabs::keep)),
@@ -396,66 +355,32 @@ pub fn close_picked(app: &mut App, tx: &mut Tx, owner: &ThreadRef) {
 
 fn draggable(app: &App, owner: &ThreadRef, tab: El, id: &str, index: usize, widths: &[f32]) -> El {
     let panel = app.get::<Shown>();
-    // A closed tab goes at once, or the next one would slide over its fading title.
-    let tab = tab
-        .frame_motion(motion::CONTROL)
-        .transition(Transition::opacity().springs(SpringPair::new(motion::CONTROL, Spring::NONE)));
-    let tab = match &panel.dragging {
-        Some(held) if held.id == id => {
-            tab.offset(held.dx, 0.0).offset_motion(Anim::INSTANT).paint_order(1)
-        }
-        Some(held) if held.from < widths.len() => tab
-            .offset(drag::shift(widths, GAP, held.from, held.to, index), 0.0)
-            .offset_motion(motion::CONTROL),
-        _ => tab.offset(0.0, 0.0).offset_motion(motion::CONTROL),
-    };
+    let tab = tab_strip::position(tab, panel.dragging.as_ref(), id, index, widths);
     let (owner, id, widths) = (owner.clone(), id.to_owned(), widths.to_vec());
     tab.on_drag(move |app: &mut App, pointer: &mut Drag, tx: &mut Tx| {
         let panel = app.get_mut::<Shown>();
-        match pointer.phase {
-            Phase::Down => tx.live_only(),
-            Phase::Move => {
-                if panel.dragging.is_none() && pointer.dx.abs() < DRAG_START {
-                    tx.live_only();
-                    return;
-                }
-                let scroll = panel.strip.offset;
-                let held = panel.dragging.get_or_insert_with(|| Dragging {
-                    id: id.clone(),
-                    from: index,
-                    to: index,
-                    dx: 0.0,
-                    scroll,
-                });
-                held.dx = pointer.dx + scroll - held.scroll;
-                held.to = drag::landing(&widths, GAP, held.from, held.dx);
-                tx.animated();
+        let Some(held) = tab_strip::drag(
+            &mut panel.dragging,
+            pointer,
+            tx,
+            panel.strip.offset,
+            &id,
+            index,
+            &widths,
+        ) else {
+            return;
+        };
+        let picked = &panel.selected;
+        let moving = if picked.contains(&held.id) { picked.clone() } else { vec![held.id] };
+        update(app, tx, &owner, |tabs| {
+            if let Some(target) = tabs.surfaces.get(held.to).map(Surface::id) {
+                tabs.move_to(&moving, &target);
             }
-            Phase::Up => {
-                let Some(held) = panel.dragging.take() else {
-                    tx.live_only();
-                    return;
-                };
-                tx.animated();
-                if pointer.cancelled() || held.to == held.from {
-                    return;
-                }
-                let picked = &panel.selected;
-                let moving =
-                    if picked.contains(&held.id) { picked.clone() } else { vec![held.id.clone()] };
-                update(app, tx, &owner, |tabs| {
-                    if let Some(target) = tabs.surfaces.get(held.to).map(Surface::id) {
-                        tabs.move_to(&moving, &target);
-                    }
-                });
-            }
-        }
+        });
     })
 }
 
 /// Whether the store knows the thread's project, which changes and terminals need.
 pub fn has_project(app: &App, thread: &ThreadRef) -> bool {
-    let store = app.get::<Store>();
-    let project = store.thread(thread).map(|row| &row.project_id);
-    project.is_some_and(|project| store.project(&thread.environment, project).is_some())
+    t3_branch::project_folder(app, thread).is_some()
 }

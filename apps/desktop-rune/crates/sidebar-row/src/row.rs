@@ -63,7 +63,20 @@ pub fn build(app: &App, target: &ThreadRef, look: RowLook) -> El {
         machine.label = "";
     }
     let (driver, provider_name) = provider(app, target, facts.thread);
-    let view = RowView { app, target, driver, provider_name, machine, facts, look, shape };
+    let terminals = t3_terminal::running_count(app, target);
+    let pressure = t3_sidebar_chrome::thread_pressure(app, target);
+    let view = RowView {
+        app,
+        target,
+        terminals,
+        pressure,
+        driver,
+        provider_name,
+        machine,
+        facts,
+        look,
+        shape,
+    };
     let id = format!("{}-box", row_key(target));
     if state::is_renaming(app, target) {
         return view.draw(&layout, false).key(id);
@@ -71,10 +84,12 @@ pub fn build(app: &App, target: &ThreadRef, look: RowLook) -> El {
     let menu_open = is_open(app, SNOOZE_MENU) && rows(app).menu.contains(target);
     let facts = &view.facts;
     let version = (
+        (terminals, &view.pressure),
         (facts.thread.revision, facts.project.map(|project| project.revision), facts.status),
         (facts.unread, facts.woke, facts.snoozed, facts.can_snooze, tick),
         (shape, look, menu_open, &*layout, Split::is_right(app, target, look.selected)),
         (driver, provider_name, &view.machine, tr(app).code(), t3_images::revision(app)),
+        settings.sidebar_thread_group_tint,
     );
     rune::memo(id, version, || view.draw(&layout, menu_open))
 }
@@ -92,7 +107,14 @@ impl RowView<'_> {
         match self.look.place {
             Place::Group { last, active } => {
                 let row = row.grow(1.0).min_w(0.0);
-                rune::row().w_full().child(self.rail(last, active)).child(row)
+                let icon = self.facts.thread.group.as_ref().and_then(|group| group.icon.as_ref());
+                let bottom = if last { 8.0 } else { 0.0 };
+                rune::row()
+                    .w_full()
+                    .corners([0.0, 0.0, bottom, bottom])
+                    .fill(crate::group::tint(self.app, icon))
+                    .child(self.rail(last, active))
+                    .child(row)
             }
             _ => row.w_full(),
         }
@@ -243,6 +265,7 @@ impl RowView<'_> {
             match token.item {
                 Item::Title => {
                     items.push(self.title(token.second, !spaced));
+                    items.extend(self.warning().map(level));
                     items.extend(self.pin().map(level));
                 }
                 Item::Time => items.push(self.corner_box(menu_open)),
@@ -342,6 +365,12 @@ impl RowView<'_> {
             .shrink_by(0.0)
             .items_center()
             .justify_end()
+            .children(self.facts.thread.pending_triage.then(|| {
+                text(t(self.app, "Pending", &[]))
+                    .font(font::SMALL)
+                    .color(self.app.colors.text_muted)
+                    .mr(6.0)
+            }))
             .child(self.corner())
             .child(self.controls(menu_open))
     }
@@ -352,16 +381,25 @@ impl RowView<'_> {
                 .size(ButtonSize::Micro)
                 .tooltip_side(Side::Right)
         };
-        let act = |run: fn(&mut App, &mut Tx, &[ThreadRef])| {
+        let action = |glyph, label, run: fn(&mut App, &mut Tx, &[ThreadRef])| {
             let target = self.target.clone();
-            move |app: &mut App, tx: &mut Tx| run(app, tx, std::slice::from_ref(&target))
+            let action = button(glyph, label)
+                .key(format!("{}-action", row_key(self.target)))
+                .on_press(move |app, tx| run(app, tx, std::slice::from_ref(&target)))
+                .build(self.app);
+            let Some(&crate::SweepAction(sweep)) = self.app.try_get() else { return action };
+            let origin = self.target.clone();
+            action.click_slop(crate::SweepAction::SLOP).on_drag(
+                move |app: &mut App, drag: &mut rune::Drag, tx: &mut Tx| {
+                    sweep(app, tx, &origin, drag)
+                },
+            )
         };
         let mut buttons = Vec::new();
         if self.facts.snoozed {
-            buttons
-                .push(button(Icon::AlarmClockOff, "Wake thread now").on_press(act(actions::wake)));
+            buttons.push(action(Icon::AlarmClockOff, "Wake thread now", actions::wake));
         } else if self.facts.thread.is_settled() {
-            buttons.push(button(Icon::Undo2, "Un-settle thread").on_press(act(actions::unsettle)));
+            buttons.push(action(Icon::Undo2, "Un-settle thread", actions::unsettle));
         } else {
             if self.facts.can_snooze || self.facts.woke {
                 let woke = self.facts.woke;
@@ -370,11 +408,14 @@ impl RowView<'_> {
                 let (target, key) =
                     (self.target.clone(), format!("{}-snooze", row_key(self.target)));
                 let open = button(glyph, label).key(key.clone()).expanded(menu_open);
-                buttons.push(open.on_press(move |app, tx| {
-                    actions::open_snooze_menu(app, tx, &target, key.clone());
-                }));
+                buttons.push(
+                    open.on_press(move |app, tx| {
+                        actions::open_snooze_menu(app, tx, &target, key.clone());
+                    })
+                    .build(self.app),
+                );
             }
-            buttons.push(button(Icon::Check, "Settle thread").on_press(act(actions::settle)));
+            buttons.push(action(Icon::Check, "Settle thread", actions::settle));
         }
         // Keep the time and the title's layout fixed. The fade covers just the title's tail.
         let width = FADE + 31.0 + 22.0 * buttons.len() as f32;
@@ -418,7 +459,7 @@ impl RowView<'_> {
             .items_center()
             .justify_end()
             .child(mark)
-            .children(buttons.into_iter().map(|button| button.build(self.app)));
+            .children(buttons);
         let reveal = |part: El, enter, exit| {
             if menu_open {
                 part
@@ -461,6 +502,7 @@ impl RowView<'_> {
             .gap(6.0)
             .items_center()
             .child(title)
+            .children(self.warning())
             .children(self.pin())
             .children(self.extras(layout, &[Item::Terminals, Item::Issues]))
             .child(self.corner_box(menu_open));
@@ -500,6 +542,7 @@ impl RowView<'_> {
                     .gap(6.0)
                     .items_center()
                     .child(self.title(false, true))
+                    .children(self.warning())
                     .children(extras)
                     .children(self.pin())
                     .children(project)

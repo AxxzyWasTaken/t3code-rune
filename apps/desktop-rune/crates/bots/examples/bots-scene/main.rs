@@ -20,17 +20,18 @@ const GRANTS: &[&str] =
 const HOME: &str = t3_store::fixtures::ENVIRONMENT;
 
 fn main() {
-    t3_core::demo::run("Bots", (1280.0, 860.0), setup, view);
+    let init = |app: &mut App| setup(app, if scene() == "tall" { "tall" } else { HOME });
+    t3_core::demo::run("Bots", (1280.0, 860.0), init, view);
 }
 
 fn scene() -> String {
     std::env::var("SCENE").unwrap_or_default()
 }
 
-fn setup(app: &mut App) {
+fn setup(app: &mut App, server: &'static str) {
     t3_ui::register(app);
     t3_sidebar_chrome::register(app);
-    let folder = format!("bots-scene-{}", std::process::id());
+    let folder = format!("bots-scene-{}-{:?}", std::process::id(), std::thread::current().id());
     t3_prefs::register_in(app, &std::env::temp_dir().join(folder));
     // The scene has no sidebar, so its bars make room for the button that brings one back.
     if t3_sidebar_chrome::is_open(app) {
@@ -70,7 +71,7 @@ fn setup(app: &mut App) {
         label: "studio".into(),
         http_base: "http://127.0.0.1:4100".into(),
         access_token: String::new(),
-        client: server::start(HOME),
+        client: server::start(server),
     };
     app.environments.insert(HOME.into(), environment);
 }
@@ -119,6 +120,13 @@ fn act(app: &mut App, tx: &mut Tx) {
 /// What the server answers, or None for a method it does not have.
 fn answer(environment: &str, method: &str, payload: &Value) -> Option<Value> {
     match method {
+        // Centering this card instead of its buttons would leave both answers off screen.
+        "bots.subscribeOkCards" if environment == "tall" && payload["threadId"] == "bolt-chat" => {
+            let mut result = lists::answer(method, payload)?;
+            let jobs = (1..=22).map(|n| format!("- Check job {n}")).collect::<Vec<_>>();
+            result["cards"][1]["detail"] = jobs.join("\n").into();
+            Some(result)
+        }
         "subscribeServerConfig" if environment == "upstream" => {
             Some(json!({ "type": "snapshot", "config": {
                 "environment": { "capabilities": {} }, "settings": {}
@@ -165,23 +173,66 @@ fn config() -> Value {
     } })
 }
 
-#[test]
-fn a_draft_stays_with_its_bot_and_a_reply_names_its_message() {
-    use rune::{AppSpec, Env, Ime, Key, KeyEvent};
-    use std::time::{Duration, Instant};
-    use t3_store::Store;
+#[cfg(test)]
+fn chat_runtime(size: (f32, f32), server: &'static str) -> rune::Runtime<App> {
+    use rune::{AppSpec, Env};
 
-    let size = (1280.0, 860.0);
     let app = rune::App::new(AppSpec::new("Bots", size, App::default, |app: &App, cx| {
         let page = view(app, cx);
         app.compose(page, cx)
     }));
     let handle = app.handle();
     let mut rt = app.headless_runtime(size, Env::default());
-    rt.state.handle = Some(handle.clone());
-    setup(&mut rt.state);
-    // The page is a route of its own in the app.
+    rt.state.handle = Some(handle);
+    setup(&mut rt.state, server);
     rt.state.route = t3_core::Route::Page("bots");
+    rt
+}
+
+#[test]
+fn jump_buttons_follow_the_end_and_the_waiting_card() {
+    use std::time::{Duration, Instant};
+
+    let settle = |rt: &mut rune::Runtime<App>| {
+        for _ in 0..60 {
+            rt.frame(0.016);
+        }
+    };
+    for jump in ["jump-to-card", "scroll-to-end"] {
+        let mut rt = chat_runtime((390.0, 680.0), "tall");
+        let start = Instant::now();
+        while rt.find_all_by_role("button", "Do it").is_empty() {
+            assert!(start.elapsed() < Duration::from_secs(20), "waiting for the card");
+            std::thread::sleep(Duration::from_millis(4));
+            rt.frame(0.016);
+        }
+        settle(&mut rt);
+        assert!(rt.find("jumps").is_none());
+        rt.wheel(180.0, 280.0, 1600.0);
+        settle(&mut rt);
+        assert!(rt.find_by_role("button", "Needs your OK · Merge #218").is_ok());
+        assert!(rt.find("scroll-to-end").is_some());
+        let (x, y) = rt.find(jump).unwrap();
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        settle(&mut rt);
+        assert!(rt.find(jump).is_none(), "{jump}");
+        assert!(!rt.find_all_by_role("button", "Do it").is_empty());
+        if jump == "scroll-to-end" {
+            assert_eq!(rt.scroll_pinned("bot-chat"), Some(true));
+        }
+    }
+}
+
+#[test]
+fn a_draft_stays_with_its_bot_and_a_reply_names_its_message() {
+    use rune::{Ime, Key, KeyEvent};
+    use std::time::{Duration, Instant};
+    use t3_store::Store;
+
+    let mut rt = chat_runtime((1280.0, 860.0), HOME);
+    let handle = rt.state.handle.clone().unwrap();
     let frames = |rt: &mut rune::Runtime<App>, count: usize| {
         for _ in 0..count {
             rt.frame(0.016);
@@ -317,6 +368,8 @@ fn bots_wait_for_access_and_stay_out_of_upstream_settings() {
     assert!(!t3_bots::enabled(&rt.state, "partial"));
     select(&mut rt.state, &mut tx, "upstream");
     assert!(!visible(&rt.state), "the local server cannot enable an upstream setting");
+    assert!(!t3_bots::enabled(&rt.state, "upstream"));
+    assert!(t3_bots::chat_threads(&rt.state).iter().all(|it| &*it.environment != "upstream"));
     select(&mut rt.state, &mut tx, HOME);
     rt.state.emit(&mut tx, intent::Connected(HOME.into()));
     assert!(!visible(&rt.state), "the old config must not survive reconnection");

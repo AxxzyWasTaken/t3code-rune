@@ -145,6 +145,7 @@ pub struct Attachments {
     sent: Vec<Item>,
     last_key: Key,
     pub dropping: Option<ThreadRef>,
+    pub flashing: Option<Key>,
     pub viewer: Option<Viewer>,
     /// Where a label field that is going away puts its last edits.
     pub no_label: TextEdit,

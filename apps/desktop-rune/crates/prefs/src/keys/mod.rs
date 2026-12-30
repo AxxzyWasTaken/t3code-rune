@@ -64,6 +64,7 @@ pub type Probe = fn(&App, &Tx) -> bool;
 
 #[derive(Default)]
 struct Keys {
+    forwarding_focus: bool,
     conditions: HashMap<&'static str, Probe>,
     guards: HashMap<&'static str, Probe>,
     suspended: Vec<Probe>,
@@ -99,11 +100,29 @@ pub fn suspend(app: &mut App, probe: Probe) {
     app.get_mut::<Keys>().suspended.push(probe);
 }
 
+/// The palette and remapped shortcuts use Rune's own landmark navigation. The
+/// forwarded F6 must not trigger an unrelated action bound to that key.
+pub fn cycle_area(app: &mut App, tx: &mut Tx, shift: bool) {
+    app.get_mut::<Keys>().forwarding_focus = true;
+    tx.send_key(KeyEvent { key: Key::Function(6), mods: rune::Mods { shift, ..rune::Mods::NONE } });
+}
+
 /// For `app.on_key`. Runs the command bound to the key, and returns whether there was one.
 pub fn on_key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let f6 = event.key == Key::Function(6);
+    if f6 && std::mem::take(&mut app.get_mut::<Keys>().forwarding_focus) {
+        return false;
+    }
     let Some(command) = command_for(app, event, tx) else {
         return false;
     };
+    // Native landmark navigation accepts only F6 and Shift+F6. Send modified
+    // shortcuts through cycle_area so Rune receives the plain key.
+    let native = if event.mods.shift { "workspace.focusPrevious" } else { "workspace.focusNext" };
+    let plain = matches!(event.mods, rune::Mods::NONE | rune::Mods::SHIFT);
+    if f6 && plain && &*command == native {
+        return false;
+    }
     // Held down, this would open the editor again and again.
     if tx.key_repeat() && &*command == "editor.openFavorite" {
         return true;
@@ -160,6 +179,25 @@ pub fn command_for(app: &App, event: &KeyEvent, tx: &Tx) -> Option<Arc<str>> {
         command = last(&scripts, Some(true));
     }
     let command = command?;
+    // Custom bindings can omit the default editableFocus condition.
+    if tx.text_focused()
+        && !is("composerFocus")
+        && matches!(
+            &*command,
+            "composer.increaseEffort"
+                | "composer.decreaseEffort"
+                | "composer.cycleHost"
+                | "thread.toggleRead"
+        )
+    {
+        return None;
+    }
+    // The modifier observer also uses this result to decide which hints to show.
+    if (command.starts_with("thread.jump.") || command.starts_with("tabs.jump."))
+        && (tx.text_focused() || is("terminalFocus"))
+    {
+        return None;
+    }
     // Ctrl+B is a key the shell uses.
     if &*command == "sidebar.toggle" && event.mods.ctrl && is("terminalFocus") {
         return None;
@@ -192,9 +230,22 @@ fn active_environment(app: &App) -> Option<EnvironmentId> {
 
 /// Every rule in effect, lowest priority first.
 pub fn bindings(app: &App) -> Arc<[Binding]> {
+    with_window_shortcuts(&server_bindings(app))
+}
+
+fn with_window_shortcuts(server: &[Binding]) -> Arc<[Binding]> {
     static RUNE: LazyLock<Vec<Binding>> = LazyLock::new(|| parsed(defaults::RUNE));
     static TABS: LazyLock<Vec<Binding>> = LazyLock::new(|| parsed(defaults::TABS));
-    RUNE.iter().chain(&*server_bindings(app)).chain(&*TABS).cloned().collect()
+    // Recent-thread shortcuts have no defaults. An explicit assignment such as
+    // Ctrl+Tab must win over the window's built-in tab navigation.
+    let recent =
+        |rule: &&Binding| matches!(&*rule.command, "thread.recent.next" | "thread.recent.previous");
+    RUNE.iter()
+        .chain(server.iter().filter(|rule| !recent(rule)))
+        .chain(&*TABS)
+        .chain(server.iter().filter(recent))
+        .cloned()
+        .collect()
 }
 
 fn server_bindings(app: &App) -> Arc<[Binding]> {
@@ -284,6 +335,7 @@ fn chord_in(bindings: &[Binding], command: &str, platform: KeyPlatform) -> Optio
             "isWeb" => false,
             // Only a window on one thread has no tabs.
             "threadTabs" => true,
+            "sidebarJumpHints" => command.starts_with("thread.jump."),
             // The thread strip yields the close shortcut while the panel has focus.
             "rightPanelFocus" if command == "rightPanel.close" => true,
             name => wanted.contains(&name),

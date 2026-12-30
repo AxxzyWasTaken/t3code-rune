@@ -45,6 +45,19 @@ pub fn press(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     }
 }
 
+pub fn turn_into_project(app: &mut App, _tx: &mut Tx, thread: &ThreadRef) {
+    let name = title(app, thread);
+    let payload = serde_json::json!({ "threadId": thread.thread });
+    app.call(&thread.environment, "projects.createFromThread", payload, move |app, tx, reply| {
+        match reply {
+            Ok(_) => {
+                toast(app, tx, Toast::success(t(app, "Project created", &[])).description(name))
+            }
+            Err(error) => or_toast("Could not turn thread into a project")(app, tx, Err(error)),
+        }
+    });
+}
+
 /// Turns the row's title into a field.
 pub fn rename(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     let title = title(app, thread);
@@ -77,6 +90,10 @@ fn changed(change: ThreadChange, failure: &'static str) -> impl t3_store::Done {
         Ok(()) => app.emit(tx, change),
         Err(error) => or_toast(failure)(app, tx, Err(error)),
     }
+}
+
+pub fn set_auto_settle(app: &mut App, tx: &mut Tx, thread: &ThreadRef, enabled: bool) {
+    t3_store::set_auto_settle(app, tx, thread, enabled, or_toast("Failed to update auto-settle"));
 }
 
 pub fn toggle_settled(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {

@@ -26,16 +26,29 @@ mod worktree;
 use rune::{Cx, El, Tx, el};
 use t3_core::{App, Slot, ThreadRef};
 
-pub use actions::{settle, snooze, toggle_pinned, toggle_settled, unpin, unpin_confirmed, wake};
+pub use actions::{
+    delete, set_auto_settle, settle, snooze, toggle_pinned, toggle_settled, unpin, unpin_confirmed,
+    unsettle, wake,
+};
 pub use group::{GroupHeading, NewThread, Section, group_row};
-pub use group_dialog::add as add_to_group;
+pub use group_dialog::{add as add_to_group, set as set_group};
 pub use menu::can_mark_unread;
+pub use pull_requests::current_pull_request;
+pub use snooze::dismiss_woke;
 pub use snooze::{ask as custom_snooze, choices as snooze_choices};
-pub use status::working_icon;
+pub use snooze_times::{INDEFINITE, wake_label};
+pub use status::{facts, working_icon};
 pub use worktree::delete_thread;
 
 /// Supplied by the sidebar, as bots themselves use the row through appearance settings.
 pub struct WatchWithBot(pub fn(&App, &ThreadRef) -> Option<t3_ui::MenuItem>);
+
+/// The list owns the range covered by dragging a row's action button.
+pub struct SweepAction(pub fn(&mut App, &mut Tx, &ThreadRef, &mut rune::Drag));
+
+impl SweepAction {
+    pub const SLOP: f32 = 6.0;
+}
 
 /// How a row looks where it stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -164,7 +177,7 @@ fn overlay(app: &App, cx: &mut Cx<App>) -> El {
     state::arm(app, cx);
     row::menus(app);
     group::menu(app);
-    card::draw(app);
+    card::draw(app, cx.window_width());
     snooze::dialog(app);
     group_dialog::dialog(app);
     el()

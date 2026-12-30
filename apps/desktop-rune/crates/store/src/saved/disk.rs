@@ -181,7 +181,7 @@ fn write(path: &Path, file: &impl Serialize, limit: usize) {
     report("save", path, replace(path, &text.bytes));
 }
 
-fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(folder) = path.parent() {
         let mut builder = DirBuilder::new();
         builder.recursive(true);
@@ -194,7 +194,7 @@ fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    // Not synced: a file that a power cut damages is dropped, and the server has it all.
+    // Rename keeps a process exit from leaving a partial file. This does not sync on power loss.
     options.open(&temp)?.write_all(bytes)?;
     fs::rename(&temp, path)
 }

@@ -22,6 +22,8 @@ pub struct RowView<'a> {
     pub driver: &'a str,
     pub provider_name: &'a str,
     pub machine: Machine<'a>,
+    pub terminals: usize,
+    pub pressure: Option<String>,
 }
 
 #[derive(Hash)]
@@ -67,7 +69,26 @@ pub fn provider<'a>(
     (driver, name)
 }
 
+pub fn terminal_label(app: &App, count: usize) -> String {
+    t(
+        app,
+        "{count, plural, one {{count} terminal process running} other {{count} terminal processes running}}",
+        &[("count", (count as i64).into())],
+    )
+}
+
 impl RowView<'_> {
+    pub fn warning(&self) -> Option<El> {
+        let note = self.pressure.as_ref()?;
+        Some(
+            icon(Icon::TriangleAlert, 13.0)
+                .color(self.app.colors.attention)
+                .role("img")
+                .label(note.clone())
+                .help(note.clone()),
+        )
+    }
+
     pub fn has(&self, item: Item) -> bool {
         let thread = self.facts.thread;
         match item {
@@ -75,8 +96,7 @@ impl RowView<'_> {
             Item::ProjectIcon | Item::ProjectName => self.facts.project.is_some(),
             Item::Environment => !self.machine.label.is_empty(),
             Item::Branch => thread.branch.as_ref().is_some_and(|branch| !branch.is_empty()),
-            // Nothing in the app keeps count of a thread's running terminals yet.
-            Item::Terminals => false,
+            Item::Terminals => self.terminals > 0,
             Item::PullRequest => has_badge(thread),
             Item::Issues => !thread.issues.is_empty(),
             Item::Agents => false,
@@ -94,7 +114,21 @@ impl RowView<'_> {
         Some(match token.item {
             Item::Title | Item::Time => return None,
             Item::Spacer => return Some(row().grow(1.0).min_w(0.0)),
-            Item::Terminals => return None,
+            Item::Terminals => {
+                let label = terminal_label(app, self.terminals);
+                row()
+                    .items_center()
+                    .gap(3.0)
+                    .role("img")
+                    .label(label.clone())
+                    .help(label)
+                    .child(icon(Icon::SquareTerminal, 12.0).color(c.text_muted))
+                    .child(
+                        text(self.terminals.to_string())
+                            .font(numbers(font::SMALL))
+                            .color(c.text_muted),
+                    )
+            }
             Item::ProjectIcon => {
                 t3_images::project(app, &self.target.environment, self.facts.project?, 14.0)
             }

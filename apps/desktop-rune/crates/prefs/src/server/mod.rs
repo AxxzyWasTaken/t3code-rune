@@ -10,6 +10,7 @@
 //! refuses it, the old value comes back and [`SaveFailed`](crate::SaveFailed) is emitted.
 
 mod names;
+pub mod one_password;
 mod patch;
 mod provider;
 mod settings;
@@ -56,6 +57,14 @@ pub struct ProvidersChanged {
 #[derive(Clone, Debug)]
 pub struct ServerConfigChanged {
     pub environment: EnvironmentId,
+}
+
+/// A save or file watcher event, as distinct from a reconnect or a change of primary.
+pub struct KeybindingsReloaded(pub EnvironmentId);
+
+/// A reconnect keeps the old bindings until the snapshot arrives. Do not warn about old issues.
+pub fn keybinding_config<'a>(app: &'a App, environment: &str) -> Option<&'a Json> {
+    server(app, environment).filter(|server| server.fresh).map(|server| &server.config)
 }
 
 #[derive(Default)]
@@ -120,6 +129,11 @@ pub fn is_loaded(app: &App, environment: &str) -> bool {
     server(app, environment).is_some_and(|server| server.loaded)
 }
 
+/// Whether the current connection has supplied its settings and managed policy.
+pub fn is_fresh(app: &App, environment: &str) -> bool {
+    server(app, environment).is_some_and(|server| server.fresh)
+}
+
 /// Identifies the connection that requested the config and session. Replies may outlive it.
 pub fn connection(app: &App, environment: &str) -> Option<u64> {
     let server = server(app, environment)?;
@@ -130,6 +144,23 @@ pub fn connection(app: &App, environment: &str) -> Option<u64> {
 pub fn confirmed_bool(app: &App, environment: &str, key: &str) -> Option<bool> {
     let server = server(app, environment).filter(|server| server.fresh)?;
     server.confirmed.get(key)?.as_bool()
+}
+
+/// A thread reached through the machine that supplied the link. A direct connection wins.
+#[derive(Clone)]
+pub struct LinkedThreadRequest {
+    pub via: EnvironmentId,
+    pub target: t3_core::ThreadRef,
+}
+
+impl LinkedThreadRequest {
+    pub fn new(app: &App, via: &EnvironmentId, target: &t3_core::ThreadRef) -> Option<Self> {
+        (via != &target.environment
+            && !app.environments.contains_key(&target.environment)
+            && capability(app, via, "linkThreadStream")
+            && capability(app, via, "peerLinks"))
+        .then(|| Self { via: via.clone(), target: target.clone() })
+    }
 }
 
 /// Whether the server lets this person make guest links. It refuses them while the beta is off, and
@@ -146,6 +177,52 @@ pub fn settings<'a>(app: &'a App, environment: &str) -> &'a ServerSettings {
         Some(server) => &server.settings,
         None => DEFAULTS.get_or_init(ServerSettings::default),
     }
+}
+
+/// People write the file by hand, so comments and trailing commas are fine.
+pub fn project_file(text: &str) -> Option<Value> {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.trim_start_matches('\u{feff}').chars().peekable();
+    let mut quoted = false;
+    while let Some(c) = rest.next() {
+        match (c, rest.peek()) {
+            ('\\', _) if quoted => {
+                out.push(c);
+                out.extend(rest.next());
+            }
+            ('"', _) => {
+                quoted = !quoted;
+                out.push(c);
+            }
+            ('/', Some('/')) if !quoted => {
+                while rest.next_if(|c| !matches!(c, '\n' | '\r')).is_some() {}
+                out.push(' ');
+            }
+            ('/', Some('*')) if !quoted => {
+                rest.next();
+                out.push(' ');
+                let mut last = ' ';
+                loop {
+                    let c = rest.next()?;
+                    if (last, c) == ('*', '/') {
+                        break;
+                    }
+                    last = c;
+                }
+            }
+            (']' | '}', _) if !quoted => {
+                let kept = out.trim_end().len();
+                if let Some(prefix) = out[..kept].strip_suffix(',')
+                    && !prefix.trim_end().ends_with(['{', '['])
+                {
+                    out.truncate(kept - 1);
+                }
+                out.push(c);
+            }
+            _ => out.push(c),
+        }
+    }
+    serde_json::from_str(&out).ok()
 }
 
 /// The settings that apply in a project: the environment's with the project's overrides on top.
@@ -254,7 +331,7 @@ pub fn has_computer_use(app: &App, environment: &str) -> bool {
     let is_mac = config(app, environment)
         .and_then(|config| config.get("environment"))
         .is_some_and(|environment| environment["platform"]["os"] == "darwin");
-    is_mac && has_setting(app, environment, "enableAgentComputerUse")
+    is_mac && confirmed_bool(app, environment, "enableAgentComputerUse").is_some()
 }
 
 /// Whether any connected server has a setting.
@@ -641,6 +718,7 @@ fn receive(app: &mut App, tx: &mut Tx, environment: &EnvironmentId, update: Upda
     let Some(server) = app.get_mut::<Servers>().by_id.get_mut(environment) else {
         return;
     };
+    let reload = matches!(update, Update::Keybindings { .. });
     let (mut settings, mut providers, mut config, mut bindings) = (false, false, false, false);
     match update {
         Update::Snapshot { config: new, settings: confirmed, providers: all, bindings: rules } => {
@@ -685,6 +763,9 @@ fn receive(app: &mut App, tx: &mut Tx, environment: &EnvironmentId, update: Upda
         app.emit(tx, ProvidersChanged { environment: environment() });
     }
     if bindings {
+        if reload {
+            app.emit(tx, KeybindingsReloaded(environment()));
+        }
         app.emit(tx, crate::keys::KeybindingsChanged);
     }
     if config {
@@ -707,6 +788,7 @@ mod tests {
             let mut app = App::default();
             app.insert(Servers::default());
             let server = Server {
+                fresh: true,
                 loaded: true,
                 config: object(json!({"environment": {"platform": {"os": os}}})),
                 confirmed: object(settings),
@@ -714,6 +796,8 @@ mod tests {
             };
             app.get_mut::<Servers>().by_id.insert("one".into(), server);
             assert_eq!(has_computer_use(&app, "one"), expected);
+            app.get_mut::<Servers>().by_id.get_mut("one").unwrap().fresh = false;
+            assert!(!has_computer_use(&app, "one"));
         }
     }
 }

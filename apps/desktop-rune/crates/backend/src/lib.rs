@@ -54,6 +54,7 @@ pub use copy_threads::ThreadCopy;
 pub use disk::{path_on_server, shares_disk};
 pub use message::Message;
 pub use pairing::PairingTarget;
+pub use random::hex as random_hex;
 pub use removal::Removed;
 pub use routes::{RouteInfo, RouteKind};
 use rune::{QuitCleanup, Tx};
@@ -70,6 +71,24 @@ pub use wsl::WslDistro;
 /// The version of the server this app brings along. The app has releases of its own.
 pub fn server_version() -> &'static str {
     &manifest::SERVER.version
+}
+
+/// Run the bundled CLI against the same home the app uses.
+pub fn run_cli(args: &[std::ffi::OsString]) -> Result<i32, String> {
+    let bundle = paths::Bundle::find();
+    let home = paths::Home::find()?;
+    let mut command = std::process::Command::new(paths::find_node(&bundle)?);
+    command.arg(bundle.entry).args(args).env("T3CODE_HOME", home.base);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        Err(command.exec().to_string())
+    }
+    #[cfg(not(unix))]
+    {
+        let status = command.status().map_err(|error| error.to_string())?;
+        Ok(status.code().unwrap_or(1))
+    }
 }
 
 /// The server this app runs on this computer.
@@ -280,6 +299,11 @@ pub fn settings(app: &App) -> &DesktopSettings {
 /// Saves the change and restarts the server when it affects it.
 pub fn update_settings(app: &mut App, tx: &mut Tx, change: impl FnOnce(&mut DesktopSettings)) {
     own_server::update_settings(app, tx, change);
+}
+
+/// An attached debug session uses only its supplied server, even after relaunch.
+pub fn can_configure_wsl(app: &App) -> bool {
+    cfg!(windows) && app.try_get::<Backend>().is_some_and(|backend| !backend.attached)
 }
 
 /// The WSL distros on this computer, or why there are none to list.

@@ -14,6 +14,7 @@ mod navigate;
 mod order;
 mod select;
 mod state;
+mod sweep;
 mod view;
 
 use rune::Tx;
@@ -36,6 +37,10 @@ pub fn register(app: &mut App) {
         t3_store::open_thread(app, thread);
     }
     app.insert(sidebar);
+    app.insert(t3_sidebar_row::SweepAction(sweep::drag));
+    app.insert(view::JumpHints::default());
+    app.on::<rune::Mods>(view::modifiers);
+    t3_prefs::keys::when(app, "sidebarJumpHints", view::jump_active);
     app.insert(t3_sidebar_row::WatchWithBot(t3_bots::watch_item));
     app.fill(Slot::Sidebar, view::sidebar);
     app.on::<Navigate>(|app, tx, Navigate(route)| navigate::on_navigate(app, tx, route));

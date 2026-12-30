@@ -605,7 +605,7 @@ fn footer(app: &App, ask: &Ask, answered: &Answered, off: bool) -> El {
         let place = words::place(&ask.key, question);
         let voice = words::voice(app).filter(|_| !off && question.initial_answer.is_none());
         let voice = voice.and_then(|voice| (voice.button)(app, &place));
-        let attach = t3_attachments::attach_button(app, &place);
+        let attach = t3_attachments::attach_button(app, &place, None);
         let attach = if off { attach.inert().opacity(0.5) } else { attach };
         row().key("tools").gap(2.0).items_center().child(attach).children(voice)
     });

@@ -12,7 +12,7 @@ use t3_prefs::{now_ms, t, tr};
 use t3_store::{Attachment, Item, ItemBody, SendingMessage, Store, ThreadDetail, UserMessage};
 use t3_thread_find::Marks;
 use t3_ui::{
-    Button, ButtonKind, ButtonSize, Icon, copy_button, disclosure_chevron, font, icon, motion,
+    Button, ButtonKind, ButtonSize, Icon, copy_rich_button, disclosure_chevron, font, icon, motion,
 };
 
 use crate::actions::{ask_edit, can_edit, fork_from_run, plain_text};
@@ -145,31 +145,16 @@ fn draw_words(note: &Note, files: &Files, marks: Option<Marks>) -> El {
         let markdown = markdown.trim();
         let dialect = Dialect::new().hard_breaks(true).html_as_text(true);
         let highlights = marks.map(|marks| marks.markdown(markdown, dialect)).unwrap_or_default();
-        if chips.is_empty() {
+        let version = chips.is_empty().then(|| {
             let formulas = t3_markdown::formulas_revision(note.app);
-            let version =
-                user_words_version(note.app, note.thread, markdown, &highlights, formulas);
-            let key = format!("markdown-{}", note.key);
-            let opened = note.thread.clone();
-            rune::memo(key.as_str(), version, || {
-                Markdown::new(markdown)
-                    .key(key.clone())
-                    .dialect(dialect)
-                    .highlights(highlights)
-                    .selectable(true)
-                    // A long address would run out of the bubble.
-                    .wrap_anywhere(true)
-                    .on_link_tx(move |app: &mut App, url: &str, tx: &mut Tx| {
-                        if !url.starts_with(SCHEME) {
-                            follow(app, tx, &opened, url);
-                        }
-                    })
-                    .render(&style(note.app))
-            })
-        } else {
+            user_words_version(note.app, note.thread, markdown, &highlights, formulas)
+        });
+        let id = format!("markdown-{}", note.key);
+        let draw = || {
+            let (owner, key) = (note.thread.clone(), note.key.to_owned());
             let (thread, opened) = (note.thread.clone(), note.thread.clone());
-            Markdown::new(markdown)
-                .key(format!("markdown-{}", note.key))
+            let shown = Markdown::new(markdown)
+                .key(id.clone())
                 .dialect(dialect)
                 .highlights(highlights)
                 .selectable(true)
@@ -180,8 +165,24 @@ fn draw_words(note: &Note, files: &Files, marks: Option<Marks>) -> El {
                         follow(app, tx, &opened, url);
                     }
                 })
-                .on_inline_text(move |ctx, _| decorate(&chips, &thread, ctx))
-                .render(&style(note.app))
+                .link_menu(false)
+                .on_link_secondary(
+                    move |app: &mut App, href, at: rune::PointerPress, tx: &mut Tx| {
+                        if !href.starts_with(SCHEME) {
+                            t3_markdown::link_menu(app, tx, Some(&owner), &key, href, [at.x, at.y]);
+                        }
+                    },
+                );
+            let shown = if chips.is_empty() {
+                shown
+            } else {
+                shown.on_inline_text(move |ctx, _| decorate(&chips, &thread, ctx))
+            };
+            shown.render(&style(note.app))
+        };
+        match version {
+            Some(version) => rune::memo(id.as_str(), version, draw),
+            None => draw(),
         }
     });
     col()
@@ -466,7 +467,9 @@ impl Body<'_> {
                 .size(ButtonSize::Xs)
         };
         let shown = presentation(self.message).sender;
-        if let Some((detail, item)) = place.detail {
+        if let Some((detail, item)) = place.detail
+            && !app.get::<Store>().is_peer_thread(self.thread)
+        {
             if shown == Sender::Person && can_edit(app, self.thread, item) {
                 let (thread, id) = (self.thread.clone(), item.id.clone());
                 let words = raw.clone();
@@ -490,12 +493,22 @@ impl Body<'_> {
         let words = plain_text(&raw, self.message);
         if !words.trim().is_empty() {
             let copied = words.clone();
-            line = line.child(copy_button(
+            let thread = self.thread.clone();
+            let item = place.detail.and_then(|(detail, item)| detail.item(&item.id)).cloned();
+            line = line.child(copy_rich_button(
                 app,
                 &format!("copy-{}", self.key),
                 &t!(app, "Copy message"),
                 ButtonSize::Xs,
-                move |_| copied.clone(),
+                move |_| {
+                    let records = item.as_ref().and_then(|item| {
+                        let ItemBody::UserMessage(message) = &item.body else { return None };
+                        message.context.as_ref()?["records"].as_array()
+                    });
+                    records
+                        .and_then(|records| t3_queue::clipboard::copy(&thread, &raw, records))
+                        .unwrap_or_else(|| copied.clone().into())
+                },
             ));
         }
         if shown == Sender::Person

@@ -43,12 +43,18 @@ pub use drop::{drop_target, is_dropping};
 pub use folder::{FolderAdded, attach_button};
 pub use kind::MAX_FILES;
 pub use paste::{Paste, paste};
+pub use ui_state::resizes_images;
 
 use model::{Attachments, State};
 
 pub fn register(app: &mut App) {
     app.insert(Attachments::default());
     app.fill(Slot::Overlay("attachments"), viewer::overlay);
+    app.on(|app, tx, shot: &intent::AttachSnapshot| {
+        let mut file = intake::Incoming::path(shot.path.clone());
+        file.origin = Some(shot.source.clone());
+        intake::add(app, tx, &shot.thread, vec![file]);
+    });
     app.on(|app, tx, attach: &intent::AttachFiles| {
         attach_files(app, tx, &attach.thread, attach.paths.clone());
     });
@@ -77,6 +83,23 @@ pub fn attach_files(app: &mut App, tx: &mut Tx, thread: &ThreadRef, paths: Vec<P
     folder::sort(app, tx, thread, paths);
 }
 
+/// A snapshot of a thread from another machine follows the usual file checks and upload.
+pub fn attach_transcript(
+    app: &mut App,
+    tx: &mut Tx,
+    thread: &ThreadRef,
+    name: String,
+    bytes: Vec<u8>,
+) {
+    let file = intake::Incoming {
+        name,
+        source: model::Source::Memory(bytes.into()),
+        mime: Some("application/x-ndjson".into()),
+        origin: None,
+    };
+    intake::add(app, tx, thread, vec![file]);
+}
+
 /// Attaches a voice recording, a WAV file.
 pub fn attach_recording(app: &mut App, tx: &mut Tx, thread: &ThreadRef, wav: Vec<u8>) {
     let file = intake::Incoming {
@@ -91,6 +114,11 @@ pub fn attach_recording(app: &mut App, tx: &mut Tx, thread: &ThreadRef, wav: Vec
 /// How many files the next message has, uploaded or not.
 pub fn count(app: &App, thread: &ThreadRef) -> usize {
     app.get::<Attachments>().items(thread).len()
+}
+
+/// Distinguish a replacement from the original while a draft discard waits for the server.
+pub fn item_keys(app: &App, thread: &ThreadRef) -> Vec<model::Key> {
+    app.get::<Attachments>().items(thread).iter().map(|item| item.key).collect()
 }
 
 /// Why the message cannot go yet, in a few words for the send button. A failed upload does not
@@ -191,13 +219,6 @@ pub fn discard(app: &mut App, tx: &mut Tx, thread: &ThreadRef) {
     tx.animated();
 }
 
-const RESIZE: &str = "attachments.resizeImages";
-
-/// Whether large PNG and JPEG images are made smaller before uploading. On unless turned off.
-pub fn resizes_images(app: &App) -> bool {
-    ui_state::get(app, RESIZE).unwrap_or(true)
-}
-
 pub fn set_resizes_images(app: &mut App, on: bool) {
-    ui_state::set(app, RESIZE, &on);
+    ui_state::set(app, ui_state::RESIZE_IMAGES, &on);
 }

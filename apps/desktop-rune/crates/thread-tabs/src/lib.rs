@@ -116,6 +116,9 @@ pub fn register(app: &mut App) {
             toggle_pinned(app, tx, &thread);
         }
     });
+    // Rune remembers the last live control per landmark, including in split chats.
+    app.command("workspace.focusNext", |app, tx| keys::cycle_area(app, tx, false));
+    app.command("workspace.focusPrevious", |app, tx| keys::cycle_area(app, tx, true));
     app.command("tabs.focusLeft", |app, tx| focus_side(app, tx, false));
     app.command("tabs.focusRight", |app, tx| focus_side(app, tx, true));
     app.command("tabs.moveLeft", |app, tx| move_side(app, tx, false));
