@@ -11,7 +11,7 @@ use t3_prefs::client::{self, ChatWidth, HtmlPreviewWidth};
 use t3_prefs::t;
 use t3_settings_appearance::library::themed;
 use t3_settings_system::read_aloud;
-use t3_store::{DetailState, Store};
+use t3_store::{DetailState, Item, ItemBody, Store};
 use t3_ui::{Button, ButtonKind, ButtonSize, Empty, Icon, motion};
 
 use crate::agent_notice;
@@ -300,19 +300,22 @@ fn reads_own_size(app: &App, thread: &ThreadRef, laid: &Laid, index: usize) -> b
     let Some(row) = laid.row(index) else { return false };
     let Some(detail) = app.get::<Store>().timeline(thread) else { return false };
     match &row.kind {
-        RowKind::Card { item } | RowKind::Work { item } => {
-            detail.item(item).is_some_and(|item| t3_timeline_cards::is_page(item))
-        }
-        RowKind::Assistant { item, .. } => {
-            detail.item(item).and_then(|it| it.text()).is_some_and(|text| {
-                let has = |word: &[u8]| {
-                    text.as_bytes().windows(word.len()).any(|w| w.eq_ignore_ascii_case(word))
-                };
-                (text.contains("```") || text.contains("~~~") || has(b"<pre")) && has(b"mermaid")
-            })
+        RowKind::Card { item } | RowKind::Work { item } | RowKind::Assistant { item, .. } => {
+            detail.item(item).is_some_and(|item| item_reads_own_size(item))
         }
         _ => false,
     }
+}
+
+fn item_reads_own_size(item: &Item) -> bool {
+    let text = match &item.body {
+        ItemBody::AssistantMessage(message) => &message.text,
+        ItemBody::ProposedPlan(plan) => &plan.markdown,
+        _ => return t3_timeline_cards::is_page(item),
+    };
+    let has =
+        |word: &[u8]| text.as_bytes().windows(word.len()).any(|w| w.eq_ignore_ascii_case(word));
+    (text.contains("```") || text.contains("~~~") || has(b"<pre")) && has(b"mermaid")
 }
 
 /// Draws again when the running time reads differently, while it is on screen.
@@ -371,5 +374,22 @@ mod tests {
         // Leaving near top updates state without a root rebuild.
         assert!(!on_near_top(&mut app, ChatPane::Main, false));
         assert!(!ChatPane::Main.get::<Timeline>(&app).near_top);
+    }
+
+    #[test]
+    fn replies_and_plans_with_a_diagram_read_their_own_size() {
+        let reads = |kind: &str, field: &str, words: &str| {
+            let mut item = serde_json::json!({
+                "id": "item", "threadId": "thread", "status": "completed", "type": kind,
+                "messageId": "message", "planId": "plan",
+            });
+            item[field] = words.into();
+            item_reads_own_size(&Item::from_wire(item).unwrap())
+        };
+        for (kind, field) in [("assistant_message", "text"), ("proposed_plan", "markdown")] {
+            assert!(reads(kind, field, "```mermaid\ngraph TD\n```"), "{kind}");
+            assert!(reads(kind, field, "<PRE><CODE class=\"language-mermaid\">"), "{kind}");
+            assert!(!reads(kind, field, "Draw it with mermaid"), "{kind}");
+        }
     }
 }
